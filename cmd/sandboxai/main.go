@@ -1,0 +1,516 @@
+// Command sandboxai runs AI agents (or any command) inside a sandbox.
+//
+//	sandboxai run [flags] -- CMD [ARGS...]
+//	sandboxai doctor
+//	sandboxai version
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"syscall"
+
+	"github.com/rainan16/sandboxai/internal/backend"
+	"github.com/rainan16/sandboxai/internal/platform"
+	"github.com/rainan16/sandboxai/internal/policy"
+	"github.com/rainan16/sandboxai/internal/session"
+)
+
+// multi is a repeatable, comma-splittable flag.
+type multi []string
+
+func (m *multi) String() string { return strings.Join(*m, ",") }
+func (m *multi) Set(v string) error {
+	for _, x := range strings.Split(v, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			*m = append(*m, x)
+		}
+	}
+	return nil
+}
+
+var version = "0.0.1-dev"
+
+// defaultAgent runs when no command is given.
+const defaultAgent = "claude"
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	var code int
+	switch os.Args[1] {
+	case "run":
+		code = cmdRun(os.Args[2:])
+	case "allow":
+		code = cmdAllow(os.Args[2:])
+	case "strict":
+		code = cmdStrict(os.Args[2:])
+	case "doctor":
+		code = cmdDoctor(os.Args[2:])
+	case "version", "--version":
+		fmt.Println("sandboxai", version)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
+		usage()
+		code = 2
+	}
+	os.Exit(code)
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `sandboxai - run AI agents in a sandbox
+
+Usage:
+  sandboxai run [flags] -- COMMAND [ARGS...]
+  sandboxai run [flags]                      no command: runs claude
+  sandboxai run [flags] claude [ARGS...]     agent preset: API route, login, config dir
+  sandboxai run [flags] zsh|bash [ARGS...]   shell preset: own rc + history in ~/.local/state/sandboxai/shell/
+  sandboxai allow [list]                     show saved allowances
+  sandboxai allow net|read|write|env VALUE...    save, used by every run
+  sandboxai allow rm net|read|write|env VALUE... remove
+  sandboxai allow [rm] web-search            server-side web search in strict mode
+  sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts
+  sandboxai doctor [--test]     check the host; --test also runs escape tests
+  sandboxai version
+
+Run flags (before the command; anything after it goes to the command,
+e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
+  --allow-read PATH     extra path the agent may read (repeatable)
+  --allow-write PATH    extra path the agent may write (repeatable)
+  --allow-net HOST      allow outbound HTTPS to HOST, e.g. github.com, *.npmjs.org (repeatable)
+  --secret NAME         give the agent an API via the proxy without the key: anthropic, openai
+  --env NAME            pass a non-secret environment variable through (repeatable)
+  --strict              strict mode for this run: block the model API's own web tools
+  --allow-web-search    in strict mode, still allow the model API's web search
+  --policy FILE         JSON policy file (flags are added on top)
+  --dry-run             print what would run, do not execute
+  -v                    log every proxied request
+
+The agent never sees real API keys or your environment: everything is
+stripped except PATH, HOME, LANG, TERM, USER, SHELL, TMPDIR and --env names. Keys named by
+--secret stay on the host; the proxy adds them to requests.
+
+Saved allowances live in ~/.config/sandboxai/config.json (host only; the
+agent cannot read or change it). Domains: example.com or *.example.com.
+
+Example:
+  sandboxai run --allow-net github.com claude
+  sandboxai allow net gitlab.com *.gitlab.com
+`)
+}
+
+func cmdRun(args []string) int {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	polPath := fs.String("policy", "", "JSON policy file")
+	dry := fs.Bool("dry-run", false, "print plan only")
+	verbose := fs.Bool("v", false, "verbose proxy log")
+	strict := fs.Bool("strict", false, "strict mode")
+	webSearch := fs.Bool("allow-web-search", false, "server-side web search in strict mode")
+	var reads, writes, nets, secrets, envs multi
+	fs.Var(&reads, "allow-read", "extra readable path")
+	fs.Var(&writes, "allow-write", "extra writable path")
+	fs.Var(&nets, "allow-net", "allowed host")
+	fs.Var(&secrets, "secret", "API route preset")
+	fs.Var(&envs, "env", "pass-through env var")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	argv := fs.Args()
+	if len(argv) == 0 {
+		argv = []string{defaultAgent}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return fail(err)
+	}
+	pol, err := policy.Load(*polPath, wd)
+	if err != nil {
+		return fail(err)
+	}
+	cfgPath, err := policy.ConfigPath()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := policy.LoadConfig(cfgPath)
+	if err != nil {
+		return fail(err)
+	}
+	cfg.Apply(&pol)
+	for _, r := range reads {
+		pol.ReadOnly = append(pol.ReadOnly, absPath(r))
+	}
+	for _, w := range writes {
+		pol.ReadWrite = append(pol.ReadWrite, absPath(w))
+	}
+	pol.Network.AllowDomains = append(pol.Network.AllowDomains, nets...)
+	pol.Env = append(pol.Env, envs...)
+	pol.Strict = pol.Strict || *strict
+	pol.AllowWebSearch = pol.AllowWebSearch || *webSearch
+	// Flags and saved entries get the same checks as a policy file.
+	if err := pol.Validate(); err != nil {
+		return fail(err)
+	}
+	for _, sname := range secrets {
+		if err := pol.AddRoute(sname); err != nil {
+			return fail(err)
+		}
+	}
+	// `sandboxai run claude`: a known agent name adds its preset.
+	agent := filepath.Base(argv[0])
+	argv, ok := pol.ApplyAgent(argv)
+	if !ok {
+		agent = ""
+	}
+	p := platform.Detect()
+	b, err := backend.Select(p)
+	if err != nil {
+		// Fail closed: never run unsandboxed.
+		return fail(fmt.Errorf("cannot sandbox on this host: %w\nrun `sandboxai doctor` for details", err))
+	}
+	if agent != "" {
+		fmt.Fprintf(os.Stderr, "sandboxai: agent preset %s\n", agent)
+	}
+	if n := cfg.Len(); n > 0 {
+		fmt.Fprintf(os.Stderr, "sandboxai: %d allow entries from %s\n", n, cfgPath)
+	}
+	if pol.Strict {
+		fmt.Fprintf(os.Stderr, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	running, stopSignals := watchSignals(cancel)
+	defer stopSignals()
+	var logger *log.Logger
+	if *verbose {
+		logger = log.New(os.Stderr, "[sandboxai] ", log.LstdFlags)
+	} else {
+		logger = log.New(session.DenyOnly{}, "[sandboxai] ", 0)
+	}
+	headers := session.HostHeaders
+	if *dry {
+		headers = session.NoHeaders // a dry run reads no secret (no Keychain prompt)
+	}
+	sess, cleanup, err := session.Start(ctx, pol, argv, logger, headers)
+	if err != nil {
+		return fail(err)
+	}
+	defer cleanup()
+	if *dry {
+		plan, err := b.Plan(sess)
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Printf("backend: %s\n%s\n", b.Name(), plan)
+		return 0
+	}
+	running.Store(true)
+	code, err := b.Run(ctx, sess)
+	if err != nil {
+		return fail(err)
+	}
+	return code
+}
+
+// watchSignals cancels the run on SIGTERM or SIGHUP; the backend then asks
+// the sandbox to stop and the deferred cleanup removes the per-run dirs.
+// Ctrl-C (SIGINT) reaches the sandboxed command straight from the terminal,
+// so once the command runs we only swallow it here: cancelling would end an
+// interactive shell or agent on every Ctrl-C. Before that, Ctrl-C aborts.
+func watchSignals(cancel func()) (running *atomic.Bool, stop func()) {
+	running = new(atomic.Bool)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		for sig := range ch {
+			if sig != os.Interrupt || !running.Load() {
+				cancel()
+			}
+		}
+	}()
+	return running, func() { signal.Stop(ch); close(ch) }
+}
+
+// cmdAllow shows and edits the saved allowances in the user config.
+func cmdAllow(args []string) int {
+	path, err := policy.ConfigPath()
+	if err != nil {
+		return fail(err)
+	}
+	// Not validated on read: an entry a newer check rejects must stay
+	// listable and removable.
+	cfg, err := policy.ReadConfig(path)
+	if err != nil {
+		return fail(err)
+	}
+	if len(args) == 0 || args[0] == "list" {
+		fmt.Println(path)
+		if cfg.Len() == 0 {
+			fmt.Println("  (empty)")
+		}
+		for _, kind := range policy.ConfigKinds {
+			list, _ := cfg.List(kind)
+			for _, v := range *list {
+				fmt.Printf("  %-6s %s\n", kind, v)
+			}
+		}
+		if cfg.AllowWebSearch {
+			fmt.Println("  web-search")
+		}
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		return 0
+	}
+	remove := args[0] == "rm"
+	if remove {
+		args = args[1:]
+	}
+	if len(args) == 1 && args[0] == "web-search" {
+		if cfg.AllowWebSearch == !remove {
+			fmt.Printf("web-search already %s\n", map[bool]string{true: "allowed", false: "not allowed"}[!remove])
+			return 0
+		}
+		cfg.AllowWebSearch = !remove
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+		if remove {
+			fmt.Println("removed web-search")
+		} else {
+			fmt.Println("added web-search (takes effect in strict mode)")
+		}
+		return 0
+	}
+	if len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env VALUE... | sandboxai allow [rm] web-search")
+		return 2
+	}
+	kind, values := args[0], args[1:]
+	list, err := cfg.List(kind)
+	if err != nil {
+		return fail(err)
+	}
+	for _, v := range values {
+		if kind == "read" || kind == "write" {
+			v = absPath(v)
+		}
+		if !remove {
+			if err := validateAllow(kind, v); err != nil {
+				return fail(err)
+			}
+		}
+		switch {
+		case remove && slices.Contains(*list, v):
+			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
+			fmt.Printf("removed %s %s\n", kind, v)
+		case remove:
+			fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
+		case slices.Contains(*list, v):
+			fmt.Printf("already saved: %s %s\n", kind, v)
+		default:
+			*list = append(*list, v)
+			fmt.Printf("added %s %s\n", kind, v)
+		}
+	}
+	if err := cfg.Save(path); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// cmdStrict shows or sets strict mode in the user config.
+func cmdStrict(args []string) int {
+	path, err := policy.ConfigPath()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := policy.ReadConfig(path)
+	if err != nil {
+		return fail(err)
+	}
+	switch {
+	case len(args) == 0:
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		if cfg.Strict {
+			fmt.Println("  " + strictSummary(cfg.AllowWebSearch))
+		}
+		return 0
+	case len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+		cfg.Strict = args[0] == "on"
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "usage: sandboxai strict [on|off]")
+	return 2
+}
+
+// strictSummary says what strict mode blocks.
+func strictSummary(webSearch bool) string {
+	if webSearch {
+		return "model API web fetch and MCP connector blocked; web search allowed"
+	}
+	return "model API web search, web fetch and MCP connector blocked; `sandboxai allow web-search` re-enables search"
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// validateAllow checks one entry before `sandboxai allow` saves it.
+func validateAllow(kind, v string) error {
+	switch kind {
+	case "net":
+		return policy.ValidateDomain(v)
+	case "read", "write":
+		return policy.ValidatePath(v)
+	case "env":
+		return policy.ValidateEnv(v)
+	}
+	return nil
+}
+
+func cmdDoctor(args []string) int {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	test := fs.Bool("test", false, "run escape tests")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	p := platform.Detect()
+	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
+
+	fmt.Println("requirements")
+	failed := 0
+	for _, r := range backend.Requirements(p) {
+		switch {
+		case r.OK:
+			detail := r.Have
+			if r.Want != "" && r.Want != r.Have {
+				detail += "  (need " + r.Want + ")"
+			}
+			doctorLine("ok", r.Name, detail)
+		default:
+			failed++
+			doctorLine("FAIL", r.Name, r.Problem)
+		}
+	}
+
+	fmt.Println("\nagent: claude")
+	if out, err := exec.Command("claude", "--version").Output(); err == nil {
+		v, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+		if platform.VersionLess(v, policy.ClaudeTestedVersion) {
+			doctorLine("warn", "claude", fmt.Sprintf("%s (tested with >= %s; the preset may not work, update Claude Code)", v, policy.ClaudeTestedVersion))
+		} else {
+			doctorLine("ok", "claude", v)
+		}
+	} else {
+		doctorLine("warn", "claude", "not found in PATH (needed for `sandboxai run` without a command)")
+	}
+	if os.Getenv("ANTHROPIC_API_KEY") != "" {
+		doctorLine("info", "auth", "ANTHROPIC_API_KEY set on host: the proxy injects it, the agent never sees it")
+	} else {
+		doctorLine("info", "auth", "no ANTHROPIC_API_KEY: uses your Claude login")
+	}
+	warnClaudeSettingsSecrets()
+
+	fmt.Println("\nconfig")
+	if path, err := policy.ConfigPath(); err == nil {
+		if cfg, err := policy.LoadConfig(path); err != nil {
+			failed++
+			doctorLine("FAIL", "allow", err.Error())
+		} else {
+			doctorLine("info", "allow", fmt.Sprintf("%d saved entries in %s (`sandboxai allow`)", cfg.Len(), path))
+			if cfg.Strict {
+				doctorLine("info", "strict", "on: "+strictSummary(cfg.AllowWebSearch))
+			} else {
+				doctorLine("info", "strict", "off (`sandboxai strict on`: web content only from allowed hosts)")
+			}
+		}
+	}
+
+	if failed > 0 {
+		fmt.Printf("\nnot ready: %d problem(s); sandboxai refuses to run until fixed\n", failed)
+		return 1
+	}
+	if *test {
+		return escapeTests(p)
+	}
+	fmt.Println("\nready. next: `sandboxai run` (starts claude), `sandboxai doctor --test` (escape tests)")
+	return 0
+}
+
+func doctorLine(status, name, detail string) {
+	fmt.Printf("  %-5s %-13s %s\n", status, name, detail)
+}
+
+// warnClaudeSettingsSecrets flags secrets stored in ~/.claude/settings*.json.
+// The claude preset grants ~/.claude read access so Claude Code can read its own
+// config (model, permissions, hooks); settings.json is therefore readable by the
+// sandboxed agent. That is fine for config but not for secrets: an `env` block or
+// an `apiKeyHelper` there is exposed inside the sandbox. Keep secrets on the host
+// (ADR 0005), not in settings.
+func warnClaudeSettingsSecrets() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	for _, name := range []string{"settings.json", "settings.local.json"} {
+		path := filepath.Join(home, ".claude", name)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var s struct {
+			Env          map[string]json.RawMessage `json:"env"`
+			APIKeyHelper string                     `json:"apiKeyHelper"`
+		}
+		if json.Unmarshal(b, &s) != nil {
+			continue
+		}
+		var found []string
+		if len(s.Env) > 0 {
+			found = append(found, fmt.Sprintf("env (%d var(s))", len(s.Env)))
+		}
+		if s.APIKeyHelper != "" {
+			found = append(found, "apiKeyHelper")
+		}
+		if len(found) > 0 {
+			doctorLine("warn", "settings", fmt.Sprintf("~/.claude/%s has %s: readable by the sandboxed agent; keep secrets on the host, not in settings",
+				name, strings.Join(found, ", ")))
+		}
+	}
+}
+
+func absPath(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			p = filepath.Join(h, p[1:])
+		}
+	}
+	if a, err := filepath.Abs(p); err == nil {
+		return a
+	}
+	return p
+}
+
+func fail(err error) int {
+	fmt.Fprintln(os.Stderr, "sandboxai:", err)
+	return 1
+}

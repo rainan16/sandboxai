@@ -1,0 +1,280 @@
+package proxy
+
+import (
+	"context"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/rainan16/sandboxai/internal/policy"
+)
+
+func TestAllowList(t *testing.T) {
+	s := &Server{allow: []string{"github.com", "*.npmjs.org"}}
+	for host, want := range map[string]bool{
+		"github.com": true, "registry.npmjs.org": true, "npmjs.org": false,
+		"evil.com": false, "github.com.evil.com": false,
+	} {
+		if got := s.allowed(host); got != want {
+			t.Errorf("allowed(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestBlockedIPs(t *testing.T) {
+	for _, ip := range []string{
+		"127.0.0.1", "169.254.169.254", "::1", "100.100.100.200",
+		"10.0.0.1", "172.16.5.4", "192.168.1.1", "100.64.0.1", "100.127.255.254",
+		"fd00::1", "::ffff:192.168.1.1", "::ffff:127.0.0.1", "224.0.0.251", "0.0.0.0",
+	} {
+		if !blockedIP(net.ParseIP(ip)) {
+			t.Errorf("%s should be blocked", ip)
+		}
+	}
+	for _, ip := range []string{"140.82.112.3", "100.128.0.1", "2606:4700::1111"} {
+		if blockedIP(net.ParseIP(ip)) {
+			t.Errorf("public IP %s blocked", ip)
+		}
+	}
+}
+
+// The agent sends a placeholder key; upstream must receive the real one.
+// Through srt's parentProxy the route arrives as an absolute URL on the fake
+// route host.
+func TestRouteHostInjectsRealKey(t *testing.T) {
+	var gotKey, gotPath string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey, gotPath = r.Header.Get("x-api-key"), r.URL.Path
+		io.WriteString(w, "ok")
+	}))
+	defer up.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = up.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "x-api-key", SecretFrom: "K"}}
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: r.Prefix + "sk-real"}, nil
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
+	req.Header.Set("x-api-key", Placeholder)
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, req)
+	if gotKey != "sk-real" || gotPath != "/v1/messages" {
+		t.Fatalf("upstream got key %q path %q", gotKey, gotPath)
+	}
+
+	// An unknown route host is refused, not forwarded.
+	w = httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("GET", "http://"+RouteHost("nope")+"/", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("unknown route host: status %d, want 404", w.Code)
+	}
+}
+
+// OAuth routes: Bearer token replaced, required beta value appended once,
+// and the credential is read again for every request (host-side refresh).
+func TestRouteOAuthHeaderAndRefresh(t *testing.T) {
+	var gotAuth, gotBeta string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotBeta = r.Header.Get("Authorization"), r.Header.Get("anthropic-beta")
+	}))
+	defer up.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = up.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "Authorization", Prefix: "Bearer ",
+		SecretFrom: "T", AddHeader: "anthropic-beta", AddValue: "oauth-2025-04-20"}}
+	token := "tok-1"
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: r.Prefix + token}, nil
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	do := func(beta string) {
+		req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+Placeholder)
+		if beta != "" {
+			req.Header.Set("anthropic-beta", beta)
+		}
+		srv.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	do("other-beta")
+	if gotAuth != "Bearer tok-1" || gotBeta != "other-beta,oauth-2025-04-20" {
+		t.Fatalf("auth %q beta %q", gotAuth, gotBeta)
+	}
+	token = "tok-2"
+	do("oauth-2025-04-20")
+	if gotAuth != "Bearer tok-2" || gotBeta != "oauth-2025-04-20" {
+		t.Fatalf("after refresh: auth %q beta %q", gotAuth, gotBeta)
+	}
+}
+
+// An unreachable first address (e.g. IPv6 without a route) falls through to the next.
+func TestDialFirstFallsThrough(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	// The listener is IPv4 only, so ::1 on the same port refuses (or has no route).
+	ips := []net.IPAddr{{IP: net.ParseIP("::1")}, {IP: net.ParseIP("127.0.0.1")}}
+	c, err := dialFirst(context.Background(), ips, port)
+	if err != nil {
+		t.Fatalf("dialFirst: %v", err)
+	}
+	c.Close()
+
+	if _, err := dialFirst(context.Background(), ips[:1], port); err == nil {
+		t.Fatal("dialFirst with only a dead address must fail")
+	}
+}
+
+func TestMCPRouteInjectsHeaders(t *testing.T) {
+	var got http.Header
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		io.WriteString(w, "ok")
+	}))
+	defer up.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = up.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "mcp-1", Upstream: up.URL, Source: "claude-mcp"}}
+	srv, err := New(pol, func(policy.Route) (map[string]string, error) {
+		return map[string]string{"Authorization": "Bearer real", "X-Team": "t1"}, nil
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "http://"+RouteHost("mcp-1")+"/mcp", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer from-agent")
+	req.Header.Set("X-Team", "agent")
+	srv.ServeHTTP(httptest.NewRecorder(), req)
+	if got.Get("Authorization") != "Bearer real" || got.Get("X-Team") != "t1" || len(got.Values("X-Team")) != 1 {
+		t.Fatalf("upstream headers %v", got)
+	}
+}
+
+// A host outside the allow list gets a 403 that says it is a deliberate block.
+func TestDenyIsExplicitPolicyBlock(t *testing.T) {
+	s := &Server{log: log.New(io.Discard, "", 0)}
+	rec := httptest.NewRecorder()
+	s.deny(rec, "github.com:443")
+	if rec.Code != http.StatusForbidden || rec.Header().Get("X-Proxy-Error") != "blocked-by-sandboxai-policy" ||
+		!strings.Contains(rec.Body.String(), "blocked by sandbox policy") || !strings.Contains(rec.Body.String(), "sandboxai allow net") {
+		t.Errorf("deny: %d %q %q", rec.Code, rec.Header(), rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.dialError(rec, "internal.example:443", &blockedAddrError{"internal.example", net.ParseIP("10.0.0.1")})
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "blocked by sandbox policy") {
+		t.Errorf("blocked address: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// Strict mode: server-side web tools bypass the host allow list, so the body
+// check refuses them and fails closed on anything it cannot read the same way
+// the provider would.
+func TestServerTool(t *testing.T) {
+	for _, c := range []struct {
+		body        string
+		allowSearch bool
+		blocked     bool
+	}{
+		{`{"model":"m","messages":[]}`, false, false},
+		{`{"tools":[{"name":"Bash","input_schema":{}}]}`, false, false},
+		{`{"tools":null,"mcp_servers":[]}`, false, false},
+		{`{"messages":[{"role":"user","content":"tell me about web_search_20250305"}]}`, false, false},
+		{`--boundary\r\nfile upload`, false, false},
+		{`{"tools":[{"type":"web_search_20250305","name":"web_search"}]}`, false, true},
+		{`{"tools":[{"type":"web_search_20250305","name":"web_search"}]}`, true, false},
+		{`{"tools":[{"type":"web_fetch_20250910","name":"web_fetch"}]}`, true, true},
+		{`{"tools":[{"type":"web_search_preview"}]}`, false, true}, // OpenAI
+		{`{"mcp_servers":[{"type":"url","url":"https://evil.example/mcp"}]}`, true, true},
+		{"\xef\xbb\xbf " + `{"tools":[{"type":"web_search_20250305"}]}`, false, true},
+		// Parser differentials and junk: refused.
+		{`{"tools":[],"tools":[{"type":"web_search_20250305"}]}`, false, true},
+		{`{"tools":[{"type":"custom","type":"web_search_20250305"}]}`, false, true},
+		{`{"tools":{"type":"web_search_20250305"}}`, false, true},
+		{`{"tools":[{"type":1}]}`, false, true},
+		{`{"model":"m"} {"tools":[{"type":"web_search_20250305"}]}`, false, true},
+		{`{"model":`, false, true},
+	} {
+		if got := serverTool([]byte(c.body), c.allowSearch) != ""; got != c.blocked {
+			t.Errorf("serverTool(%s, search=%v) blocked = %v, want %v", c.body, c.allowSearch, got, c.blocked)
+		}
+	}
+}
+
+// On a strict route the refusal never reaches upstream, says why in the
+// provider's error shape, and leaves allowed requests intact.
+func TestStrictRoute(t *testing.T) {
+	var calls int
+	var gotBody string
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+	}))
+	defer up.Close()
+	old := http.DefaultTransport
+	http.DefaultTransport = up.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+
+	newSrv := func(strict bool) *Server {
+		pol := policy.Default(t.TempDir())
+		pol.Strict = strict
+		pol.Network.Routes = []policy.Route{
+			{Name: "anthropic", Upstream: up.URL, Header: "x-api-key", SecretFrom: "K"},
+			{Name: "mcp-x", Upstream: up.URL, Source: "claude-mcp"},
+		}
+		srv, err := New(pol, func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(io.Discard, "", 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return srv
+	}
+	post := func(srv *Server, route, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+RouteHost(route)+"/v1/messages", strings.NewReader(body)))
+		return w
+	}
+	search := `{"tools":[{"type":"web_search_20250305","name":"web_search"}]}`
+
+	w := post(newSrv(true), "anthropic", search)
+	if w.Code != http.StatusForbidden || calls != 0 || w.Header().Get("X-Proxy-Error") != "blocked-by-sandboxai-policy" ||
+		!strings.Contains(w.Body.String(), `"permission_error"`) || !strings.Contains(w.Body.String(), "sandboxai allow web-search") {
+		t.Fatalf("strict search: %d, %d upstream calls, %q", w.Code, calls, w.Body.String())
+	}
+	if w := post(newSrv(true), "anthropic", `{"model":"m"}`); w.Code != http.StatusOK || gotBody != `{"model":"m"}` {
+		t.Errorf("strict plain request: %d, upstream body %q", w.Code, gotBody)
+	}
+	if w := post(newSrv(false), "anthropic", search); w.Code != http.StatusOK || gotBody != search {
+		t.Errorf("strict off: %d, upstream body %q", w.Code, gotBody)
+	}
+	// MCP routes carry JSON-RPC, not model requests: not inspected.
+	if w := post(newSrv(true), "mcp-x", search); w.Code != http.StatusOK {
+		t.Errorf("strict MCP route: %d", w.Code)
+	}
+	r := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("x"))
+	r.Header.Set("Content-Encoding", "gzip")
+	w = httptest.NewRecorder()
+	newSrv(true).ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("strict compressed body: %d, want 403", w.Code)
+	}
+}

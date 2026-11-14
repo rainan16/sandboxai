@@ -1,0 +1,196 @@
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Config is the user-global allow list in ~/.config/sandboxai/config.json,
+// loaded on every run. It can only add access, the same way the run flags do.
+// It lives outside any repo, so a cloned project cannot widen its own sandbox
+// (gap G10), and the agent can neither read nor write it (Deny list).
+type Config struct {
+	AllowNet   []string `json:"allow_net,omitempty"`   // "gitlab.com", "*.gitlab.com"
+	AllowRead  []string `json:"allow_read,omitempty"`  // absolute paths
+	AllowWrite []string `json:"allow_write,omitempty"` // absolute paths
+	Env        []string `json:"env,omitempty"`         // non-secret env vars passed through
+	// Strict mode (Policy.Strict), off by default; `sandboxai strict on|off`.
+	Strict bool `json:"strict,omitempty"`
+	// AllowWebSearch: server-side web search in strict mode; `sandboxai allow web-search`.
+	AllowWebSearch bool `json:"allow_web_search,omitempty"`
+}
+
+// ConfigKinds are the list names `sandboxai allow` accepts.
+var ConfigKinds = []string{"net", "read", "write", "env"}
+
+// ConfigPath is ~/.config/sandboxai/config.json.
+func ConfigPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "sandboxai", "config.json"), nil
+}
+
+// LoadConfig reads and validates the config at path. A missing file is an
+// empty config.
+func LoadConfig(path string) (Config, error) {
+	c, err := ReadConfig(path)
+	if err != nil {
+		return c, err
+	}
+	return c, c.Validate()
+}
+
+// ReadConfig reads the config at path without validating it, so `sandboxai
+// allow` can list and remove entries that a newer check rejects.
+func ReadConfig(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, fmt.Errorf("read config: %w", err)
+	}
+	if err := json.Unmarshal(b, &c); err != nil {
+		return c, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// Save writes the config to path (0600, parent dir created).
+func (c Config) Save(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+// Validate rejects entries the sandbox could not enforce as written.
+func (c Config) Validate() error {
+	for _, d := range c.AllowNet {
+		if err := ValidateDomain(d); err != nil {
+			return err
+		}
+	}
+	for _, p := range append(slices.Clone(c.AllowRead), c.AllowWrite...) {
+		if err := ValidatePath(p); err != nil {
+			return err
+		}
+	}
+	for _, e := range c.Env {
+		if err := ValidateEnv(e); err != nil {
+			return fmt.Errorf("%w (remove it with `sandboxai allow rm env %s`)", err, e)
+		}
+	}
+	return nil
+}
+
+// List returns the entries of one kind (see ConfigKinds).
+func (c *Config) List(kind string) (*[]string, error) {
+	switch kind {
+	case "net":
+		return &c.AllowNet, nil
+	case "read":
+		return &c.AllowRead, nil
+	case "write":
+		return &c.AllowWrite, nil
+	case "env":
+		return &c.Env, nil
+	}
+	return nil, fmt.Errorf("unknown kind %q (want %s)", kind, strings.Join(ConfigKinds, ", "))
+}
+
+// Apply adds the config's entries to the policy.
+func (c Config) Apply(p *Policy) {
+	p.ReadOnly = append(p.ReadOnly, c.AllowRead...)
+	p.ReadWrite = append(p.ReadWrite, c.AllowWrite...)
+	p.Network.AllowDomains = append(p.Network.AllowDomains, c.AllowNet...)
+	p.Env = append(p.Env, c.Env...)
+	// Only ever turns strict on: a policy file cannot switch it off again.
+	p.Strict = p.Strict || c.Strict
+	p.AllowWebSearch = p.AllowWebSearch || c.AllowWebSearch
+}
+
+// Len is the number of allow entries (web-search counts as one).
+func (c Config) Len() int {
+	n := len(c.AllowNet) + len(c.AllowRead) + len(c.AllowWrite) + len(c.Env)
+	if c.AllowWebSearch {
+		n++
+	}
+	return n
+}
+
+// ValidateDomain accepts what srt enforces: "example.com" or "*.example.com".
+// Anything broader ("*gitlab.*", "*.com", "*") is rejected: it would also
+// match hosts like gitlab.attacker.com.
+func ValidateDomain(d string) error {
+	bad := func(why string) error {
+		return fmt.Errorf("invalid domain %q: %s; use example.com or *.example.com", d, why)
+	}
+	if strings.Contains(d, "://") || strings.ContainsAny(d, "/:") {
+		return bad("no scheme, path or port")
+	}
+	name := strings.TrimPrefix(d, "*.")
+	if strings.Contains(name, "*") {
+		return bad("wildcard only as a leading *.")
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 || slices.Contains(labels, "") {
+		return bad("needs at least two labels, e.g. example.com")
+	}
+	return nil
+}
+
+// ValidatePath accepts an absolute folder or file below the home directory or
+// elsewhere, but not "/", the home directory or a folder that contains it
+// (e.g. /Users): any of these would undo the hidden home (gap G1), the way
+// "*.com" would undo the host list.
+func ValidatePath(p string) error {
+	if !filepath.IsAbs(p) {
+		return fmt.Errorf("invalid path %q: must be absolute", p)
+	}
+	c := filepath.Clean(p)
+	if c == filepath.Dir(c) || containsHome(c) {
+		return fmt.Errorf("invalid path %q: too broad (the whole disk or home directory); grant a folder below it", p)
+	}
+	return nil
+}
+
+// containsHome reports whether dir is the home directory or one of its parents.
+func containsHome(dir string) bool {
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return false
+	}
+	rel, err := filepath.Rel(dir, filepath.Clean(home))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// secretWords mark a variable name as a credential. Matched on the
+// upper-cased name split at "_", so TOKEN matches GITHUB_TOKEN but not
+// TOKENIZER_MODE.
+var secretWords = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "KEY", "APIKEY", "CREDENTIAL", "CREDENTIALS", "AUTH", "PAT", "COOKIE"}
+
+// ValidateEnv rejects pass-through variables that look like secrets
+// (GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY, ANTHROPIC_API_KEY): the agent must
+// never see a credential (hard requirement 3). Give the agent an API with
+// --secret instead, which keeps the key on the host.
+func ValidateEnv(name string) error {
+	for _, w := range strings.Split(strings.ToUpper(name), "_") {
+		if slices.Contains(secretWords, w) {
+			return fmt.Errorf("env %s looks like a secret and is never passed into the sandbox; use --secret for API keys (keys stay on the host)", name)
+		}
+	}
+	return nil
+}

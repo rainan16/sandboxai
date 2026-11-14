@@ -1,0 +1,104 @@
+// Package session starts the egress proxy for a run and builds the
+// environment the sandboxed agent sees (API base URLs, placeholder keys)
+// without ever exposing a real secret.
+package session
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/rainan16/sandboxai/internal/backend"
+	"github.com/rainan16/sandboxai/internal/policy"
+	"github.com/rainan16/sandboxai/internal/proxy"
+)
+
+// HostSecret reads a route's credential on the host side: the host
+// environment, or the Claude Code login (macOS Keychain).
+// Next: generic OS keychain (Windows Credential Manager, Secret Service).
+func HostSecret(r policy.Route) (string, error) {
+	if r.Source == "claude-oauth" {
+		return claudeOAuthToken()
+	}
+	if v := os.Getenv(r.SecretFrom); v != "" {
+		return v, nil
+	}
+	return "", fmt.Errorf("secret %s is not set on the host (export it before running sandboxai)", r.SecretFrom)
+}
+
+// HostHeaders returns the headers the proxy adds on a route: the MCP server's
+// own headers from the host config, or the route's header with HostSecret.
+func HostHeaders(r policy.Route) (map[string]string, error) {
+	if r.Source == "claude-mcp" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		return policy.ClaudeMCPHeaders(home, r.MCPScope, r.MCPServer)
+	}
+	v, err := HostSecret(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{r.Header: r.Prefix + v}, nil
+}
+
+// NoHeaders stands in for HostHeaders in a dry run: it reads no secret.
+func NoHeaders(policy.Route) (map[string]string, error) { return nil, nil }
+
+// Start prepares a session. headers is HostHeaders, or NoHeaders for a dry run. The returned cleanup must be called after the run.
+// Our proxy listens on a host loopback port and is srt's parentProxy: srt sets
+// the proxy variables inside and forwards to us. Routes use a fake host so the
+// request goes through srt's proxy.
+func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Logger, headers func(policy.Route) (map[string]string, error)) (*backend.Session, func(), error) {
+	s := &backend.Session{Policy: pol, Argv: argv, Env: setEnv(pol)}
+	if !pol.NeedsProxy() {
+		return s, func() {}, nil
+	}
+	srv, err := proxy.New(pol, headers, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, nil, err
+	}
+	s.ProxyTCP = l.Addr().String()
+
+	pctx, cancel := context.WithCancel(ctx)
+	go srv.Serve(pctx, l)
+
+	for _, r := range pol.Network.Routes {
+		if r.BaseURLEnv == "" {
+			continue // MCP routes: the URL is in the agent config, no key placeholder
+		}
+		s.Env = append(s.Env,
+			r.BaseURLEnv+"=http://"+proxy.RouteHost(r.Name)+r.BasePath,
+			r.SecretFrom+"="+proxy.Placeholder,
+		)
+	}
+	return s, func() { cancel(); l.Close() }, nil
+}
+
+func setEnv(pol policy.Policy) []string {
+	var out []string
+	for k, v := range pol.SetEnv {
+		out = append(out, k+"="+v)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// DenyOnly is a log writer that only shows blocked requests (default verbosity).
+type DenyOnly struct{}
+
+func (DenyOnly) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), "DENY") {
+		return os.Stderr.Write(p)
+	}
+	return len(p), nil
+}

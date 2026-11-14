@@ -1,0 +1,65 @@
+// Package backend runs a command under the sandbox engine. Today that is
+// Anthropic srt on macOS (ADR 0010).
+//
+// SandboxAI never falls back to a weaker sandbox: if srt cannot enforce the
+// policy, it refuses to start.
+package backend
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/rainan16/sandboxai/internal/platform"
+	"github.com/rainan16/sandboxai/internal/policy"
+)
+
+// Backend enforces a Policy around a command.
+type Backend interface {
+	Name() string
+	// Check returns nil if the backend can fully enforce policies on this host,
+	// otherwise an error explaining what is missing (shown by `sandboxai doctor`).
+	Check(p platform.Info) error
+	// Plan returns a human-readable description of what Run would execute.
+	Plan(s *Session) (string, error)
+	// Run executes the session's command inside the sandbox and returns its exit code.
+	Run(ctx context.Context, s *Session) (int, error)
+}
+
+// Session is everything a backend needs for one run.
+type Session struct {
+	Policy policy.Policy
+	Argv   []string
+	// ProxyTCP is the host loopback address of our proxy (srt's parentProxy).
+	ProxyTCP string
+	// Env is added to the filtered environment: API base URLs and placeholder
+	// keys. Never contains real secrets.
+	Env []string
+	// Stdout and Stderr replace the terminal when set (used by escape tests).
+	Stdout, Stderr io.Writer
+}
+
+// Requirement is one host dependency of the backend, as `sandboxai doctor` shows it.
+type Requirement struct {
+	Name    string
+	Have    string // found version or path; empty if missing
+	Want    string // required version, if any
+	OK      bool
+	Problem string // why it is not OK, with the fix if known
+}
+
+// Requirements lists the backend's host dependencies and whether each is met.
+func Requirements(p platform.Info) []Requirement {
+	if p.OS != "darwin" {
+		return []Requirement{{Name: "backend", Problem: fmt.Sprintf("no backend for %s yet (srt on macOS only)", p.OS)}}
+	}
+	return srtRequirements(p)
+}
+
+// Select returns the backend for this host, or an error if it cannot run here.
+func Select(p platform.Info) (Backend, error) {
+	if p.OS != "darwin" {
+		return nil, fmt.Errorf("no backend for %s yet (srt on macOS only)", p.OS)
+	}
+	return srt{}, srt{}.Check(p)
+}

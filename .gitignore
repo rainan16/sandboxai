@@ -1,0 +1,10 @@
+# Build output
+/bin/
+
+# Local notes, research, scratch files (not part of the project)
+/misc/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/

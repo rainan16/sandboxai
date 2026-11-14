@@ -1,0 +1,237 @@
+// Package policy defines the sandbox policy shared by every backend.
+package policy
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+// Policy is the single, backend-independent description of what a sandboxed
+// agent may do. Every backend must enforce it or refuse to start (fail closed).
+type Policy struct {
+	// Workdir is mounted read-write. Defaults to the current directory.
+	Workdir string `json:"workdir"`
+	// ReadOnly paths the agent may read (toolchains, system dirs).
+	ReadOnly []string `json:"read_only"`
+	// ReadWrite extra paths the agent may write.
+	ReadWrite []string `json:"read_write"`
+	// HideRead regions are unreadable except for the granted paths above and
+	// Workdir (gap G1). Default: the home directory, so dotfiles with plaintext
+	// secrets (shell rc, tool configs) stay hidden without listing each one.
+	HideRead []string `json:"hide_read"`
+	// Deny always wins, even inside granted paths (e.g. ~/.ssh, *.env).
+	Deny []string `json:"deny"`
+	// DenyWrite paths stay readable but are never writable, even inside
+	// granted paths (e.g. the agent's own settings and hooks).
+	DenyWrite []string `json:"deny_write"`
+	// Network controls egress. All allowed traffic goes through the
+	// SandboxAI proxy, which can inject credentials so the agent never sees them.
+	Network Network `json:"network"`
+	// Env lists environment variables passed through; everything else is stripped.
+	Env []string `json:"env"`
+	// SetEnv are fixed, non-secret variables set inside the sandbox.
+	SetEnv map[string]string `json:"set_env"`
+	// Strict: the agent gets web content only from allowed hosts. The proxy
+	// then refuses model API requests that use the provider's server-side web
+	// tools (web search, web fetch, MCP connector): they run on the
+	// provider's servers, so their traffic never passes the host allow list.
+	// Off by default.
+	Strict bool `json:"strict"`
+	// AllowWebSearch re-enables server-side web search in strict mode. Web
+	// fetch and the MCP connector stay blocked: they reach any URL.
+	AllowWebSearch bool `json:"allow_web_search"`
+}
+
+// Network is the egress part of a Policy. Nothing is reachable unless
+// listed here; with both lists empty the sandbox has no network.
+type Network struct {
+	AllowDomains []string `json:"allow_domains"` // "github.com", "*.npmjs.org"
+	Routes       []Route  `json:"routes"`
+}
+
+// Route forwards http://<Name>.sandboxai.internal/... to Upstream and adds
+// the real credential on the host side. The sandbox only sees BaseURLEnv
+// pointing at the route host and a placeholder in SecretFrom.
+type Route struct {
+	Name       string `json:"name"`
+	Upstream   string `json:"upstream"`    // https://api.anthropic.com
+	Header     string `json:"header"`      // x-api-key | Authorization
+	Prefix     string `json:"prefix"`      // "" | "Bearer "
+	SecretFrom string `json:"secret_from"` // host env var holding the key; in the sandbox it holds a placeholder
+	// Source says where the host reads the credential: "" = host env var
+	// SecretFrom, "claude-oauth" = Claude Code subscription login,
+	// "claude-mcp" = the headers of MCP server MCPServer in scope MCPScope of
+	// the host's ~/.claude.json (gap G16).
+	Source    string `json:"source"`
+	MCPScope  string `json:"mcp_scope,omitempty"`
+	MCPServer string `json:"mcp_server,omitempty"`
+	// AddHeader/AddValue: the proxy makes sure this value is in the
+	// (comma-separated) request header, e.g. anthropic-beta for OAuth.
+	AddHeader  string `json:"add_header"`
+	AddValue   string `json:"add_value"`
+	BaseURLEnv string `json:"base_url_env"` // env var the client reads, e.g. ANTHROPIC_BASE_URL
+	BasePath   string `json:"base_path"`    // appended to the route URL, e.g. "/v1"
+}
+
+// RouteDomain is the fake domain for routes: http://<Name>.sandboxai.internal.
+const RouteDomain = ".sandboxai.internal"
+
+// Presets cover the common model APIs so `--secret anthropic` just works.
+var Presets = map[string]Route{
+	"anthropic": {Name: "anthropic", Upstream: "https://api.anthropic.com", Header: "x-api-key", SecretFrom: "ANTHROPIC_API_KEY", BaseURLEnv: "ANTHROPIC_BASE_URL"},
+	"openai":    {Name: "openai", Upstream: "https://api.openai.com", Header: "Authorization", Prefix: "Bearer ", SecretFrom: "OPENAI_API_KEY", BaseURLEnv: "OPENAI_BASE_URL", BasePath: "/v1"},
+}
+
+// AddRoute adds a route preset by name. Custom routes go in the policy file.
+func (p *Policy) AddRoute(spec string) error {
+	if r, ok := Presets[spec]; ok {
+		p.SetRoute(r)
+		return nil
+	}
+	return fmt.Errorf("unknown secret route %q (known: anthropic, openai; custom routes go in the policy file)", spec)
+}
+
+// SetRoute adds r, replacing an existing route with the same name, so
+// `--secret anthropic` plus the claude preset yields one route (the preset's).
+func (p *Policy) SetRoute(r Route) {
+	for i, old := range p.Network.Routes {
+		if old.Name == r.Name {
+			p.Network.Routes[i] = r
+			return
+		}
+	}
+	p.Network.Routes = append(p.Network.Routes, r)
+}
+
+// NeedsProxy reports whether any network access is granted.
+func (p Policy) NeedsProxy() bool {
+	return len(p.Network.AllowDomains) > 0 || len(p.Network.Routes) > 0
+}
+
+// Default returns a deny-by-default policy rooted at workdir.
+func Default(workdir string) Policy {
+	home, _ := os.UserHomeDir()
+	return Policy{
+		Workdir:   workdir,
+		HideRead:  []string{home},
+		Deny:      defaultDeny(home),
+		DenyWrite: projectAgentConfig(workdir),
+		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "SHELL", "TMPDIR"},
+	}
+}
+
+// projectAgentConfig: files in the workdir that an agent runs on the HOST,
+// outside the sandbox, the next time the user starts it in this project
+// (hooks, status line, MCP servers, permission allow lists). If the sandboxed
+// agent could write them, it could plant code that escapes later. srt already
+// protects .git/hooks, .git/config, .mcp.json, .vscode, .idea,
+// .claude/commands and .claude/agents; we add the rest and repeat the Claude
+// ones so we do not depend on srt's list staying the same.
+func projectAgentConfig(workdir string) []string {
+	var out []string
+	for _, p := range []string{
+		".claude/settings.json", ".claude/settings.local.json",
+		".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents",
+		".mcp.json",
+	} {
+		out = append(out, filepath.Join(workdir, filepath.FromSlash(p)))
+	}
+	return out
+}
+
+// defaultDeny is the built-in credential deny list (gap W3).
+func defaultDeny(home string) []string {
+	deny := []string{"**/.env", "**/.env.*", "**/.envrc"}
+	for _, p := range []string{
+		".ssh", ".gnupg", ".aws", ".kube", ".azure", ".config/gcloud", ".config/gh",
+		".docker/config.json", ".npmrc", ".netrc", ".git-credentials", ".pypirc",
+		".config/sandboxai", // agent must not edit its own policy
+		".bash_history", ".zsh_history", ".zsh_sessions", ".python_history", ".node_repl_history",
+		// macOS: keychains, cookies, browser profiles
+		"Library/Keychains", "Library/Cookies",
+		"Library/Application Support/Google/Chrome",
+		"Library/Application Support/Firefox",
+		"Library/Application Support/BraveSoftware",
+		"Library/Application Support/Microsoft Edge",
+		"Library/Safari",
+	} {
+		deny = append(deny, filepath.Join(home, filepath.FromSlash(p)))
+	}
+	return deny
+}
+
+// Load reads a JSON policy and fills unset fields from Default.
+func Load(path, workdir string) (Policy, error) {
+	p := Default(workdir)
+	if path == "" {
+		return p, p.Validate()
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return p, fmt.Errorf("read policy: %w", err)
+	}
+	if err := json.Unmarshal(b, &p); err != nil {
+		return p, fmt.Errorf("parse policy %s: %w", path, err)
+	}
+	if p.Workdir == "" {
+		p.Workdir = workdir
+	}
+	// A policy file adds to the built-in deny lists and the hidden home; it
+	// can never drop them (a "deny": [] would otherwise expose ~/.ssh,
+	// keychains, .env files; a "hide_read": [] every dotfile, gap G10).
+	def := Default(p.Workdir)
+	p.HideRead = union(p.HideRead, def.HideRead)
+	p.Deny = union(p.Deny, def.Deny)
+	p.DenyWrite = union(p.DenyWrite, def.DenyWrite)
+	return p, p.Validate()
+}
+
+// union returns a followed by the entries of b not already in it.
+func union(a, b []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range append(append([]string{}, a...), b...) {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Validate reports a policy the sandbox could not enforce as intended: a
+// workdir or granted path too broad to keep the home hidden (gap G1), a host
+// pattern broader than one domain, or a pass-through variable that looks
+// like a secret (hard requirement 3). Flags, the saved config and policy
+// files all go through the same checks.
+func (p Policy) Validate() error {
+	if p.Workdir == "" {
+		return errors.New("workdir is required")
+	}
+	if ValidatePath(p.Workdir) != nil {
+		return fmt.Errorf("workdir %s is writable inside, and it is the whole disk or contains your home directory; start sandboxai from a project folder", p.Workdir)
+	}
+	for _, path := range append(slices.Clone(p.ReadOnly), p.ReadWrite...) {
+		if err := ValidatePath(path); err != nil {
+			return err
+		}
+	}
+	for _, d := range p.Network.AllowDomains {
+		if err := ValidateDomain(d); err != nil {
+			return err
+		}
+	}
+	// set_env holds fixed values from a policy file; a secret there would
+	// reach the agent just like a passed-through one.
+	for _, e := range append(slices.Clone(p.Env), slices.Sorted(maps.Keys(p.SetEnv))...) {
+		if err := ValidateEnv(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}

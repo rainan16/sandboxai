@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Superseded. New decisions get the next number; superseded ADRs stay and link to their replacement.
+
+| # | Decision | Status | Date |
+|---|---|---|---|
+| 0001 | Open source only; must run on Windows native, WSL2, Linux, macOS | Accepted | 2026-11-10 |
+| 0002 | Single Go CLI, stdlib only, no daemon | Accepted (amended by 0010) | 2026-11-10 |
+| 0003 | At most two backends per platform: OS-level default, microVM opt-in | Superseded by 0010 | 2026-11-10 |
+| 0004 | Fail closed; reject WSL1 | Accepted | 2026-11-10 |
+| 0005 | Secrets stay on host; proxy injects credentials; env allow list | Accepted | 2026-11-10 |
+| 0006 | Linux/WSL2 proxy via Unix socket + in-sandbox bridge | Superseded by 0010 | 2026-11-10 |
+| 0007 | No TLS interception; HTTPS passthrough for allowed hosts | Accepted | 2026-11-10 |
+| 0008 | Filesystem model v0: read broadly, write narrowly, deny sensitive | Amended 2026-11-14 (home hidden, G1) | 2026-11-10 |
+| 0009 | Policy as JSON + additive CLI flags; user-global config; one validation | Accepted (amended 2026-11-14) | 2026-11-10 |
+| 0010 | srt as the OS-level engine, unbundled for now | Accepted | 2026-11-14 |
+| 0011 | Tell agents about the sandbox through their presets | Accepted | 2026-11-14 |
+| 0012 | Strict mode blocks the model API's server-side web tools (default off) | Accepted | 2026-11-14 |

@@ -1,0 +1,421 @@
+// Package proxy is the SandboxAI egress proxy. It is the sandbox's only way
+// out to the network and the only place real credentials exist.
+//
+//   - CONNECT / absolute-URL requests: allowed only for allow-listed hosts
+//     (HTTPS is passed through untouched, no TLS interception).
+//   - Routes: requests to http://<name>.sandboxai.internal/... are forwarded to
+//     a fixed upstream with the real API key added by the proxy. The agent is
+//     pointed at the route via a base-URL env var and only ever holds a
+//     placeholder key.
+//   - Loopback, link-local, private-network and cloud-metadata destinations
+//     are always refused.
+//   - Strict mode: model API requests that use the provider's server-side web
+//     tools are refused (see serverTool).
+package proxy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/rainan16/sandboxai/internal/policy"
+)
+
+const Placeholder = "sandboxai-injected-by-proxy"
+
+// RouteDomain is the fake domain for routes. Requests reach us through srt's
+// proxy (we are its parentProxy). It never resolves; only this proxy answers for it.
+const RouteDomain = policy.RouteDomain
+
+// RouteHost returns the fake host name of a route.
+func RouteHost(name string) string { return name + RouteDomain }
+
+type Server struct {
+	allow  []string
+	routes map[string]route
+	log    *log.Logger
+	srv    *http.Server
+	// strict refuses server-side web tools on routes; webSearch exempts search.
+	strict, webSearch bool
+	// direct carries plain-HTTP requests to allowed hosts; it dials through
+	// dial, so internal addresses stay refused. Shared to reuse connections.
+	direct *http.Transport
+}
+
+type route struct {
+	upstream *url.URL
+	headers  func() (map[string]string, error) // real credentials, host side only
+	addHdr   string
+	addVal   string
+	modelAPI bool // a model API (not an MCP server): strict mode inspects its requests
+}
+
+// New builds a proxy from the policy. headers(route) returns the credential
+// headers from the host (environment, OS keychain, agent config); they are
+// never passed to the sandbox. It is called once at start (fail early) and
+// again for every request, so a token refreshed on the host is picked up.
+func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error), logger *log.Logger) (*Server, error) {
+	s := &Server{allow: pol.Network.AllowDomains, routes: map[string]route{}, log: logger,
+		strict: pol.Strict, webSearch: pol.AllowWebSearch}
+	s.direct = &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		h, p, _ := net.SplitHostPort(addr)
+		return s.dial(ctx, h, p)
+	}}
+	for _, r := range pol.Network.Routes {
+		u, err := url.Parse(r.Upstream)
+		if err != nil || u.Scheme != "https" {
+			return nil, fmt.Errorf("route %s: upstream must be https URL", r.Name)
+		}
+		r := r
+		if _, err := headers(r); err != nil {
+			return nil, fmt.Errorf("route %s: %w", r.Name, err)
+		}
+		s.routes[r.Name] = route{upstream: u, headers: func() (map[string]string, error) { return headers(r) }, addHdr: r.AddHeader, addVal: r.AddValue,
+			modelAPI: r.Source != "claude-mcp"}
+	}
+	return s, nil
+}
+
+// Serve accepts connections on l until ctx is done.
+func (s *Server) Serve(ctx context.Context, l net.Listener) {
+	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 30 * time.Second}
+	go func() { <-ctx.Done(); s.srv.Close(); s.direct.CloseIdleConnections() }()
+	_ = s.srv.Serve(l)
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodConnect:
+		s.connect(w, r)
+	case r.URL.IsAbs():
+		s.forward(w, r)
+	default:
+		http.Error(w, "sandboxai proxy: unknown request", http.StatusBadRequest)
+	}
+}
+
+func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path string) {
+	rt, ok := s.routes[name]
+	if !ok {
+		http.Error(w, "sandboxai proxy: unknown route "+name, http.StatusNotFound)
+		return
+	}
+	if s.strict && rt.modelAPI && r.Method == http.MethodPost {
+		if why := s.inspect(r); why != "" {
+			s.log.Printf("DENY route %s: %s (strict mode)", name, why)
+			apiBlocked(w, why)
+			return
+		}
+	}
+	creds, err := rt.headers()
+	if err != nil {
+		s.log.Printf("DENY route %s: %v", name, err)
+		http.Error(w, "sandboxai proxy: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	s.log.Printf("route %s %s /%s", name, r.Method, path)
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme = rt.upstream.Scheme
+			pr.Out.URL.Host = rt.upstream.Host
+			pr.Out.URL.Path = strings.TrimSuffix(rt.upstream.Path, "/") + "/" + path
+			pr.Out.Host = rt.upstream.Host
+			// Drop whatever the agent sent and set the real credential.
+			pr.Out.Header.Del("Authorization")
+			pr.Out.Header.Del("X-Api-Key")
+			for k, v := range creds {
+				pr.Out.Header.Set(k, v)
+			}
+			if rt.addHdr != "" && !strings.Contains(pr.Out.Header.Get(rt.addHdr), rt.addVal) {
+				if old := pr.Out.Header.Get(rt.addHdr); old != "" {
+					pr.Out.Header.Set(rt.addHdr, old+","+rt.addVal)
+				} else {
+					pr.Out.Header.Set(rt.addHdr, rt.addVal)
+				}
+			}
+		},
+		FlushInterval: -1, // stream SSE responses immediately
+	}
+	rp.ServeHTTP(w, r)
+}
+
+func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
+	host, port, err := net.SplitHostPort(r.Host)
+	if err != nil || !s.allowed(host) {
+		s.deny(w, r.Host)
+		return
+	}
+	dst, err := s.dial(r.Context(), host, port)
+	if err != nil {
+		s.dialError(w, r.Host, err)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		dst.Close()
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	src, buf, err := hj.Hijack()
+	if err != nil {
+		dst.Close()
+		return
+	}
+	s.log.Printf("connect %s", r.Host)
+	_, _ = src.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	if n := buf.Reader.Buffered(); n > 0 {
+		b, _ := buf.Reader.Peek(n)
+		_, _ = dst.Write(b)
+	}
+	go func() { _, _ = io.Copy(dst, src); dst.Close() }()
+	_, _ = io.Copy(src, dst)
+	src.Close()
+}
+
+func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
+	if name, ok := strings.CutSuffix(strings.ToLower(r.URL.Hostname()), RouteDomain); ok {
+		s.serveRoute(w, r, name, strings.TrimPrefix(r.URL.Path, "/"))
+		return
+	}
+	if !s.allowed(r.URL.Hostname()) {
+		s.deny(w, r.URL.Host)
+		return
+	}
+	s.log.Printf("http %s %s", r.Method, r.URL.Host)
+	rp := &httputil.ReverseProxy{
+		Rewrite:      func(pr *httputil.ProxyRequest) { pr.Out.URL = r.URL },
+		Transport:    s.direct,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) { s.dialError(w, r.URL.Host, err) },
+	}
+	rp.ServeHTTP(w, r)
+}
+
+// deny answers a host outside the allow list. The status line, header and
+// body all say it is a deliberate policy block, so the agent does not take it
+// for an outage and retry or work around it.
+func (s *Server) deny(w http.ResponseWriter, host string) {
+	s.log.Printf("DENY %s (not in allow list; add with --allow-net or `sandboxai allow net`)", host)
+	blocked(w, host+" is not on the allow list; the user can allow it on the host with `sandboxai allow net HOST`")
+}
+
+// dialError answers a failed upstream connection: 403 for an address the
+// proxy always refuses, 502 for a real network error.
+func (s *Server) dialError(w http.ResponseWriter, host string, err error) {
+	var be *blockedAddrError
+	if errors.As(err, &be) {
+		s.log.Printf("DENY %s (%v)", host, err)
+		blocked(w, err.Error()+"; internal addresses are never reachable from the sandbox")
+		return
+	}
+	http.Error(w, err.Error(), http.StatusBadGateway)
+}
+
+func blocked(w http.ResponseWriter, why string) {
+	w.Header().Set("X-Proxy-Error", "blocked-by-sandboxai-policy")
+	http.Error(w, "blocked by sandbox policy (deliberate, not a network error): "+why, http.StatusForbidden)
+}
+
+// inspect reads a model API request body in strict mode and returns why it
+// is refused, or "". The body is put back for forwarding.
+func (s *Server) inspect(r *http.Request) string {
+	if enc := r.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
+		return "compressed request body (" + enc + ") cannot be checked"
+	}
+	body, err := io.ReadAll(r.Body)
+	r.Body.Close()
+	if err != nil {
+		return "request body unreadable: " + err.Error()
+	}
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(body)), int64(len(body))
+	return serverTool(body, s.webSearch)
+}
+
+// serverTool returns why a model API request body is refused in strict mode,
+// or "". Refused: tools the provider runs on its own servers, whose traffic
+// never passes this proxy: web search (Anthropic web_search_*, OpenAI
+// web_search*) unless allowSearch, web fetch (web_fetch_*), and Anthropic's
+// MCP connector (mcp_servers). The agent can craft this body itself (it has
+// the route URL), so parsing fails closed: a JSON body that is not a clean
+// object, a duplicate key or a malformed tools list is refused, since the
+// provider might read it differently. Non-JSON bodies (file uploads) pass;
+// they cannot carry tools.
+func serverTool(body []byte, allowSearch bool) string {
+	trimmed := bytes.TrimLeft(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return ""
+	}
+	top, err := jsonObject(trimmed)
+	if err != nil {
+		return "request body cannot be checked: " + err.Error()
+	}
+	if v, ok := top["mcp_servers"]; ok && !emptyJSON(v) {
+		return "the MCP connector (mcp_servers) reaches servers outside the allow list"
+	}
+	raw, ok := top["tools"]
+	if !ok || emptyJSON(raw) {
+		return ""
+	}
+	var tools []json.RawMessage
+	if err := json.Unmarshal(raw, &tools); err != nil {
+		return "tools list cannot be checked: " + err.Error()
+	}
+	for _, t := range tools {
+		obj, err := jsonObject(t)
+		if err != nil {
+			return "tool entry cannot be checked: " + err.Error()
+		}
+		var typ string
+		if v, ok := obj["type"]; ok {
+			if err := json.Unmarshal(v, &typ); err != nil {
+				return "tool type cannot be checked"
+			}
+		}
+		switch {
+		case strings.HasPrefix(typ, "web_fetch"):
+			return "server-side web fetch (" + typ + ") reaches hosts outside the allow list"
+		case strings.HasPrefix(typ, "web_search") && !allowSearch:
+			return "server-side web search (" + typ + ") reaches hosts outside the allow list; the user can allow it with `sandboxai allow web-search`"
+		}
+	}
+	return ""
+}
+
+// jsonObject decodes one JSON object into its members and rejects duplicate
+// keys (decoders disagree on which one wins) and trailing data.
+func jsonObject(b []byte) (map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	out := map[string]json.RawMessage{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		k, _ := t.(string)
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("duplicate key %q", k)
+		}
+		out[k] = v
+	}
+	if _, err := dec.Token(); err != nil { // closing }
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after JSON object")
+	}
+	return out, nil
+}
+
+// emptyJSON: null, [] or {}.
+func emptyJSON(v json.RawMessage) bool {
+	var x any
+	if json.Unmarshal(v, &x) != nil {
+		return false
+	}
+	switch x := x.(type) {
+	case nil:
+		return true
+	case []any:
+		return len(x) == 0
+	case map[string]any:
+		return len(x) == 0
+	}
+	return false
+}
+
+// apiBlocked answers a refused model API request in the provider's error
+// shape (Anthropic; OpenAI clients read error.message too), so the agent
+// shows the reason. 403 is not retried by the SDKs.
+func apiBlocked(w http.ResponseWriter, why string) {
+	msg := "blocked by sandbox policy (deliberate, not a network error): " + why
+	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "permission_error", "message": msg}})
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Proxy-Error", "blocked-by-sandboxai-policy")
+	w.WriteHeader(http.StatusForbidden)
+	_, _ = w.Write(b)
+}
+
+// blockedAddrError: the host resolves to an address the proxy always refuses.
+type blockedAddrError struct {
+	host string
+	ip   net.IP
+}
+
+func (e *blockedAddrError) Error() string {
+	return fmt.Sprintf("%s resolves to internal address %s", e.host, e.ip)
+}
+
+func (s *Server) allowed(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, a := range s.allow {
+		a = strings.ToLower(a)
+		if a == host || (strings.HasPrefix(a, "*.") && strings.HasSuffix(host, a[1:])) {
+			return true
+		}
+	}
+	return false
+}
+
+// dial resolves once, refuses the host if any address is internal, and
+// connects to the resolved IPs in order (e.g. IPv6 first, then IPv4).
+func (s *Server) dial(ctx context.Context, host, port string) (net.Conn, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return nil, fmt.Errorf("resolve %s: %v", host, err)
+	}
+	for _, ip := range ips {
+		if blockedIP(ip.IP) {
+			return nil, &blockedAddrError{host, ip.IP}
+		}
+	}
+	return dialFirst(ctx, ips, port)
+}
+
+// dialFirst connects to the first reachable IP and returns the last error if none is.
+func dialFirst(ctx context.Context, ips []net.IPAddr, port string) (net.Conn, error) {
+	d := net.Dialer{Timeout: 10 * time.Second}
+	var err error
+	for _, ip := range ips {
+		var c net.Conn
+		if c, err = d.DialContext(ctx, "tcp", net.JoinHostPort(ip.IP.String(), port)); err == nil {
+			return c, nil
+		}
+	}
+	return nil, err
+}
+
+// cgnat is 100.64.0.0/10 (carrier-grade NAT, also Tailscale addresses).
+var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
+
+// blockedIP refuses everything that is not the public internet: loopback,
+// link-local, cloud metadata, and private networks (RFC 1918, IPv6 ULA,
+// CGNAT/VPN). An allowed domain that resolves to a LAN address (DNS
+// rebinding, split-horizon DNS) must not reach the user's network.
+func blockedIP(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() ||
+		ip.IsPrivate() || ip.IsMulticast() || cgnat.Contains(ip) {
+		return true
+	}
+	for _, m := range []string{"100.100.100.200", "192.0.0.192"} { // Alibaba / Oracle metadata
+		if ip.Equal(net.ParseIP(m)) {
+			return true
+		}
+	}
+	return false
+}

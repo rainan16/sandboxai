@@ -1,0 +1,26 @@
+# ADR 0011: Tell agents about the sandbox through their presets
+
+Status: Accepted — 2026-11-14
+
+## Context
+When a host is not on the allow list, the agent should know it is a deliberate block, not an outage, so it reports it instead of retrying or looking for a way around. srt and our proxy already answer with a clear 403 (`host is not on the allow list`, `blocked by sandbox policy`, `X-Proxy-Error`), and curl shows it. But agents fetch with Node: `fetch` ignores `HTTPS_PROXY` and fails with `fetch failed` / `ENOTFOUND`; with `NODE_USE_ENV_PROXY=1` it fails with `Request was cancelled.` The status and reason are lost. Without TLS interception (ADR 0007) we cannot add a readable error page. No agent-neutral channel reaches the model.
+
+## Decision
+- One agent-neutral text, `policy.SandboxNote`: you are in a sandbox, the allowed hosts (final list: saved allowances + flags), what a block looks like, do not retry or work around it, tell the user to run `sandboxai allow net HOST` and restart.
+- 2026-11-14: folders too. The note lists the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs), says a denied path is a deliberate `EPERM`, and points to `sandboxai allow read|write PATH`.
+- 2026-11-14: in strict mode (ADR 0012) the note adds that the model API's own web search, web fetch and MCP connector are blocked too, and points to `sandboxai allow web-search` while search is blocked.
+- Each agent preset delivers it in the agent's own documented way: `Agent{Setup, Instruct}`. `Instruct` is nil for agents without a model (shells).
+- Claude Code: `--append-system-prompt`, merged into the user's own if given; not added to subcommands (`claudeSubcommands`).
+- OpenCode, Codex: with their presets.
+- Our proxy keeps answering denials and internal addresses with 403 `blocked by sandbox policy (deliberate, not a network error)` + `X-Proxy-Error: blocked-by-sandboxai-policy` for tools that show it.
+
+## Rejected
+- `AGENTS.md` / `CLAUDE.md` written into the project: closest to a cross-agent standard, but changes the user's repo and leaks into host sessions.
+- Undocumented agent env vars (e.g. Claude's `CLAUDE_CODE_APPEND_PROMPT_HEAD`): unstable, still agent-specific.
+- `NODE_USE_ENV_PROXY=1` by default: the error is no clearer.
+
+## Consequences
+- Verified with a real `claude -p` run: Claude names the blocked host as a sandbox policy block, does not retry, suggests the fix.
+- Shells and `-- CMD` get no note; generic clients still see `fetch failed` (gap F23).
+- The Claude subcommand list must be re-checked when bumping the tested Claude version (gap F24).
+- Allow-list changes need a restart (gap F9).

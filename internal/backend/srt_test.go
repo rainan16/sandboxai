@@ -1,0 +1,69 @@
+package backend
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/rainan16/sandboxai/internal/policy"
+)
+
+func TestSrtSettings(t *testing.T) {
+	pol := policy.Default("/work")
+	pol.ReadWrite = []string{"/extra"}
+	pol.Network.AllowDomains = []string{"example.com"}
+	if err := pol.AddRoute("anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	set := buildSrtSettings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234"}, "", "/private/settings")
+
+	if !slices.Equal(set.Filesystem.AllowWrite, []string{"/work", "/extra"}) {
+		t.Fatalf("allowWrite %v", set.Filesystem.AllowWrite)
+	}
+	for _, d := range []string{"**/.env", "/private/settings"} {
+		if !slices.Contains(set.Filesystem.DenyRead, d) || !slices.Contains(set.Filesystem.DenyWrite, d) {
+			t.Fatalf("%s missing from deny lists", d)
+		}
+	}
+	// G1: home is hidden, only granted paths are re-opened for reading.
+	if !slices.Contains(set.Filesystem.DenyRead, pol.HideRead[0]) {
+		t.Fatalf("home not hidden: denyRead %v", set.Filesystem.DenyRead)
+	}
+	if !slices.Equal(set.Filesystem.AllowRead, []string{"/work", "/extra"}) {
+		t.Fatalf("allowRead %v", set.Filesystem.AllowRead)
+	}
+	if !slices.Equal(set.Network.AllowedDomains, []string{"example.com", "anthropic.sandboxai.internal"}) {
+		t.Fatalf("allowedDomains %v", set.Network.AllowedDomains)
+	}
+	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTPS != "http://127.0.0.1:1234" {
+		t.Fatalf("parentProxy %+v", set.Network.ParentProxy)
+	}
+
+	// No network granted: no parent proxy, empty allow list (srt denies all).
+	set = buildSrtSettings(&Session{Policy: policy.Default("/work")}, "")
+	if set.Network.ParentProxy != nil || len(set.Network.AllowedDomains) != 0 || len(set.Network.AllowUnixSockets) != 0 {
+		t.Fatalf("network not closed: %+v", set.Network)
+	}
+
+	// F17: Unix sockets only in the per-run runtime dir, which is writable.
+	set = buildSrtSettings(&Session{Policy: policy.Default("/work")}, "/private/tmp/sandboxai-run-1")
+	if !slices.Equal(set.Network.AllowUnixSockets, []string{"/private/tmp/sandboxai-run-1"}) ||
+		!slices.Contains(set.Filesystem.AllowWrite, "/private/tmp/sandboxai-run-1") {
+		t.Fatalf("runtime dir: %+v", set)
+	}
+}
+
+// The real key must never be in the env we hand to srt, even if listed in --env.
+func TestSandboxEnvDropsSecrets(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-real")
+	t.Setenv("UNLISTED_SECRET", "x")
+	pol := policy.Default("/work")
+	pol.Env = append(pol.Env, "ANTHROPIC_API_KEY")
+	if err := pol.AddRoute("anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range sandboxEnv(&Session{Policy: pol}) {
+		if kv == "ANTHROPIC_API_KEY=sk-real" || kv == "UNLISTED_SECRET=x" {
+			t.Fatalf("secret leaked: %s", kv)
+		}
+	}
+}
