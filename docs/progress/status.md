@@ -32,12 +32,12 @@ Mac milestone (reached 2026-11-14):
 - No token refresh by sandboxai: expired host login → run `claude` once outside the sandbox.
 - `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes.
 - Code is srt-only: bwrap, wintoken, microvm, Linux socket bridge, `/r/NAME` proxy path, `--isolation`/`--backend` flags removed (backup `misc/removed-non-srt/`).
-- Not a git repo yet. Repo review 2026-11-14 done (validation, signals, cleanups) and strict mode added; details in `log.md`.
+- Git: pushed to https://github.com/rainan16/sandboxai (private, `main`, 2026-11-14). Repo review 2026-11-14 done (validation, signals, cleanups) and strict mode added; details in `log.md`.
 - Real config (`~/.config/sandboxai/config.json`): strict mode still off, so sandboxed Claude can still use web search; `sandboxai strict on` to block it.
 
 ## Next steps (in order)
 1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
-2. git init + push to https://github.com/rainan16/sandboxai (empty).
+2. CI: GitHub Actions running `make check` on macOS (F6).
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
 4. WSL2 on srt (Linux path): bwrap + netns + seccomp; reject WSL1; deny /mnt/*, WSL interop (P2).
 5. Later: native Windows on srt (alpha, P1).

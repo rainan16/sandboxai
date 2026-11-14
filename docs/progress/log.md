@@ -1,5 +1,8 @@
 # Progress log
 
+## 2026-11-14 — Git repo
+- `git init` (branch `main`), initial commit, pushed to https://github.com/rainan16/sandboxai (private). `bin/` and `misc/` stay out (`.gitignore`); secret scan before the commit found only fake test tokens.
+
 ## 2026-11-14 — Strict mode: block the model API's server-side web tools
 - User report: sandboxed Claude read data from sites that were not allowed ("research latest zero day vectors"). Reproduced with `-v`: only `route anthropic POST /v1/messages`; WebSearch returned iana.org results (runs on Anthropic's servers), local WebFetch of example.org was blocked. Not an escape, but the allow list does not cover server-side tools (G17).
 - New **strict mode**, off by default (ADR 0012): `sandboxai strict on|off`, `--strict`, policy `strict`. The proxy refuses model API POSTs that use web search, web fetch or the MCP connector (403 `permission_error` + `X-Proxy-Error`); `sandboxai allow web-search` / `--allow-web-search` re-enables search. Body check fails closed (duplicate keys, malformed tools, trailing data, compressed body); MCP routes not inspected. Sandbox note says strict mode is on; `doctor`, `allow list` and run start show it.
