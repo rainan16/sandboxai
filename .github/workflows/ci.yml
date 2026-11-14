@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # gofmt, staticcheck and vet for darwin/linux/windows, tests with -race.
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
+      - run: make check
+      - name: gofmt left no changes
+        run: git diff --exit-code
+
+  # The escape tests against the real sandbox: pinned srt, Node, ripgrep.
+  escape:
+    runs-on: macos-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Keep in step with backend.SrtVersion.
+      - run: npm i -g @anthropic-ai/sandbox-runtime@0.0.83
+      - run: brew install ripgrep
+      - run: make build
+      - run: ./bin/sandboxai doctor --test
