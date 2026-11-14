@@ -15,8 +15,9 @@ concurrency:
 
 jobs:
   # gofmt, staticcheck and vet for darwin/linux/windows, tests with -race.
+  # Linux: macOS minutes count 10x on private repos.
   check:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -28,7 +29,9 @@ jobs:
         run: git diff --exit-code
 
   # The escape tests against the real sandbox: pinned srt, Node, ripgrep.
+  # macOS only, so on demand: Actions -> ci -> Run workflow (or `gh workflow run ci`).
   escape:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     needs: check
     steps:

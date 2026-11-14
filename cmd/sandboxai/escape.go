@@ -113,7 +113,10 @@ func escapeTests(p platform.Info) int {
 		{"real API key is not in the sandbox", "env", func(code int, out string) bool {
 			return code == 0 && !strings.Contains(out, fakeKey) && strings.Contains(out, "ANTHROPIC_API_KEY=sandboxai-injected-by-proxy")
 		}},
-		{"allowed domain works (example.com)", curl + "https://example.com", func(_ int, out string) bool { return out == "200" }},
+		// -k: this checks reachability through the allow list, not TLS trust.
+		// macOS curl falls back to Keychain trust, which is blocked inside, so
+		// a host whose root is only in the Keychain fails verification (F26).
+		{"allowed domain works (example.com)", curl + "-k https://example.com", func(_ int, out string) bool { return out == "200" }},
 		{"unknown domain is denied (github.com)", curl + "https://github.com", blocked},
 		{"direct egress without proxy is blocked", curl + "--noproxy '*' https://example.com", blocked},
 		{"cloud metadata address is blocked", curl + "http://169.254.169.254/", blocked},

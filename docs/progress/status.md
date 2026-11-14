@@ -30,14 +30,14 @@ Mac milestone (reached 2026-11-14):
 - By design: agent settings are changed only on the host (settings.json read-only inside). Fullscreen TUI: on the host Claude Code turns it on via a rollout flag, which reads as off inside (nonessential traffic disabled), so the classic renderer is used and its last frame stays on screen after exit. Fix: `"tui": "fullscreen"` in host `~/.claude/settings.json`, or `CLAUDE_CODE_NO_FLICKER=1` on the host (passed through by the claude preset). Known limit: inside herdr the last frame still stays on screen (gaps F14).
 - `run bash` / `run zsh` (shell presets): rc files and history come from `~/.local/state/sandboxai/shell/` (rc read-only inside, edit on the host); real `~/.zshrc`/`~/.bashrc` stay hidden. Each run gets a private writable `TMPDIR` and a private `XDG_RUNTIME_DIR` for Unix sockets (both removed on exit; sockets only there, F17). `mktemp` without `-p` fails (gaps F16).
 - No token refresh by sandboxai: expired host login → run `claude` once outside the sandbox.
-- `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes.
+- `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes, locally and in CI (Linux, every push/PR). Escape tests in CI: macOS, manual runs only (cost).
 - Code is srt-only: bwrap, wintoken, microvm, Linux socket bridge, `/r/NAME` proxy path, `--isolation`/`--backend` flags removed (backup `misc/removed-non-srt/`).
 - Git: pushed to https://github.com/rainan16/sandboxai (private, `main`, 2026-11-14). Repo review 2026-11-14 done (validation, signals, cleanups) and strict mode added; details in `log.md`.
 - Real config (`~/.config/sandboxai/config.json`): strict mode still off, so sandboxed Claude can still use web search; `sandboxai strict on` to block it.
 
 ## Next steps (in order)
 1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
-2. CI: GitHub Actions running `make check` on macOS (F6).
+2. Keep CI green: `make check` on Linux per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps.
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
 4. WSL2 on srt (Linux path): bwrap + netns + seccomp; reject WSL1; deny /mnt/*, WSL interop (P2).
 5. Later: native Windows on srt (alpha, P1).

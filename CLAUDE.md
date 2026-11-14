@@ -37,7 +37,8 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 
 ## Commands
 ```bash
-make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race
+make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
+gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x on a private repo)
 make build                # -> bin/sandboxai
 ./bin/sandboxai doctor --test
 ./bin/sandboxai run --dry-run --secret anthropic --allow-net example.com -- env   # flags before the command

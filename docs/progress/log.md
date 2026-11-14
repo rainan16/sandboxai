@@ -1,5 +1,9 @@
 # Progress log
 
+## 2026-11-14 — CI
+- `.github/workflows/ci.yml`: `make check` (staticcheck 2025.1.1, Go from `go.mod`) on `ubuntu-latest` for every push to `main` and every PR; escape tests on `macos-latest` only on manual runs (`gh workflow run ci`), because macOS minutes count 10x on a private repo. srt pinned in the workflow too (keep in step with `backend.SrtVersion`).
+- First macOS run: `make check` passed, escape tests 27/28. "allowed domain works" failed with curl exit 60. Three diagnostic runs (throwaway branch, deleted): tunnel through srt and our proxy works; `/etc/ssl/cert.pem` readable inside; outside curl verifies, inside fails even with `--cacert`. The runner image replaced `cert.pem`; macOS curl outside falls back to Keychain trust, which is blocked inside (gap F26). The test now uses `curl -k` (it checks reachability through the allow list, not TLS trust).
+
 ## 2026-11-14 — Git repo
 - `git init` (branch `main`), initial commit, pushed to https://github.com/rainan16/sandboxai (private). `bin/` and `misc/` stay out (`.gitignore`); secret scan before the commit found only fake test tokens.
 
