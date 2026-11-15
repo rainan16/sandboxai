@@ -1,5 +1,26 @@
 # Progress log
 
+## 2026-11-15 — Review of ADR 0014 (AppArmor): kept; 25.04+ conflict; CI on 25.04/26.04
+- Alternatives checked, all rejected: machine-wide sysctl (fallback only), Ubuntu's `bwrap-userns-restrict` (children get no capabilities, stacks on the helper's profile), `unconfined` + `userns` (bypass), setuid bwrap (helper still needs a profile), Landlock (second engine, hard requirement 5).
+- Found: 25.04+ ship `bwrap-userns-restrict` in the `apparmor` package; our install refuses next to it. Candidate fix: AppArmor 4.1 `priority=` (unverified).
+- CI `escape-ubuntu-vm`: Ubuntu 25.04 and 26.04 cloud images in QEMU/KVM on ubuntu-latest (`.github/scripts/escape-ubuntu-vm.sh`; image sha256 from SHA256SUMS; Node + srt copied from the runner), restriction asserted on, install script, `doctor`, `doctor --test`. `continue-on-error` until the conflict is fixed. 25.04 is EOL (2026-01); its image is still on cloud-images.ubuntu.com.
+
+## 2026-11-15 — AppArmor policy for Ubuntu 24.04+ instead of the machine-wide sysctl (P9)
+Result:
+- `sandboxai doctor --apparmor-install` prints a root script (review, then `| sudo sh`; again after an srt upgrade). It copies srt's `apply-seccomp` into a root-only temp dir, checks it against `backend.SeccompHelperSHA256` (pinned per arch with `SrtVersion`), installs it as root-owned `backend.RootHelper` (`/usr/local/libexec/sandboxai/srt-0.0.83/apply-seccomp`), writes `/etc/apparmor.d/sandboxai` and runs `apparmor_parser -r`. `set -eu`: a failed step leaves the old policy.
+- Policy: four profiles after Ubuntu's `bwrap-userns-restrict`. `sandboxai-bwrap` and `sandboxai-srt-seccomp` (the root copy) may use user namespaces and capabilities; what they start runs in `sandboxai-bwrap-child` / `sandboxai-srt-command` without either (`pix /**` lets the helper switch to its own profile; srt has bwrap start a shell, which starts the helper). No profile is unconfined.
+- Refused: bubblewrap not root-owned, another profile in `/etc/apparmor.d` naming bwrap, a helper whose hash does not match.
+- srt's settings pin the helper (`seccomp.applyPath`): the root copy if installed, else srt's package copy (srt link, else `npm root -g`; must be srt 0.0.83). Missing helper blocks the run on Linux (srt would run without its Unix-socket filter).
+- Preflight `namespaces` row: probes bwrap, then bwrap -> shell -> helper with `SRT_ALLOW_NESTED_USERNS=0` like srt; under the restriction the fix names the script first, the sysctl second, then the kernel settings. "not checked (needs bubblewrap / srt / a supported arch)" instead of a wrong fix.
+- CI `escape-linux`: asserts the restriction is on, runs the install script, then `doctor --test` (was: sysctl off).
+- Checked: Ubuntu 24.04 `apparmor_parser` 4.0.1 parses the policy (exit 0); 24.04 ships no bwrap profile. Docker (no AppArmor): install with a stand-in parser pins the root copy, escape tests 29/29; tampered helper: no script, or `sha256sum` stops the script before install; second bwrap profile refused. **Not yet loaded or run anywhere: first real test is CI on the next push.**
+- Remaining: bwrap's and the helper's own code act for any local caller (as with a setuid bwrap); what they start is confined.
+
+How it got there (four `/code-review` rounds, two side notes):
+- First version: `--apparmor-profile`, `userns` + `flags=(unconfined)` for bwrap and the package helper. Holes found: any program could get capabilities through bwrap; `SRT_ALLOW_NESTED_USERNS=1 apply-seccomp sh` (lifts the helper's own userns block) was a full bypass; with nvm or a user npm prefix the helper path was user-writable; `| sudo tee` emptied a working profile when generation failed, and a fixed `/tmp` file could be swapped; a missing helper only blocked under the restriction (fail-open).
+- Smaller fixes on the way: pnpm/volta/asdf wrapper scripts (`npm root -g` fallback), helper path resolved through symlinks and version-checked, AppArmor quoting (`aaQuote`: `"`, `\` and glob characters; not Go's `%q`), `true` from PATH (NixOS), `doctor` no longer claims our profile made namespaces work, `srtFix` uses `srtPackage`.
+- Side notes: the sysctl turns the protection off machine-wide (user: "is there another option?"; srt's README names a profile); the install must check the helper before copying it (pinned sha256).
+
 ## 2026-11-15 — Linux backend (srt bubblewrap path)
 - `platform.Info.WSL` (0/1/2, from `/proc/sys/kernel/osrelease`); `backend.Select` takes darwin and linux, both srt.
 - Linux preflight (`doctor` + every run): kernel (WSL1 refused, ADR 0004), arch amd64/arm64 (srt's seccomp filters), bubblewrap >= 0.5 plus a real namespace probe and the Ubuntu 24.04 AppArmor userns sysctl, socat, then srt/Node/ripgrep with Linux install hints.

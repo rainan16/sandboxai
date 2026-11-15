@@ -37,8 +37,11 @@ sudo mv sandboxai_0.1.0-alpha.4_darwin_arm64/sandboxai /usr/local/bin/
 #    Linux / WSL2: Node >= 22.12 (nodesource.com or your distro), then
 #    sudo apt install bubblewrap socat ripgrep; the npm line above;
 #    the sandboxai_..._linux_amd64 (or _arm64) tarball, no xattr step.
-#    Ubuntu 24.04+: srt needs user namespaces, which AppArmor restricts by
-#    default; `sandboxai doctor` names the fix and what it gives up (Known limits).
+#    Ubuntu 24.04+ (most WSL2 installs): AppArmor restricts the user
+#    namespaces srt needs. Allow them for bubblewrap and srt only
+#    (review the script first by running it without `| sudo sh`):
+#      sandboxai doctor --apparmor-install | sudo sh
+#    (run it again after upgrading srt; trade-off: Known limits)
 
 # 3. Check the host (runs the escape tests: 36 on macOS, 29 on Linux)
 sandboxai doctor --test
@@ -102,6 +105,7 @@ sandboxai allow [rm] web-search          # strict mode: still allow the model AP
 sandboxai allow [rm] local-ports         # dev servers may listen; the agent can reach localhost
 sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts, no local ports
 sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
+sandboxai doctor --apparmor-install      # Ubuntu 24.04+: root script for user namespaces (| sudo sh)
 sandboxai version
 sandboxai help                           # also -h/--help on any command; works inside if installed outside ~
 ```
@@ -262,12 +266,26 @@ host copy.
 
 `sandboxai doctor` checks the host:
 
-- each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap with working user namespaces, socat) with the version found
+- each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
   (API key or login)
-- your saved allowances
+- your saved allowances (on Linux, saved local ports are a FAIL: runs refuse them)
 - ends with `ready` or `not ready` (exit 1)
+
+Ubuntu 24.04+ restricts the user namespaces srt needs with AppArmor; the
+`namespaces` row then names the fix. `sandboxai doctor --apparmor-install`
+prints a short root script (review it, then `| sudo sh`; again after an srt
+upgrade). It:
+
+- copies srt's seccomp helper to root-owned
+  `/usr/local/libexec/sandboxai/srt-0.0.83/` after checking its pinned sha256,
+  so no user program can take its place
+- installs `/etc/apparmor.d/sandboxai`: bubblewrap and that helper may create
+  user namespaces; whatever they start gets no capabilities and no new
+  namespaces, so they are no way around the restriction for other programs
+- refuses a bubblewrap that is not root-owned, or a second AppArmor profile
+  for it
 
 `--test` also runs the escape tests: reading secrets, writing outside the
 project, leaking env or keys, reaching unknown or internal hosts, planting
@@ -276,7 +294,7 @@ hooks for the host.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests; WSL2 untested on a real host; local ports not supported yet) |
+| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests; WSL2 untested on a real host; AppArmor policy for Ubuntu 24.04+ verified only by CI; local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
@@ -292,10 +310,16 @@ hooks for the host.
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
 - Ubuntu 24.04+ (also most WSL2 installs): srt needs user namespaces, which
-  AppArmor restricts by default. The fix `sandboxai doctor` names,
-  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, turns that
-  protection off **for every program on the machine**, not only for sandboxai.
-  A narrower AppArmor profile for bubblewrap and srt's seccomp helper is planned.
+  AppArmor restricts by default (a common step in Linux kernel exploits).
+  `sandboxai doctor --apparmor-install` allows them for bubblewrap and a
+  root-owned copy of srt's seccomp helper (checked against its pinned sha256)
+  only; the restriction stays on for every other program. Whatever those two
+  start gets no capabilities and no new namespaces, so running them is no way
+  around it. What remains is the two binaries' own code acting for any local
+  caller (as with a setuid bubblewrap), not code of the caller's choosing. The
+  other fix `doctor` names,
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, turns it off
+  **for every program on the machine**.
 - On Linux, strict mode cannot switch off the sandbox's own private localhost
   (nothing outside can reach it); host localhost stays unreachable either way.
 - Without strict mode, the model API's own web search reaches any public site
@@ -343,7 +367,8 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude, strict mode for the model API's server-side web tools,
-opt-in local ports for dev servers (`sandboxai allow local-ports`).
+opt-in local ports for dev servers (`sandboxai allow local-ports`, macOS),
+AppArmor policy for Ubuntu 24.04+ instead of turning the restriction off.
 
 **Next:**
 1. codex and opencode presets (incl. the sandbox note)

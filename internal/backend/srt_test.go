@@ -106,3 +106,15 @@ func TestSandboxEnvDropsSecrets(t *testing.T) {
 		}
 	}
 }
+
+// Linux: srt runs the seccomp helper the AppArmor profile names.
+func TestSrtSettingsSeccompHelper(t *testing.T) {
+	pol := policy.Default("/work")
+	if set := (srt{linux: true}).settings(&Session{Policy: pol}, ""); set.Seccomp != nil {
+		t.Fatalf("seccomp set without a helper: %+v", set.Seccomp)
+	}
+	set := (srt{linux: true, seccompHelper: "/srt/vendor/seccomp/x64/apply-seccomp"}).settings(&Session{Policy: pol}, "")
+	if set.Seccomp == nil || set.Seccomp.ApplyPath != "/srt/vendor/seccomp/x64/apply-seccomp" {
+		t.Fatalf("seccomp %+v", set.Seccomp)
+	}
+}

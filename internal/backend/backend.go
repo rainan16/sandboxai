@@ -65,6 +65,9 @@ func Select(p platform.Info) (Backend, error) {
 		return nil, fmt.Errorf("no backend for %s yet (srt on macOS, Linux and WSL2)", p.OS)
 	}
 	b := srt{linux: p.OS == "linux"}
+	if b.linux {
+		b.seccompHelper, _ = seccompHelper() // not found: Check refuses the host
+	}
 	return b, b.Check(p)
 }
 

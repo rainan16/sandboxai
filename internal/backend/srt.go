@@ -20,6 +20,15 @@ import (
 // change the sandbox, so we pin it and refuse anything else.
 const SrtVersion = "0.0.83"
 
+// SeccompHelperSHA256: srt's apply-seccomp per CPU in the SrtVersion npm
+// package. The AppArmor install gives that binary user namespaces, so it
+// copies only a file with this hash (a user-writable npm folder could hold
+// another). Update with SrtVersion: sha256sum vendor/seccomp/*/apply-seccomp.
+var SeccompHelperSHA256 = map[string]string{
+	"arm64": "4fee55ac7f22dd023ba1674ff1c3fa1b502ef8121800a78ae1bc9c515091ab17",
+	"amd64": "7effeb0f2d94f7b8bbb8d25a9b21fe77416e5f5c7e408cefea5a07f7560ca24a", // npm dir x64
+}
+
 // srt: the backend on macOS, Linux and WSL2. Runs the command under
 // Anthropic's sandbox-runtime (`srt`), which builds the sandbox (Seatbelt on
 // macOS; bubblewrap, a network namespace and seccomp on Linux) and its own
@@ -30,6 +39,8 @@ const SrtVersion = "0.0.83"
 //   - a preflight that refuses to run if anything is missing (W7)
 type srt struct {
 	linux bool // bubblewrap instead of Seatbelt
+	// seccompHelper (Linux): srt's apply-seccomp, pinned in its settings.
+	seccompHelper string
 }
 
 func (srt) Name() string { return "srt" }
@@ -49,7 +60,7 @@ func (srt) Check(p platform.Info) error {
 }
 
 func srtRequirements(p platform.Info) []Requirement {
-	srtFix := "npm i -g @anthropic-ai/sandbox-runtime@" + SrtVersion
+	srtFix := "npm i -g " + srtPackage + "@" + SrtVersion
 	srtReq := Requirement{Name: "srt", Want: SrtVersion}
 	if v, err := toolVersion("srt"); err != nil {
 		srtReq.Problem = "srt not found (" + srtFix + ")"
@@ -87,7 +98,7 @@ func srtRequirements(p platform.Info) []Requirement {
 	}
 
 	if p.OS == "linux" {
-		return append(linuxRequirements(p), srtReq, node, rg)
+		return append(linuxRequirements(p, srtReq.OK), srtReq, node, rg)
 	}
 	sbx := Requirement{Name: "sandbox-exec"}
 	if path, err := exec.LookPath("sandbox-exec"); err == nil {
@@ -100,8 +111,9 @@ func srtRequirements(p platform.Info) []Requirement {
 
 // linuxRequirements: what srt needs on Linux beyond Node: a real Linux
 // kernel (not WSL1), bubblewrap with working user namespaces, socat for the
-// proxy bridge, and a CPU srt ships seccomp filters for.
-func linuxRequirements(p platform.Info) []Requirement {
+// proxy bridge, and a CPU srt ships seccomp filters for. haveSrt: the
+// namespace probe runs srt's seccomp helper, so it needs srt first.
+func linuxRequirements(p platform.Info, haveSrt bool) []Requirement {
 	kernel := Requirement{Name: "kernel", Have: "linux", OK: true}
 	switch p.WSL {
 	case 1:
@@ -125,10 +137,28 @@ func linuxRequirements(p platform.Info) []Requirement {
 		bwrap.Problem = "bubblewrap not found (apt install bubblewrap)"
 	} else if bwrap.Have = v; platform.VersionLess(v, "0.5") {
 		bwrap.Problem = "bubblewrap " + v + " found, need >= 0.5"
-	} else if msg := userNamespaces(); msg != "" {
-		bwrap.Problem = msg
 	} else {
 		bwrap.OK = true
+	}
+
+	userns := Requirement{Name: "namespaces", Have: "user namespaces work"}
+	switch {
+	case !bwrap.OK:
+		userns = Requirement{Name: "namespaces", Problem: "not checked (needs bubblewrap)"}
+	case !haveSrt:
+		userns = Requirement{Name: "namespaces", Problem: "not checked (needs srt)"}
+	case !arch.OK:
+		userns = Requirement{Name: "namespaces", Problem: "not checked (needs a supported arch)"}
+	default:
+		if msg := userNamespaces(); msg != "" {
+			userns = Requirement{Name: "namespaces", Problem: msg}
+		} else {
+			userns.OK = true
+			if appArmorRestricts() {
+				// Allowed for bwrap and the helper; by our profile or another way.
+				userns.Have += " for bubblewrap and srt (AppArmor restriction on)"
+			}
+		}
 	}
 
 	socat := Requirement{Name: "socat"}
@@ -137,26 +167,38 @@ func linuxRequirements(p platform.Info) []Requirement {
 	} else {
 		socat.Have, socat.OK = v, true
 	}
-	return []Requirement{kernel, arch, bwrap, socat}
+	return []Requirement{kernel, arch, bwrap, userns, socat}
 }
 
 // userNamespaces tries what srt does: bubblewrap in new user, mount, PID
-// and network namespaces with its own /proc. Empty if it works, else the
-// problem and its fix. Once per process: Check runs before every run and
-// every escape test probe.
+// and network namespaces with its own /proc, and srt's seccomp helper,
+// which makes a nested user namespace. Empty if both work, else the problem
+// and its fix. Once per process: Check runs before every run and every
+// escape test probe.
 var userNamespaces = sync.OnceValue(func() string {
-	// Ubuntu 24.04+: AppArmor strips capabilities from new user namespaces.
-	// An AppArmor profile for bwrap is not enough: srt's seccomp layer
-	// creates a nested user namespace of its own (srt README).
-	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && strings.TrimSpace(string(b)) == "1" {
-		return "AppArmor restricts unprivileged user namespaces, which srt needs (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; to keep it, add the line to /etc/sysctl.d/60-sandboxai.conf)"
-	}
+	problem := ""
 	out, err := exec.Command("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
 		"--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-parent", "true").CombinedOutput()
 	if err != nil {
-		return "bubblewrap cannot create namespaces: " + strings.TrimSpace(string(out)) + " (check kernel.unprivileged_userns_clone and user.max_user_namespaces)"
+		problem = "bubblewrap cannot create namespaces: " + strings.TrimSpace(string(out))
+	} else if helper, err := seccompHelper(); err != nil {
+		return err.Error() + ": without it srt runs with no Unix-socket filter (reinstall: npm i -g " + srtPackage + "@" + SrtVersion + ")"
+	} else {
+		// As srt runs it: bwrap starts a shell, the shell starts the helper
+		// with nested user namespaces refused (srt's default). Under
+		// sandboxai's AppArmor policy that is the bwrap -> child -> helper
+		// chain, not the helper on its own.
+		out, err := exec.Command("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+			"--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-parent",
+			"sh", "-c", `SRT_ALLOW_NESTED_USERNS=0 exec "$0" true`, helper).CombinedOutput()
+		if err != nil {
+			problem = "srt's seccomp helper cannot create namespaces inside bubblewrap: " + strings.TrimSpace(string(out))
+		}
 	}
-	return ""
+	if problem == "" {
+		return ""
+	}
+	return namespaceFix(problem, appArmorRestricts())
 })
 
 // toolVersion runs `name --version` (or the given flags) and returns the
@@ -185,6 +227,13 @@ type srtSettings struct {
 	// AllowPty lets the command switch its terminal to raw mode (ioctl on
 	// /dev/ttys*). Without it a TUI like Claude Code cannot read cursor keys.
 	AllowPty bool `json:"allowPty"`
+	// Seccomp (Linux): the apply-seccomp binary srt runs, pinned to the one
+	// the AppArmor profile names (apparmor.go).
+	Seccomp *srtSeccomp `json:"seccomp,omitempty"`
+}
+
+type srtSeccomp struct {
+	ApplyPath string `json:"applyPath"`
 }
 
 type srtNetwork struct {
@@ -240,6 +289,9 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 		if !b.linux {
 			set.Network.AllowUnixSockets = []string{runtime}
 		}
+	}
+	if b.seccompHelper != "" {
+		set.Seccomp = &srtSeccomp{ApplyPath: b.seccompHelper}
 	}
 	if s.ProxyTCP != "" {
 		// srt checks its allow list first, then sends everything to our proxy,
