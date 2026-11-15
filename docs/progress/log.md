@@ -4,6 +4,7 @@
 - `.github/workflows/release.yml`: on tag `v*`, `ubuntu-latest` only (macOS minutes 10x): `make check`, cross-compile darwin arm64/amd64 (`CGO_ENABLED=0`, `VERSION` from the tag), tarballs with binary + LICENSE + README, `checksums.txt`, `gh release create --generate-notes` (`--prerelease` when the tag has `-`).
 - Escape tests not in the workflow: run `doctor --test` on a Mac before tagging. Verified 28/28 with the cross-built arm64 binary.
 - README Quick Start installs from the release: browser download from the Releases page, `tar`, `xattr -c` (macOS tar carries the quarantine flag to the binary; checked), move to `/usr/local/bin`. No `gh` needed (that is for agents/maintainers).
+- README pins the latest release (badge + install file names; shields.io can't read a private repo). `make release RELEASE=X.Y.Z[-alpha.N]` bumps it: clean `main` required, `make check`, `doctor --test` on the release build, README `s/<previous tag>/<new>/g`, commit, tag, push.
 - Tag `v0.1.0-alpha.1`. Binaries unsigned (browser downloads need `xattr -d com.apple.quarantine`).
 
 ## 2026-11-14 — CI

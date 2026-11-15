@@ -2,7 +2,7 @@
 
 **Run any AI agent in a sandbox: it sees your project, not your secrets.**
 
-![status: alpha](https://img.shields.io/badge/status-alpha-orange)
+[![release: v0.1.0-alpha.1](https://img.shields.io/static/v1?label=release&message=v0.1.0-alpha.1&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.1)
 ![platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
 ![Go 1.24](https://img.shields.io/badge/go-1.24-00ADD8)
 ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
@@ -24,13 +24,14 @@ interception, a credential deny list, agent presets and escape tests.
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# 2. Install the binary: download sandboxai_<version>_darwin_arm64.tar.gz
-#    (Intel: darwin_amd64) from https://github.com/rainan16/sandboxai/releases
+# 2. Install the latest release, v0.1.0-alpha.1: download
+#    sandboxai_0.1.0-alpha.1_darwin_arm64.tar.gz (Intel: darwin_amd64) from
+#    https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.1
 cd ~/Downloads
-tar xzf sandboxai_*_darwin_arm64.tar.gz
-xattr -c sandboxai_*_darwin_arm64/sandboxai   # unsigned: clear the download quarantine
+tar xzf sandboxai_0.1.0-alpha.1_darwin_arm64.tar.gz
+xattr -c sandboxai_0.1.0-alpha.1_darwin_arm64/sandboxai   # unsigned: clear the download quarantine
 sudo mkdir -p /usr/local/bin
-sudo mv sandboxai_*_darwin_arm64/sandboxai /usr/local/bin/
+sudo mv sandboxai_0.1.0-alpha.1_darwin_arm64/sandboxai /usr/local/bin/
 
 # 3. Check the host (runs 28 escape tests)
 sandboxai doctor --test
@@ -326,10 +327,11 @@ For development, `make check` runs gofmt, staticcheck, go vet
 (darwin/linux/windows) and `go test -race`; it needs staticcheck:
 `go install honnef.co/go/tools/cmd/staticcheck@2025.1.1`.
 
-Releases: push a tag `vX.Y.Z[-alpha.N]`; the `release` workflow runs
-`make check` on Linux, cross-compiles darwin arm64/amd64 and publishes them
-(a tag with `-` becomes a pre-release). No macOS runner is used, so run
-`doctor --test` on a Mac before tagging.
+Releases (on a Mac, clean `main`): `make release RELEASE=X.Y.Z[-alpha.N]` runs
+`make check` and the escape tests, puts the new version into this README,
+commits, tags `vX.Y.Z[-alpha.N]` and pushes. The `release` workflow then
+cross-compiles darwin arm64/amd64 on Linux (no macOS runner) and publishes
+them; a version with `-` becomes a pre-release.
 
 ## 🔒 Security
 
