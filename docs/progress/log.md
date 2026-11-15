@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-15 — Blocked-request log tried and dropped (F3)
+- Goal: "approve hosts after a run" (log blocked hosts, `sandboxai allow` offers them). Found: srt refuses hosts outside the allow list itself (same list as ours) and its CLI reports nothing (`SRT_DEBUG` only, on the command's stderr; ask callback library-only). Verified: `run -v -- curl https://example.org` → 403, no proxy log line.
+- Built a partial version (proxy `OnBlock` hook → `~/.config/sandboxai/blocked.jsonl`, `sandboxai blocked`): worked and stayed unreadable from inside, but our proxy only sees internal addresses, strict-mode blocks and token-less requests; with strict mode off it logs almost nothing. Decision (user): code dropped, finding kept in gaps F3.
+- Next for this feature: srt upstream request (report proxy denials on a file/fd), or our proxy as the only gate (`httpProxyPort`/`socksProxyPort`; srt then sends no token, G19 returns with local ports; ADR needed).
+
 ## 2026-11-15 — Ubuntu 24.04+: srt's documented sysctl, AppArmor policy removed (ADR 0015, P9)
 - Decision (user): option 1. `doctor`'s `namespaces` fix under Ubuntu's restriction: srt's documented fix, permanent (`echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/99-srt-userns.conf && sudo sysctl --system`), with its cost (machine-wide, as on Debian/Fedora) and a link to srt's README, so it reads as an srt requirement, not a sandboxai one.
 - Removed: `doctor --apparmor-install`, `apparmor.go` (profiles, install script), `RootHelper`, `SeccompHelperSHA256`, `owner_*.go`. Kept (`userns.go`): helper from the pinned srt package pinned in srt's settings, missing helper blocks the run.

@@ -50,7 +50,7 @@ Mac milestone (reached 2026-11-14):
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
 4. WSL2: run `sandboxai doctor --test` on a real WSL2 host (Linux backend done; P2). Then README Linux Quick Start polish.
 5. Later: native Windows on srt (alpha, P1).
-6. Later: interactive host approval, audit log, keychain secrets, microvm.
+6. Later: interactive host approval (needs srt to report its host denials, or our proxy as the only gate; F3), full audit log, keychain secrets, microvm.
 
 ## Packaging (decided 2026-11-14)
 - Step 1: srt unbundled (npm + Node), to get everything working and learn how srt works.
