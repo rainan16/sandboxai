@@ -1,9 +1,14 @@
 # Progress log
 
+## 2026-11-15 — CI: Ubuntu's bwrap profile confirmed on 25.04 and 26.04; Linux jobs pinned
+- First CI run with the policy: `ubuntu-latest` is 26.04 now (bwrap 0.11.1), so `escape-linux` hit the same conflict as the VMs and 24.04 was untested. All three: bwrap runs under Ubuntu's `bwrap-userns-restrict`, srt's helper inside it fails (`write /proc/self/setgroups: Permission denied`), `--apparmor-install` refuses (another profile names `/usr/bin/bwrap`). The VM job itself works (image check, boot, cloud-init, guest script).
+- CI: `escape-linux` matrix ubuntu-24.04 (required) + ubuntu-26.04 (`continue-on-error` until P9's fix); `escape-ubuntu-vm` only 25.04. P9 Med -> High.
+- Also fixed: `TestStrictAndWebSearch` expected `allow local-ports` to save on Linux, where it is refused since the Linux backend (failed only on Linux CI).
+
 ## 2026-11-15 — Review of ADR 0014 (AppArmor): kept; 25.04+ conflict; CI on 25.04/26.04
 - Alternatives checked, all rejected: machine-wide sysctl (fallback only), Ubuntu's `bwrap-userns-restrict` (children get no capabilities, stacks on the helper's profile), `unconfined` + `userns` (bypass), setuid bwrap (helper still needs a profile), Landlock (second engine, hard requirement 5).
 - Found: 25.04+ ship `bwrap-userns-restrict` in the `apparmor` package; our install refuses next to it. Candidate fix: AppArmor 4.1 `priority=` (unverified).
-- CI `escape-ubuntu-vm`: Ubuntu 25.04 and 26.04 cloud images in QEMU/KVM on ubuntu-latest (`.github/scripts/escape-ubuntu-vm.sh`; image sha256 from SHA256SUMS; Node + srt copied from the runner), restriction asserted on, install script, `doctor`, `doctor --test`. `continue-on-error` until the conflict is fixed. 25.04 is EOL (2026-01); its image is still on cloud-images.ubuntu.com.
+- CI `escape-ubuntu-vm`: Ubuntu 25.04 and 26.04 cloud images in QEMU/KVM on ubuntu-latest (26.04 moved to a hosted runner in the next entry) (`.github/scripts/escape-ubuntu-vm.sh`; image sha256 from SHA256SUMS; Node + srt copied from the runner), restriction asserted on, install script, `doctor`, `doctor --test`. `continue-on-error` until the conflict is fixed. 25.04 is EOL (2026-01); its image is still on cloud-images.ubuntu.com.
 
 ## 2026-11-15 — AppArmor policy for Ubuntu 24.04+ instead of the machine-wide sysctl (P9)
 Result:

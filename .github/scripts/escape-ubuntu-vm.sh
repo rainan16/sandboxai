@@ -1,9 +1,10 @@
 #!/bin/bash
 # Escape tests with sandboxai's AppArmor policy in an Ubuntu VM (QEMU/KVM on
-# the runner): GitHub only hosts 24.04, and a container cannot load AppArmor
-# profiles. 25.04+ ship Ubuntu's own bwrap-userns-restrict profile, which
-# 24.04 does not (gaps P9, ADR 0014).
-#   escape-ubuntu-vm.sh VERSION CODENAME   e.g. 26.04 resolute
+# the runner), for releases GitHub does not host (24.04 and 26.04 run on
+# hosted runners); a container cannot load AppArmor profiles. 25.04+ ship
+# Ubuntu's own bwrap-userns-restrict profile, 24.04 does not (gaps P9,
+# ADR 0014).
+#   escape-ubuntu-vm.sh VERSION CODENAME   e.g. 25.04 plucky
 # Needs: bin/sandboxai (linux/amd64), node with srt installed globally
 # (setup-node + npm i -g), qemu-system-x86, cloud-image-utils, /dev/kvm.
 set -euo pipefail

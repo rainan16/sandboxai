@@ -57,10 +57,19 @@ jobs:
       - run: ./bin/sandboxai doctor --test
 
   # The same escape tests on Linux (bubblewrap path). Linux minutes are
-  # cheap, so on every push/PR.
+  # cheap, so on every push/PR. Pinned images, not ubuntu-latest (26.04
+  # since 2026-11): 24.04 ships no bwrap profile, 26.04 ships Ubuntu's
+  # bwrap-userns-restrict, which our install refuses to sit next to.
+  # 26.04 is expected to fail until P9's fix lands, so it does not fail the
+  # workflow yet. Drop its continue-on-error then.
   escape-linux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     needs: check
+    continue-on-error: ${{ matrix.os != 'ubuntu-24.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-26.04]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -73,7 +82,7 @@ jobs:
       - run: npm i -g @anthropic-ai/sandbox-runtime@0.0.83
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep netcat-openbsd
       - run: make build
-      # Ubuntu 24.04 restricts user namespaces with AppArmor. Keep it on and
+      # Ubuntu 24.04+ restricts user namespaces with AppArmor. Keep it on and
       # install sandboxai's policy for bubblewrap and srt only (gaps P9), so
       # this job proves the policy is enough.
       - name: AppArmor policy instead of turning the restriction off
@@ -86,10 +95,9 @@ jobs:
           ./bin/sandboxai doctor
       - run: ./bin/sandboxai doctor --test
 
-  # The same on newer Ubuntu, in a VM (GitHub hosts only 24.04; a container
-  # cannot load AppArmor). 25.04+ ship their own bwrap profile, which our
-  # install refuses to sit next to: expected to fail until P9's fix lands,
-  # so it does not fail the workflow yet. Drop continue-on-error then.
+  # The same on Ubuntu releases GitHub does not host, in a VM (a container
+  # cannot load AppArmor). 25.04 ships Ubuntu's bwrap profile like 26.04:
+  # expected to fail until P9's fix lands. Drop continue-on-error then.
   escape-ubuntu-vm:
     runs-on: ubuntu-latest
     needs: check
@@ -99,7 +107,6 @@ jobs:
       matrix:
         include:
           - { version: "25.04", codename: plucky }    # EOL 2026-01; image kept on cloud-images
-          - { version: "26.04", codename: resolute }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

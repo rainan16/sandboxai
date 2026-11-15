@@ -40,7 +40,7 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 ## Commands
 ```bash
 make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
-gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push (24.04 on the runner; 25.04/26.04 in a QEMU VM, `escape-ubuntu-vm`)
+gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push (`escape-linux` on ubuntu-24.04 and -26.04 runners; 25.04 in a QEMU VM, `escape-ubuntu-vm`)
 make build                # -> bin/sandboxai
 make release RELEASE=X.Y.Z[-alpha.N]   # on a Mac, clean main: check + escape tests, README version bump, tag, push; workflow builds on Linux
 ./bin/sandboxai doctor --test
