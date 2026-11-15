@@ -24,13 +24,23 @@ interception, a credential deny list, agent presets and escape tests.
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# 2. Build and check the host (runs 28 escape tests)
-make build
-./bin/sandboxai doctor --test
+# 2. Download the latest release (Apple Silicon; use darwin_amd64 on Intel)
+gh release download --repo rainan16/sandboxai --pattern '*darwin_arm64.tar.gz' --pattern checksums.txt
+shasum -a 256 -c --ignore-missing checksums.txt
+tar xzf sandboxai_*_darwin_arm64.tar.gz
+sudo mv sandboxai_*_darwin_arm64/sandboxai /usr/local/bin/
 
-# 3. Run Claude Code in the sandbox, from your project folder
-./bin/sandboxai run
+# 3. Check the host (runs 28 escape tests)
+sandboxai doctor --test
+
+# 4. Run Claude Code in the sandbox, from your project folder
+sandboxai run
 ```
+
+> Releases are pre-releases (alpha) and the binary is not signed. Downloaded
+> with `gh` or `curl` it runs as is; if you fetched it in a browser, clear the
+> quarantine flag: `xattr -d com.apple.quarantine /usr/local/bin/sandboxai`.
+> Prefer to build it yourself? See **Build** below.
 
 That's it. Claude Code runs in the project folder and can reach only the Claude
 API. It never sees your API key or Claude login, SSH keys, cloud credentials,
@@ -270,8 +280,8 @@ hooks for the host.
   shell, Node `fetch` and similar clients report a block as a generic `fetch failed` /
   `ENOTFOUND`, a folder as `Operation not permitted`; changing the allow list needs a restart.
 - Docker, the Gradle daemon and localhost dev servers can't be reached.
-- Install needs Node, ripgrep and srt from npm; no prebuilt binaries yet
-  (bundling srt is planned, ADR 0010).
+- Install needs Node, ripgrep and srt from npm next to the sandboxai binary
+  (bundling srt is planned, ADR 0010). Release binaries are unsigned.
 - In the herdr terminal multiplexer, Claude's last TUI frame stays on screen
   after exit (a plain terminal is clean). herdr's agent hook needs `HERDR_*` env
   and its socket, which the sandbox strips and blocks.
@@ -301,10 +311,19 @@ Details: [`docs/progress/status.md`](docs/progress/status.md), decisions in
 
 ## 🛠️ Build
 
+Alternative to the release binary (needs Go 1.24+):
+
 ```bash
+git clone https://github.com/rainan16/sandboxai && cd sandboxai
 make check   # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race
 make build   # -> bin/sandboxai
+./bin/sandboxai doctor --test
 ```
+
+Releases: push a tag `vX.Y.Z[-alpha.N]`; the `release` workflow runs
+`make check` on Linux, cross-compiles darwin arm64/amd64 and publishes them
+(a tag with `-` becomes a pre-release). No macOS runner is used, so run
+`doctor --test` on a Mac before tagging.
 
 ## 🔒 Security
 

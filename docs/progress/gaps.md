@@ -31,7 +31,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | P1 | Med | Windows native not implemented (wintoken stub) | srt Windows alpha; known holes WX2 (SMB, wsl.exe not filtered), WX3 (Schannel tools fail TLS) | srt |
 | P2 | Med | WSL2 not on srt yet; WX1: a Windows `.exe` started inside the sandbox runs on the host, outside it | srt Linux path; deny /mnt/*, hide WSL interop; escape test |  |
 | P3 | Med | microVM backend not implemented | After Windows |  |
-| P4 | Low | Install needs Node + npm + ripgrep (W8) | `sandboxai setup`, later bundle srt (ADR 0010) |  |
+| P4 | Low | Install needs Node + npm + ripgrep (W8); release binaries (darwin, since v0.1.0-alpha.1) are not signed or notarized | `sandboxai setup`, later bundle srt (ADR 0010); signing/notarization or a Homebrew tap |  |
 
 ## Features / UX
 | ID | Sev | Gap | Plan | Source |

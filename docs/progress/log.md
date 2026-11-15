@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-11-15 — first pre-release
+- `.github/workflows/release.yml`: on tag `v*`, `ubuntu-latest` only (macOS minutes 10x): `make check`, cross-compile darwin arm64/amd64 (`CGO_ENABLED=0`, `VERSION` from the tag), tarballs with binary + LICENSE + README, `checksums.txt`, `gh release create --generate-notes` (`--prerelease` when the tag has `-`).
+- Escape tests not in the workflow: run `doctor --test` on a Mac before tagging. Verified 28/28 with the cross-built arm64 binary.
+- README Quick Start installs from the release (`gh release download`, works while the repo is private); building from source moved to Build.
+- Tag `v0.1.0-alpha.1`. Binaries unsigned (browser downloads need `xattr -d com.apple.quarantine`).
+
 ## 2026-11-14 — CI
 - `.github/workflows/ci.yml`: `make check` (staticcheck 2025.1.1, Go from `go.mod`) on `ubuntu-latest` for every push to `main` and every PR; escape tests on `macos-latest` only on manual runs (`gh workflow run ci`), because macOS minutes count 10x on a private repo. srt pinned in the workflow too (keep in step with `backend.SrtVersion`).
 - First macOS run: `make check` passed, escape tests 27/28. "allowed domain works" failed with curl exit 60. Three diagnostic runs (throwaway branch, deleted): tunnel through srt and our proxy works; `/etc/ssl/cert.pem` readable inside; outside curl verifies, inside fails even with `--cacert`. The runner image replaced `cert.pem`; macOS curl outside falls back to Keychain trust, which is blocked inside (gap F26). The test now uses `curl -k` (it checks reachability through the allow list, not TLS trust).
