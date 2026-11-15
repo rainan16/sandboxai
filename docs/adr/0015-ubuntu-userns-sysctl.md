@@ -12,6 +12,7 @@ ADR 0014 gave bubblewrap and a root-owned copy of the helper their own AppArmor 
 
 ## Decision
 - `doctor`'s `namespaces` row names srt's documented fix ([srt README](https://github.com/anthropics/sandbox-runtime#platform-specific-dependencies), "Ubuntu 24.04+ note"), permanent: `kernel.apparmor_restrict_unprivileged_userns=0` in `/etc/sysctl.d/99-srt-userns.conf`. It states the cost (machine-wide) and links srt, so users see it is an srt requirement, not a sandboxai setting. sandboxai never changes it.
+- Ubuntu 25.04+: Ubuntu's `bwrap-userns-restrict` still stacks `unpriv_bwrap` on whatever bwrap starts with the sysctl off (CI 26.04: helper `setgroups` EPERM after the sysctl). srt's README does not cover it. Once the restriction is off it protects nothing (any program may create user namespaces), so `doctor` adds disabling it the AppArmor way: link in `/etc/apparmor.d/disable/` (survives upgrades) and `apparmor_parser -R`. Never alone: under the restriction bwrap needs that profile. `doctor` prints one command, in backticks after `Run:`; CI runs exactly that.
 - `--apparmor-install`, the profiles, the root copy of the helper and its pinned sha256 are removed. Kept: the helper from the pinned srt package is pinned in srt's settings, and a missing helper blocks the run (ADR 0004).
 - CI Linux jobs (ubuntu-24.04, ubuntu-26.04) turn the restriction off as srt documents.
 - Upstream: ask srt for a mode whose helper needs no nested user namespace with capabilities; then revisit a narrower fix.

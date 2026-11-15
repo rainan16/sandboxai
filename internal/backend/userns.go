@@ -18,12 +18,28 @@ import (
 // one for its own PID and mount namespaces. No AppArmor profile can grant
 // the helper that: bubblewrap sets no_new_privs before it starts anything,
 // and AppArmor then allows no switch to a wider profile (gap P9, ADR 0015).
-// The fix is srt's own: turn the restriction off.
+// The fix is srt's own: turn the restriction off. Ubuntu 25.04+ also ship
+// a profile for bwrap (bwrap-userns-restrict) that takes capabilities from
+// whatever bwrap starts, sysctl or not; srt's README does not cover it.
+// With the restriction off it protects nothing, so it is disabled too.
 
 // appArmorRestricts reports whether the Ubuntu restriction is on.
 func appArmorRestricts() bool {
 	b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
 	return err == nil && strings.TrimSpace(string(b)) == "1"
+}
+
+// ubuntuBwrapProfile is Ubuntu's own bwrap profile (25.04+).
+const ubuntuBwrapProfile = "/etc/apparmor.d/bwrap-userns-restrict"
+
+// bwrapProfileActive reports whether Ubuntu's bwrap profile is installed
+// and not disabled the AppArmor way (a link in /etc/apparmor.d/disable).
+func bwrapProfileActive() bool {
+	if _, err := os.Stat(ubuntuBwrapProfile); err != nil {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join("/etc/apparmor.d/disable", filepath.Base(ubuntuBwrapProfile)))
+	return err != nil
 }
 
 const srtPackage = "@anthropic-ai/sandbox-runtime"
@@ -77,17 +93,35 @@ const SrtUbuntuDoc = "https://github.com/anthropics/sandbox-runtime#platform-spe
 // distribution's own files, which turn it on.
 const userNSSysctl = "echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/99-srt-userns.conf && sudo sysctl --system"
 
+// bwrapProfileOff disables Ubuntu's bwrap profile for good (survives
+// upgrades) and unloads it now.
+const bwrapProfileOff = "sudo ln -sf " + ubuntuBwrapProfile + " /etc/apparmor.d/disable/ && sudo apparmor_parser -R " + ubuntuBwrapProfile
+
 // kernelHint: settings that turn user namespaces off on any kernel.
 const kernelHint = "check kernel.unprivileged_userns_clone and user.max_user_namespaces"
 
-// namespaceFix adds the fix to a failed namespace probe: under Ubuntu's
-// restriction srt's documented sysctl, with its cost, then the kernel
-// settings, which can fail it as well; elsewhere only those.
-func namespaceFix(problem string, restricted bool) string {
+// namespaceFix adds the fix to a failed namespace probe, as one command in
+// backticks: under Ubuntu's restriction srt's documented sysctl, with its
+// cost; with Ubuntu's bwrap profile active also disabling that (only
+// together with the sysctl or after it: under the restriction bwrap needs
+// the profile). Then the kernel settings, which can fail it as well.
+func namespaceFix(problem string, restricted, bwrapProfile bool) string {
+	var cmds []string
+	why := ""
 	if restricted {
-		return problem + ". Ubuntu's AppArmor restricts unprivileged user namespaces, which srt needs (not a sandboxai setting; srt's documented fix: " + SrtUbuntuDoc + "). " +
-			"Fix (machine-wide: every program may create user namespaces again, as on Debian or Fedora): " + userNSSysctl + ". " +
-			"If it still fails, " + kernelHint
+		cmds = append(cmds, userNSSysctl)
+		why = "Ubuntu's AppArmor restricts unprivileged user namespaces, which srt needs (not a sandboxai setting; srt's documented fix: " + SrtUbuntuDoc + ")"
 	}
-	return problem + " (" + kernelHint + ")"
+	if bwrapProfile {
+		cmds = append(cmds, bwrapProfileOff)
+		if why != "" {
+			why += "; "
+		}
+		why += "Ubuntu 25.04+ also take capabilities from whatever bubblewrap starts (" + ubuntuBwrapProfile + ", not in srt's README), which protects nothing once the restriction is off"
+	}
+	if len(cmds) == 0 {
+		return problem + " (" + kernelHint + ")"
+	}
+	return problem + ". " + why + ". Machine-wide: every program may create user namespaces again, as on Debian or Fedora. " +
+		"Run: `" + strings.Join(cmds, " && ") + "`. If it still fails, " + kernelHint
 }

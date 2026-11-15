@@ -79,13 +79,16 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep netcat-openbsd
       - run: make build
       # Ubuntu restricts user namespaces with AppArmor; srt's documented fix
-      # turns that off (ADR 0015). doctor must name exactly that fix first.
-      - name: srt's userns fix, as doctor names it
+      # turns that off, and 26.04 also needs Ubuntu's bwrap profile off
+      # (ADR 0015). Run exactly the command doctor prints.
+      - name: The userns fix doctor names
         run: |
           test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
           if ./bin/sandboxai doctor > doctor.txt; then cat doctor.txt; echo "::error::doctor passed with the restriction on"; exit 1; fi
           cat doctor.txt
-          fix=$(grep -F -o 'echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/99-srt-userns.conf && sudo sysctl --system' doctor.txt)
+          fix=$(sed -n 's/.*Run: `\([^`]*\)`.*/\1/p' doctor.txt)
+          test -n "$fix"
+          echo "running: $fix"
           sh -c "$fix"
           ./bin/sandboxai doctor
       - run: ./bin/sandboxai doctor --test

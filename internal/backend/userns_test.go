@@ -44,16 +44,35 @@ func TestFindSeccompHelper(t *testing.T) {
 }
 
 // Under Ubuntu's restriction: srt's documented fix, permanent, with its cost
-// and a link to srt; elsewhere the kernel settings are the fix.
+// and a link to srt; Ubuntu's bwrap profile disabled with it or after it,
+// never alone (bwrap needs it while the restriction is on); elsewhere the
+// kernel settings are the fix. The command is one backticked line (CI runs it).
 func TestNamespaceFix(t *testing.T) {
-	msg := namespaceFix("bwrap failed", true)
-	for _, want := range []string{SrtUbuntuDoc, "/etc/sysctl.d/", "apparmor_restrict_unprivileged_userns=0", "machine-wide", "max_user_namespaces"} {
+	cmd := func(msg string) string {
+		i := strings.Index(msg, "Run: `")
+		if i < 0 {
+			return ""
+		}
+		rest := msg[i+len("Run: `"):]
+		return rest[:strings.Index(rest, "`")]
+	}
+	msg := namespaceFix("bwrap failed", true, false)
+	for _, want := range []string{SrtUbuntuDoc, "Machine-wide", "max_user_namespaces"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("restricted: lacks %q: %s", want, msg)
 		}
 	}
-	msg = namespaceFix("bwrap failed", false)
-	if strings.Contains(msg, "apparmor") || !strings.Contains(msg, "max_user_namespaces") {
+	if cmd(msg) != userNSSysctl {
+		t.Errorf("restricted: command %q", cmd(msg))
+	}
+	if c := cmd(namespaceFix("x", true, true)); c != userNSSysctl+" && "+bwrapProfileOff {
+		t.Errorf("restricted + profile: command %q", c)
+	}
+	if c := cmd(namespaceFix("x", false, true)); c != bwrapProfileOff {
+		t.Errorf("profile only: command %q", c)
+	}
+	msg = namespaceFix("bwrap failed", false, false)
+	if strings.Contains(msg, "apparmor") || cmd(msg) != "" || !strings.Contains(msg, "max_user_namespaces") {
 		t.Errorf("not restricted: %s", msg)
 	}
 }

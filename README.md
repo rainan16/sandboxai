@@ -38,9 +38,9 @@ sudo mv sandboxai_0.1.0-alpha.4_darwin_arm64/sandboxai /usr/local/bin/
 #    sudo apt install bubblewrap socat ripgrep; the npm line above;
 #    the sandboxai_..._linux_amd64 (or _arm64) tarball, no xattr step.
 #    Ubuntu 24.04+ (most WSL2 installs): AppArmor restricts the user
-#    namespaces srt needs. srt's documented fix, machine-wide
-#    (trade-off: Known limits):
-#      echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/99-srt-userns.conf && sudo sysctl --system
+#    namespaces srt needs. `sandboxai doctor` prints the one-line fix:
+#    srt's documented sysctl, on 25.04+ also Ubuntu's bwrap profile off
+#    (machine-wide; trade-off: Known limits).
 
 # 3. Check the host (runs the escape tests: 36 on macOS, 29 on Linux)
 sandboxai doctor --test
@@ -274,9 +274,12 @@ host copy.
 Ubuntu 24.04+ restricts the user namespaces srt needs with AppArmor; the
 `namespaces` row then names srt's documented fix
 ([srt README](https://github.com/anthropics/sandbox-runtime#platform-specific-dependencies)):
-turn the restriction off with a file in `/etc/sysctl.d/`. This is an srt
-requirement, not a sandboxai setting; no narrower AppArmor policy can work
-(bubblewrap's no_new_privs, ADR 0015).
+turn the restriction off with a file in `/etc/sysctl.d/`. On 25.04+ it also
+disables Ubuntu's `bwrap-userns-restrict` profile, which takes capabilities
+from whatever bubblewrap starts even with the restriction off (srt's README
+does not cover it; it protects nothing then). This is an srt requirement,
+not a sandboxai setting; no narrower AppArmor policy can work (bubblewrap's
+no_new_privs, ADR 0015).
 
 `--test` also runs the escape tests: reading secrets, writing outside the
 project, leaking env or keys, reaching unknown or internal hosts, planting
@@ -304,7 +307,8 @@ hooks for the host.
   capabilities, which AppArmor restricts by default (a common step in Linux
   kernel exploits). srt's documented fix, which `doctor` names, turns the
   restriction off **for every program on the machine** (as on Debian or
-  Fedora). Inside the sandbox srt's seccomp filter still refuses new user
+  Fedora); on 25.04+ it also disables Ubuntu's bwrap profile, which adds
+  nothing once the restriction is off. Inside the sandbox srt's seccomp filter still refuses new user
   namespaces; the exposure is other programs on the host. No narrower
   AppArmor policy works: bubblewrap sets no_new_privs, so no profile can give
   srt's seccomp helper the capabilities it needs (ADR 0015).

@@ -183,7 +183,7 @@ var userNamespaces = sync.OnceValue(func() string {
 	if problem == "" {
 		return ""
 	}
-	return namespaceFix(problem, appArmorRestricts())
+	return namespaceFix(problem, appArmorRestricts(), bwrapProfileActive())
 })
 
 // toolVersion runs `name --version` (or the given flags) and returns the
