@@ -23,6 +23,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Reminder that fails: once public, switch the README to version-free
+      # release links (docs/progress/gaps.md P5).
+      - name: Public repo has a version-free README
+        if: ${{ !github.event.repository.private }}
+        run: |
+          if grep -q 'static/v1?label=release' README.md; then
+            echo "::error::Repo is public: do gaps P5 (version-free release links, drop the README bump)"; exit 1
+          fi
       - run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
       - run: make check
       - name: gofmt left no changes

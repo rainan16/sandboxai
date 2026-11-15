@@ -7,6 +7,7 @@
 - README pins the latest release (badge + install file names; shields.io can't read a private repo). `make release RELEASE=X.Y.Z[-alpha.N]` bumps it: clean `main` required, `make check`, `doctor --test` on the release build, README `s/<previous tag>/<new>/g`, commit, tag, push.
 - Sync: the workflow takes the version from the tag (binary `version`, asset names), and its first step fails if README.md does not name the tag (`releases/tag/vX)` and the arm64 file name), so a tag pushed without `make release` publishes nothing.
 - Best-practice check: tag-driven SemVer releases, auto pre-release, checksums are standard; a version pinned in the README is the release-please style, needed while private + pre-release only. Switch to version-free `latest` links later (gaps P5).
+- CI `check` job fails once the repo is public while the README still pins the release (gaps P5), so the switch can't be forgotten.
 - Provenance: `actions/attest@v4` (SLSA build provenance for the tarballs). Skipped while the repo is private (needs GitHub Enterprise Cloud there); starts on its own once public.
 - Tag `v0.1.0-alpha.1`. Binaries unsigned (browser downloads need `xattr -d com.apple.quarantine`).
 

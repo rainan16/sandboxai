@@ -37,6 +37,7 @@ Mac milestone (reached 2026-11-14):
 - Real config (`~/.config/sandboxai/config.json`): strict mode still off, so sandboxed Claude can still use web search; `sandboxai strict on` to block it.
 
 ## Next steps (in order)
+0. **When the repo goes public: do gaps P5 first** (version-free README release links, drop the README bump from `make release` and its check from `release.yml`). CI fails on public until done; provenance and free macOS runs start then.
 1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
 2. Keep CI green: `make check` on Linux per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps.
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
