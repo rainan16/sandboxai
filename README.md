@@ -20,16 +20,15 @@ interception, a credential deny list, agent presets and escape tests.
 ## 🚀 Quick Start
 
 ```bash
-# 1. Dependencies (Node >= 22.12, srt pinned; gh for the download)
-brew install node ripgrep gh
-gh auth login
+# 1. Dependencies (Node >= 22.12, srt pinned)
+brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# 2. Download the newest release (Apple Silicon; use darwin_amd64 on Intel)
-tag=$(gh release list --repo rainan16/sandboxai --limit 1 --json tagName -q '.[0].tagName')
-gh release download "$tag" --repo rainan16/sandboxai --pattern '*darwin_arm64.tar.gz' --pattern checksums.txt
-shasum -a 256 -c --ignore-missing checksums.txt
+# 2. Install the binary: download sandboxai_<version>_darwin_arm64.tar.gz
+#    (Intel: darwin_amd64) from https://github.com/rainan16/sandboxai/releases
+cd ~/Downloads
 tar xzf sandboxai_*_darwin_arm64.tar.gz
+xattr -c sandboxai_*_darwin_arm64/sandboxai   # unsigned: clear the download quarantine
 sudo mkdir -p /usr/local/bin
 sudo mv sandboxai_*_darwin_arm64/sandboxai /usr/local/bin/
 
@@ -40,9 +39,9 @@ sandboxai doctor --test
 sandboxai run
 ```
 
-> Releases are pre-releases (alpha) and the binary is not signed. Downloaded
-> with `gh` or `curl` it runs as is; if you fetched it in a browser, clear the
-> quarantine flag: `xattr -d com.apple.quarantine /usr/local/bin/sandboxai`.
+> Releases are pre-releases (alpha) and the binary is not signed or notarized,
+> hence the `xattr -c`. To verify the download, compare
+> `shasum -a 256 sandboxai_*.tar.gz` with `checksums.txt` from the release.
 > Prefer to build it yourself? See **Build** below.
 
 That's it. Claude Code runs in the project folder and can reach only the Claude
