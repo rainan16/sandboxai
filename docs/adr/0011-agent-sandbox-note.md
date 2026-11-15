@@ -12,7 +12,8 @@ When a host is not on the allow list, the agent should know it is a deliberate b
 - 2026-11-15: the note says whether local ports are allowed, blocked, or blocked by strict mode (ADR 0013), and ends with a pointer to `sandboxai help` when the binary is readable inside (outside home or below a granted folder; not after `go install` to `~/go/bin`) (allowances still change only on the host).
 - Each agent preset delivers it in the agent's own documented way: `Agent{Setup, Instruct}`. `Instruct` is nil for agents without a model (shells).
 - Claude Code: `--append-system-prompt`, merged into the user's own if given; not added to subcommands (`claudeSubcommands`).
-- OpenCode, Codex: with their presets.
+- OpenCode (2026-11-15, ADR 0016): an `instructions` file in the inline config (`OPENCODE_CONFIG_CONTENT`), joined with the user's own instructions; OpenCode has no flag for system prompt text. All commands get it (subcommands without a model ignore it).
+- Codex: with its preset.
 - Our proxy keeps answering denials and internal addresses with 403 `blocked by sandbox policy (deliberate, not a network error)` + `X-Proxy-Error: blocked-by-sandboxai-policy` for tools that show it.
 
 ## Rejected

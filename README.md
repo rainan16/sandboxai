@@ -12,8 +12,8 @@ One Go CLI, no daemon, fail closed. The OS-level engine is
 SandboxAI adds what srt lacks: env scrubbing, API key injection without TLS
 interception, a credential deny list, agent presets and escape tests.
 
-> **Alpha:** macOS and Linux (WSL2 not yet tested on a real host); Claude Code
-> is the only agent preset so far. Native Windows is planned.
+> **Alpha:** macOS and Linux (WSL2 not yet tested on a real host); agent
+> presets for Claude Code and OpenCode. Native Windows is planned.
 
 ---
 
@@ -85,7 +85,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 | **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
 | **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. | Those tools run on the provider's servers, outside any allow list. |
 | **Agents know their sandbox** | The sandbox note tells Claude which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. | Blocks look like outages (`fetch failed`, `EPERM`). |
-| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs the escape tests (36 on macOS, 29 on Linux) against the real sandbox. | No agent presets, no escape tests. |
+| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs the escape tests (43 on macOS, 35 on Linux) against the real sandbox. | No agent presets, no escape tests. |
 | **Fail closed** | Pinned srt version and preflight checks; if srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. | Callers can fall back to running unsandboxed. |
 
 ---
@@ -95,6 +95,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 ```
 sandboxai run [flags]                    # no command: runs claude
 sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key or host login, never visible inside)
+sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`)
 sandboxai run [flags] zsh|bash           # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
 sandboxai run [flags] -- CMD [ARGS...]   # any command
 sandboxai allow [list]                   # show saved allowances
@@ -198,7 +199,8 @@ work around it. So each run, the agent preset hands the agent a short text, the
 | Who | Gets the note |
 |---|---|
 | Claude Code | yes, in its system prompt (`--append-system-prompt`, merged with your own; not for `claude` subcommands) |
-| codex, opencode | with their presets (planned) |
+| OpenCode | yes, as an instructions file in its config (`OPENCODE_CONFIG_CONTENT`, added to your own instructions) |
+| codex | with its preset (planned) |
 | shells, `-- CMD` | no; they see the raw errors, and `sandboxai help` explains them |
 
 See it with `sandboxai run --dry-run claude`. Tools like curl also see the
@@ -236,8 +238,8 @@ sandbox blocks either way.
 |---|---|
 | **Read/write** | the project folder, plus `--allow-write PATH` / `sandboxai allow write PATH` |
 | **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.gitconfig`); the rest of your home is hidden; on WSL2 also `/mnt`, every Windows drive (wherever `wsl.conf` mounts it) and WSL interop, so Windows `.exe` files cannot start |
-| **Never readable** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, SandboxAI's own config, every `.env`, `.env.*`, `.envrc` |
-| **Never writable** | shell rc files, `.gitconfig`, `.git/hooks`, `.git/config`, `.vscode`, `.idea`, `.mcp.json`, the project's `.claude/settings*.json`, `.claude/hooks`, `.claude/skills`, the agent's own settings, hooks, skills and plugins (anything that would run later on the host) |
+| **Never readable** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, OpenCode's database (stored keys) and service password, SandboxAI's own config, every `.env`, `.env.*`, `.envrc` |
+| **Never writable** | shell rc files, `.gitconfig`, `.git/hooks`, `.git/config`, `.vscode`, `.idea`, `.mcp.json`, the project's `.claude/settings*.json`, `.claude/hooks`, `.claude/skills`, `opencode.json`, `.opencode/` (in subfolders too on macOS; on Linux only in the project root), the agent's own settings, hooks, skills and plugins (anything that would run later on the host) |
 
 Each run gets a private `TMPDIR` and `XDG_RUNTIME_DIR` (removed on exit). Unix
 sockets work only there (macOS; on Linux all Unix sockets are blocked); host
@@ -258,6 +260,32 @@ in both directions; delete `~/.claude/.claude.json` to start again from the
 host copy.
 </details>
 
+<details>
+<summary><b>OpenCode</b></summary>
+
+`sandboxai run opencode` (OpenCode 2) routes the `anthropic` and `openai`
+providers: the key comes from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` on the
+host or, without them, from `opencode auth login` (read on the host with
+`opencode auth export` each run). Other providers and OAuth logins (Copilot,
+xAI, …) are not routed yet; a model on your own machine (`127.0.0.1`) is not
+reachable either.
+
+- Your config (`~/.config/opencode`: agents, commands, plugins, skills) and the
+  install in `~/.opencode` are read-only inside; plugins run inside the sandbox.
+  The config is readable inside, so keep keys out of it: `sandboxai doctor`
+  warns about `apiKey`, `headers` or `environment` there.
+- `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point to the sandbox's
+  OpenCode dirs for the whole run, so other tools started inside (uv, mise,
+  bun) keep their data and caches there too and don't find granted ones.
+- The sandbox keeps its own sessions, database and cache in
+  `~/.local/state/sandboxai/opencode/`. The host database holds every stored
+  credential, so it stays hidden; host sessions are not visible inside.
+- Every command runs with `--standalone`, so it never attaches to the host's
+  OpenCode background service (whose tools would run outside the sandbox).
+- The model catalog is your host copy (`~/.cache/opencode/models.json`), so
+  `models.dev` need not be allowed.
+</details>
+
 ---
 
 ## 🩺 Doctor
@@ -267,7 +295,7 @@ host copy.
 - each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
-  (API key or login)
+  (API key or login); the OpenCode version when installed
 - your saved allowances (on Linux, saved local ports are a FAIL: runs refuse them)
 - ends with `ready` or `not ready` (exit 1)
 
@@ -338,7 +366,7 @@ hooks for the host.
 | Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be read | `--allow-read` the link target, or `sandboxai allow read PATH` |
 | `ps` and `pgrep` don't work. This is on purpose: host command lines often hold tokens, paths and hostnames, so the sandbox only sees its own processes (and macOS won't start the setuid `/bin/ps` from a sandbox) | Run `ps` on the host; inside, use `jobs` / `$!` for your own processes |
 | In a terminal, Ctrl-C goes to the sandboxed command (e.g. Claude cancels its turn), not to sandboxai, so it doesn't end the run; a `kill -INT` to a sandboxai in the terminal's foreground is ignored too | Exit the command its own way, or send SIGTERM. When sandboxai isn't in the terminal's foreground (no terminal, CI, background job `&`, `timeout -s INT`), SIGINT stops the run like SIGTERM. A run stopped by a signal sent to sandboxai exits with 128+signal (130 SIGINT, 143 SIGTERM), unless the command exits with its own code. A Ctrl-C typed in the terminal currently exits 0 (srt reports 0 for a killed command, gap F30) |
-| Only Claude Code gets the sandbox note; under `-- CMD` or a shell a block is a bare `fetch failed` / `ENOTFOUND` / `Operation not permitted` | `sandboxai help` inside explains the messages; allow on the host with `sandboxai allow net\|read\|write …` |
+| Only Claude Code and OpenCode get the sandbox note; under `-- CMD` or a shell a block is a bare `fetch failed` / `ENOTFOUND` / `Operation not permitted` | `sandboxai help` inside explains the messages; allow on the host with `sandboxai allow net\|read\|write …` |
 | Allow-list changes don't apply to a running session | Restart the run |
 | Localhost services (dev servers, databases) are blocked | `--allow-local-ports` / `sandboxai allow local-ports` (not in strict mode; see the security limit above) |
 | Docker can't be used: the daemon listens on a host Unix socket, which is unreachable | Run `docker` on the host. Don't expose the Docker API on TCP localhost: with local ports allowed it gives the agent full control of your host |
@@ -355,14 +383,14 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** `srt` backend on macOS (36/36 escape tests) and Linux (29/29 on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested), `claude`, `bash` and
+**Working:** `srt` backend on macOS (43/43 escape tests) and Linux (35 on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested), `claude`, `opencode`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
-folders explained to Claude, strict mode for the model API's server-side web tools,
+folders explained to Claude and OpenCode, strict mode for the model API's server-side web tools,
 opt-in local ports for dev servers (`sandboxai allow local-ports`, macOS).
 
 **Next:**
-1. codex and opencode presets (incl. the sandbox note)
+1. codex preset (incl. the sandbox note)
 2. Verify on a real WSL2 host, later native Windows
 3. OS keychain for secrets (Credential Manager, Secret Service)
 4. Interactive approve/deny for unknown hosts; audit log (JSONL)

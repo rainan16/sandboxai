@@ -104,6 +104,9 @@ func unescapeMount(s string) string {
 // VersionLess compares dotted numeric versions like 2.1.311 or 22.12; a
 // missing or non-numeric part counts as 0.
 func VersionLess(a, b string) bool {
+	// A pre-release (2.3.0-alpha.1) comes before its release (2.3.0).
+	a, preA, _ := strings.Cut(a, "-")
+	b, preB, _ := strings.Cut(b, "-")
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < max(len(pa), len(pb)); i++ {
 		var x, y int
@@ -117,5 +120,26 @@ func VersionLess(a, b string) bool {
 			return x < y
 		}
 	}
-	return false
+	return preA != "" && (preB == "" || preLess(preA, preB))
+}
+
+// preLess orders pre-release tags by dot-separated parts: numbers
+// numerically (alpha.9 < alpha.10), words as text, numbers before words.
+func preLess(a, b string) bool {
+	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; i < min(len(pa), len(pb)); i++ {
+		x, errX := strconv.Atoi(pa[i])
+		y, errY := strconv.Atoi(pb[i])
+		switch {
+		case errX == nil && errY == nil && x != y:
+			return x < y
+		case errX == nil && errY != nil:
+			return true
+		case errX != nil && errY == nil:
+			return false
+		case errX != nil && pa[i] != pb[i]:
+			return pa[i] < pb[i]
+		}
+	}
+	return len(pa) < len(pb)
 }

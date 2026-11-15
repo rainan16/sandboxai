@@ -320,9 +320,7 @@ func sameJSON(a, b json.RawMessage) bool {
 }
 
 func writeClaudeConfig(dst string, b []byte) bool {
-	tmp := dst + ".sandboxai"
-	if os.WriteFile(tmp, b, 0o600) != nil {
-		return false
-	}
-	return os.Rename(tmp, dst) == nil
+	// Not a fixed temp name: ~/.claude is writable inside, so the agent could
+	// plant a symlink there that the host would write through.
+	return writeAtomic(dst, b) == nil
 }

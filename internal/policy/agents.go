@@ -15,14 +15,16 @@ type Agent struct {
 	Setup func(p *Policy, home string, argv []string) []string
 	// Instruct hands the agent SandboxNote in its own way (system prompt,
 	// config). nil for agents without a model, e.g. shells.
-	Instruct func(argv []string, note string) []string
+	// It may add to p (files, env) and to files under home.
+	Instruct func(p *Policy, home string, argv []string, note string) []string
 }
 
 // Agents are the known presets, by command name.
 var Agents = map[string]Agent{
-	"claude": {Setup: claudeAgent, Instruct: appendClaudePrompt},
-	"bash":   {Setup: shellAgent},
-	"zsh":    {Setup: shellAgent},
+	"claude":   {Setup: claudeAgent, Instruct: appendClaudePrompt},
+	"opencode": {Setup: openCodeAgent, Instruct: openCodeNote},
+	"bash":     {Setup: shellAgent},
+	"zsh":      {Setup: shellAgent},
 }
 
 // ApplyAgent adds the preset named by argv[0]'s base name and returns the
@@ -43,7 +45,7 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	grants.HelpInside = helpInside(p) // after Setup: counts the preset's grants and denies
 	if a.Instruct != nil {
 		grants.Hosts = p.Network.AllowDomains
-		argv = a.Instruct(argv, SandboxNote(grants))
+		argv = a.Instruct(p, home, argv, SandboxNote(grants))
 	}
 	return argv, true
 }
@@ -268,7 +270,7 @@ var claudeSubcommands = []string{"agents", "attach", "auth", "auto-mode", "docto
 
 // appendClaudePrompt is Claude's Instruct: the note goes into the system
 // prompt, merged into the user's own --append-system-prompt if given.
-func appendClaudePrompt(argv []string, note string) []string {
+func appendClaudePrompt(_ *Policy, _ string, argv []string, note string) []string {
 	if len(argv) == 0 || len(argv) > 1 && slices.Contains(claudeSubcommands, argv[1]) {
 		return argv
 	}

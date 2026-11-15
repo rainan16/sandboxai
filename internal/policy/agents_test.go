@@ -113,7 +113,7 @@ func TestAppendClaudePrompt(t *testing.T) {
 		{[]string{"claude", "--append-system-prompt", "mine"}, []string{"claude", "--append-system-prompt", "mine\n\n" + note}},
 		{[]string{"claude", "--append-system-prompt=mine"}, []string{"claude", "--append-system-prompt=mine\n\n" + note}},
 	} {
-		if got := appendClaudePrompt(c.in, note); !slices.Equal(got, c.want) {
+		if got := appendClaudePrompt(nil, "", c.in, note); !slices.Equal(got, c.want) {
 			t.Errorf("%q: got %q, want %q", c.in, got, c.want)
 		}
 	}

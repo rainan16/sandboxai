@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -83,6 +85,7 @@ Usage:
   sandboxai run [flags] -- COMMAND [ARGS...]
   sandboxai run [flags]                      no command: runs claude
   sandboxai run [flags] claude [ARGS...]     agent preset: API route, login, config dir
+  sandboxai run [flags] opencode [ARGS...]   agent preset: anthropic/openai keys (env or opencode auth), own sessions
   sandboxai run [flags] zsh|bash [ARGS...]   shell preset: own rc + history in ~/.local/state/sandboxai/shell/
   sandboxai allow [list]                     show saved allowances
   sandboxai allow net|read|write|env VALUE...    save, used by every run
@@ -566,6 +569,7 @@ func cmdDoctor(args []string) int {
 		doctorLine("info", "auth", "no ANTHROPIC_API_KEY: uses your Claude login")
 	}
 	warnClaudeSettingsSecrets()
+	doctorOpenCode()
 
 	fmt.Println("\nconfig")
 	if path, err := policy.ConfigPath(); err == nil {
@@ -603,6 +607,194 @@ func cmdDoctor(args []string) int {
 	}
 	fmt.Println("\nready. next: `sandboxai run` (starts claude), `sandboxai doctor --test` (escape tests)")
 	return 0
+}
+
+// doctorOpenCode reports the opencode preset, only when OpenCode is installed.
+func doctorOpenCode() {
+	bin, err := exec.LookPath("opencode")
+	if err != nil {
+		return
+	}
+	fmt.Println("\nagent: opencode")
+	// The same check as a run from this folder with the saved allowances.
+	home, _ := os.UserHomeDir()
+	cwd, _ := os.Getwd()
+	var saved []string
+	if path, err := policy.ConfigPath(); err == nil {
+		if cfg, err := policy.LoadConfig(path); err == nil {
+			saved = cfg.AllowWrite
+		}
+	}
+	hostBin, ok := policy.HostRunnable(bin, policy.SandboxWritable(cwd, saved, home))
+	if !ok {
+		doctorLine("warn", "opencode", bin+" is in a folder a sandbox can write (here, a saved write allowance, srt's /tmp/claude or the preset's dir): not run on the host")
+		return
+	}
+	out, err := policy.HostOpenCode(hostBin, "--version")
+	v := openCodeVersion.FindString(string(out))
+	switch {
+	case err != nil || v == "":
+		doctorLine("warn", "opencode", fmt.Sprintf("version unknown (%q); the preset needs OpenCode >= %s", strings.TrimSpace(string(out)), policy.OpenCodeTestedVersion))
+	case platform.VersionLess(v, policy.OpenCodeTestedVersion):
+		doctorLine("warn", "opencode", fmt.Sprintf("%s (tested with >= %s; the preset needs OpenCode 2, update OpenCode)", v, policy.OpenCodeTestedVersion))
+	default:
+		doctorLine("ok", "opencode", v)
+	}
+	doctorLine("info", "auth", "anthropic and openai keys from the host env or `opencode auth login`; other providers and OAuth logins are not routed")
+	doctorLine("info", "sessions", "the sandbox keeps its own in "+policy.OpenCodeDir("~"))
+	warnOpenCodeConfigSecrets()
+}
+
+var openCodeVersion = regexp.MustCompile(`\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?`)
+
+// warnOpenCodeConfigSecrets flags secrets in the OpenCode config files. The
+// opencode preset grants the config dir read access (agents, plugins,
+// commands), so a key written there is readable by the sandboxed agent.
+// Checks the JSON(C) files in the config dir, not agents, commands or plugins.
+func warnOpenCodeConfigSecrets() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	dir := policy.OpenCodeHostDirs(home).Config
+	files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
+	more, _ := filepath.Glob(filepath.Join(dir, "*.jsonc"))
+	for _, path := range append(files, more...) {
+		if filepath.Base(path) == "service.json" {
+			continue // the service password: hidden inside by the preset
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		found, err := openCodeSecrets(b)
+		if err != nil {
+			doctorLine("warn", "config", fmt.Sprintf("%s could not be checked for keys (%v); it is readable by the sandboxed agent", path, err))
+			continue
+		}
+		if len(found) > 0 {
+			doctorLine("warn", "config", fmt.Sprintf("%s has %s: readable by the sandboxed agent; use `opencode auth login`, env vars on the host or {env:VAR} instead",
+				path, strings.Join(found, ", ")))
+		}
+	}
+}
+
+// openCodeSecretKeys are config keys whose values are usually secrets;
+// openCodeSecretMaps hold name/value pairs (MCP headers and environment),
+// where only secret-looking names count (NODE_ENV does not, API_TOKEN does).
+var (
+	openCodeSecretKeys = []string{"apikey", "api_key", "token", "authorization", "clientsecret", "client_secret", "secret", "password"}
+	openCodeSecretMaps = []string{"headers", "environment"}
+)
+
+// openCodeSecrets returns the secret-holding keys in a JSONC config that
+// carry a literal value: not empty and not an OpenCode reference
+// ({env:VAR}, {file:PATH}), which keeps the secret out of the file.
+func openCodeSecrets(b []byte) ([]string, error) {
+	var v any
+	if err := json.Unmarshal(jsoncToJSON(b), &v); err != nil {
+		return nil, err
+	}
+	var found []string
+	var literal func(v any) bool
+	literal = func(v any) bool {
+		switch v := v.(type) {
+		case string:
+			return v != "" && !strings.HasPrefix(v, "{env:") && !strings.HasPrefix(v, "{file:")
+		case map[string]any:
+			for _, x := range v {
+				if literal(x) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(v, literal)
+		}
+		return false
+	}
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				hit := slices.Contains(openCodeSecretKeys, strings.ToLower(k)) && literal(x)
+				if m, ok := x.(map[string]any); ok && slices.Contains(openCodeSecretMaps, strings.ToLower(k)) {
+					for name, val := range m {
+						hit = hit || policy.SecretName(name) && literal(val)
+					}
+				}
+				if hit {
+					if !slices.Contains(found, k) {
+						found = append(found, k)
+					}
+					continue
+				}
+				walk(x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(v)
+	slices.Sort(found)
+	return found, nil
+}
+
+// jsoncToJSON drops JSONC comments, then trailing commas, outside strings.
+func jsoncToJSON(b []byte) []byte {
+	// pass calls drop(i) for each byte outside strings; it returns how many
+	// bytes to drop from there.
+	pass := func(b []byte, drop func(i int) int) []byte {
+		var out []byte
+		inStr := false
+		for i := 0; i < len(b); i++ {
+			c := b[i]
+			if inStr {
+				out = append(out, c)
+				if c == '\\' && i+1 < len(b) {
+					i++
+					out = append(out, b[i])
+				} else if c == '"' {
+					inStr = false
+				}
+				continue
+			}
+			if n := drop(i); n > 0 {
+				i += n - 1
+				continue
+			}
+			inStr = c == '"'
+			out = append(out, c)
+		}
+		return out
+	}
+	b = pass(b, func(i int) int {
+		switch {
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
+			if n := bytes.IndexByte(b[i:], '\n'); n >= 0 {
+				return n
+			}
+			return len(b) - i
+		case b[i] == '/' && i+1 < len(b) && b[i+1] == '*':
+			if n := bytes.Index(b[i+2:], []byte("*/")); n >= 0 {
+				return n + 4
+			}
+			return len(b) - i
+		}
+		return 0
+	})
+	return pass(b, func(i int) int {
+		if b[i] != ',' {
+			return 0
+		}
+		rest := bytes.TrimLeft(b[i+1:], " \t\r\n")
+		if len(rest) > 0 && (rest[0] == '}' || rest[0] == ']') {
+			return 1
+		}
+		return 0
+	})
 }
 
 func doctorLine(status, name, detail string) {

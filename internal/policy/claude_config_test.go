@@ -233,3 +233,26 @@ func TestClaudeMCPHeaders(t *testing.T) {
 		t.Fatal("removed server must fail")
 	}
 }
+
+// The host writes the agent's own config without following a symlink the
+// agent planted next to it (~/.claude is writable inside).
+func TestWriteClaudeConfigNoSymlinkFollow(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dst := filepath.Join(dir, ".claude.json")
+	for _, planted := range []string{dst + ".sandboxai", dst} {
+		_ = os.Remove(planted)
+		if err := os.Symlink(victim, planted); err != nil {
+			t.Fatal(err)
+		}
+		if !writeClaudeConfig(dst, []byte("{}")) {
+			t.Fatal("write failed")
+		}
+		if b, _ := os.ReadFile(victim); string(b) != "keep" {
+			t.Fatalf("wrote through planted %s: %q", planted, b)
+		}
+	}
+}

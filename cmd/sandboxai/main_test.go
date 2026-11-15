@@ -204,3 +204,40 @@ func TestSubcommandHelp(t *testing.T) {
 		t.Errorf("run --bogus = %d, want 2", code)
 	}
 }
+
+// Literal secrets in an OpenCode config are found; references, comments and
+// empty values are not.
+func TestOpenCodeSecrets(t *testing.T) {
+	cfg := `{
+  // "apiKey": "sk-commented",
+  "provider": {"a": {"options": {"apiKey": "{env:A_KEY}"}}, "b": {"options": {"apiKey": "sk-literal",}}},
+  /* "token": "x" */
+  "mcp": {"m": {"headers": {"Authorization": "{file:~/.tok}"}, "environment": {"X": ""}}},
+  "url": "http://a//b",
+}`
+	for in, want := range map[string][]string{
+		cfg: {"apiKey"},
+		`{"mcp":{"m":{"headers":{"Authorization":"Bearer x"}}}}`:              {"headers"},
+		`{"mcp":{"x":{"oauth":{"clientId":"a","clientSecret":"s3cr3t"}}}}`:    {"clientSecret"},
+		`{"provider":{"p":{"options":{"password":"{env:P}"}}}}`:               nil,
+		`{"mcp":{"m":{"environment":{"NODE_ENV":"production","DEBUG":"1"}}}}`: nil,
+		`{"mcp":{"m":{"environment":{"API_TOKEN":"t"}}}}`:                     {"environment"},
+		`{"mcp":{"m":{"headers":{"x-api-key":"k"}}}}`:                         {"headers"},
+		`{"mcp":{"m":{"headers":{"Accept":"text/plain"}}}}`:                   nil,
+	} {
+		if got, err := openCodeSecrets([]byte(in)); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: found %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := openCodeSecrets([]byte(`{"apiKey": "sk-x"`)); err == nil {
+		t.Error("unparsable config: want an error, not silence")
+	}
+}
+
+func TestOpenCodeVersion(t *testing.T) {
+	for in, want := range map[string]string{"opencode v2.3.0\n": "2.3.0", "2.4.1": "2.4.1", "OpenCode 2.5.0-beta.1 (darwin)": "2.5.0-beta.1", "dev": ""} {
+		if got := openCodeVersion.FindString(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

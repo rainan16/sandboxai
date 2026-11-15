@@ -1,0 +1,352 @@
+package policy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"time"
+)
+
+// OpenCodeTestedVersion is the oldest OpenCode the preset was verified with.
+// OpenCode 2 changed its config schema (`providers.NAME.settings`) and keeps
+// credentials in its database; older versions do not work with this preset.
+const OpenCodeTestedVersion = "2.3.0"
+
+// OpenCodeDir is the sandbox's own OpenCode data, state and cache
+// (XDG_DATA_HOME, XDG_STATE_HOME, XDG_CACHE_HOME inside): database, sessions,
+// logs, downloaded tools. The host's stay hidden: its database holds every
+// stored credential, and its data and cache dirs hold binaries and plugin
+// packages the host runs, so the agent could plant code there.
+func OpenCodeDir(home string) string {
+	return filepath.Join(home, ".local", "state", "sandboxai", "opencode")
+}
+
+// openCodeNoteDir holds the sandbox note files OpenCode reads as
+// instructions. Readable, not writable inside, and outside OpenCodeDir so the
+// agent cannot plant a note (or a symlink) for a later run.
+func openCodeNoteDir(home string) string {
+	return filepath.Join(home, ".local", "state", "sandboxai", "opencode-notes")
+}
+
+// openCodeProviders are the model APIs the preset routes; the OpenCode
+// integration id is the route preset name.
+var openCodeProviders = []string{"anthropic", "openai"}
+
+// OpenCodeHost are the host's own OpenCode dirs, where the host's XDG
+// variables put them (OpenCode follows them; defaults below home).
+type OpenCodeHost struct{ Config, Data, State, Cache string }
+
+// OpenCodeHostDirs returns the host's OpenCode dirs.
+func OpenCodeHostDirs(home string) OpenCodeHost {
+	xdg := func(env string, def ...string) string {
+		if v := os.Getenv(env); filepath.IsAbs(v) {
+			return filepath.Join(v, "opencode")
+		}
+		return filepath.Join(append([]string{home}, append(def, "opencode")...)...)
+	}
+	return OpenCodeHost{
+		Config: xdg("XDG_CONFIG_HOME", ".config"),
+		Data:   xdg("XDG_DATA_HOME", ".local", "share"),
+		State:  xdg("XDG_STATE_HOME", ".local", "state"),
+		Cache:  xdg("XDG_CACHE_HOME", ".cache"),
+	}
+}
+
+// HostOpenCode runs an OpenCode command on the host (outside the sandbox):
+// bin is the agent's binary, so it asks the install that will run. It runs
+// in / with a time limit, never in the project: OpenCode loads the project's
+// config and plugins from its working directory, and those are untrusted.
+func HostOpenCode(bin string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = "/"
+	// A child (its background service) may keep stdout open after the kill.
+	cmd.WaitDelay = 2 * time.Second
+	return cmd.Output()
+}
+
+// srtWritable are folders srt makes writable in every run on its own
+// (srt 0.0.83 SANDBOX_OWN_WRITE_PATHS and home convenience dirs); files
+// there outlive the run.
+func srtWritable(home string) []string {
+	return []string{"/tmp/claude", "/private/tmp/claude", filepath.Join(home, ".npm", "_logs"), filepath.Join(home, ".claude", "debug")}
+}
+
+// SandboxWritable lists every folder a sandbox run could write and leave
+// files in: the workdir, writable grants, the opencode preset's own dir and
+// srt's own write paths. The run and `doctor` use it alike.
+func SandboxWritable(workdir string, readWrite []string, home string) []string {
+	return slices.Concat([]string{workdir, OpenCodeDir(home)}, readWrite, srtWritable(home))
+}
+
+// HostRunnable returns the path the host may run bin by: the resolved
+// binary, when neither bin's own path nor its target is in a writable folder
+// (the agent could have planted the file or a symlink there for a later
+// run). ok is false otherwise. Running the resolved path means a symlink
+// swapped after the check is not followed.
+func HostRunnable(bin string, writable []string) (string, bool) {
+	real := realPath(bin)
+	paths := []string{filepath.Clean(bin), filepath.Join(realPath(filepath.Dir(bin)), filepath.Base(bin)), real}
+	for _, d := range writable {
+		for _, dir := range []string{filepath.Clean(d), realPath(d)} {
+			if slices.ContainsFunc(paths, func(p string) bool { return within(p, dir) }) {
+				return "", false
+			}
+		}
+	}
+	return real, true
+}
+
+// openCodeStored returns the OpenCode integrations with an API key stored on
+// the host (`opencode auth login`) for binary bin. It reads no secret. A
+// variable so tests do not run opencode.
+var openCodeStored = func(bin string) map[string]bool {
+	out, err := HostOpenCode(bin, "auth", "list", "--format", "json")
+	if err != nil {
+		return nil
+	}
+	var list []struct {
+		ID          string `json:"id"`
+		Connections []struct {
+			Method string `json:"method"`
+		} `json:"connections"`
+	}
+	if json.Unmarshal(out, &list) != nil {
+		return nil
+	}
+	keys := map[string]bool{}
+	for _, in := range list {
+		for _, c := range in.Connections {
+			if c.Method == "key" {
+				keys[in.ID] = true
+			}
+		}
+	}
+	return keys
+}
+
+// openCodeAgent: OpenCode 2.
+//   - API: anthropic and openai, each when its key is set on the host
+//     (ANTHROPIC_API_KEY / OPENAI_API_KEY) or stored with `opencode auth
+//     login` (read on the host per run, session.HostSecret). The provider's
+//     baseURL points at the route; inside, the key env var is a placeholder.
+//     Other providers and OAuth logins are not routed.
+//   - Files: the host config (~/.config/opencode) and install (~/.opencode)
+//     are read-only, so the agent cannot change its own agents, plugins or
+//     commands; data, state and cache are the sandbox's own (OpenCodeDir).
+//   - Never attaches to the host's background service: --standalone, and the
+//     service password files stay hidden.
+func openCodeAgent(p *Policy, home string, argv []string) []string {
+	providers := map[string]any{}
+	dir := OpenCodeDir(home)
+	bin := ""
+	if path, err := exec.LookPath(argv[0]); err == nil {
+		bin, _ = filepath.Abs(path)
+	}
+	hostBin, hostOK := "", false
+	if bin != "" {
+		hostBin, hostOK = HostRunnable(bin, SandboxWritable(p.Workdir, p.ReadWrite, home))
+	}
+	if bin != "" && !hostOK {
+		fmt.Fprintf(os.Stderr, "sandboxai: %s is in a folder the sandbox can write: stored OpenCode keys are not read with it on the host; export ANTHROPIC_API_KEY / OPENAI_API_KEY instead\n", bin)
+	}
+	// Asked at most once, also when it fails (nil), and only without env keys.
+	var stored map[string]bool
+	asked := false
+	for _, name := range openCodeProviders {
+		r := Presets[name]
+		baseURL := map[string]any{"settings": map[string]any{"baseURL": "http://" + name + RouteDomain + "/v1"}}
+		old, requested := p.route(name)
+		if requested && old != r {
+			// The user's own route (--policy, e.g. a company gateway): kept,
+			// OpenCode only gets pointed at it.
+			providers[name] = baseURL
+			continue
+		}
+		if os.Getenv(r.SecretFrom) == "" {
+			if !asked && hostOK {
+				stored = openCodeStored(hostBin)
+			}
+			asked = true
+			// Not stored: skip, unless --secret asked for it; then the run
+			// stops at start with a message naming both ways to add a key.
+			if !stored[name] && !(requested && hostOK) {
+				continue
+			}
+			if hostOK {
+				r.Source, r.Helper = "opencode-auth", hostBin
+			}
+		}
+		p.SetRoute(r)
+		providers[name] = baseURL
+	}
+
+	for _, sub := range []string{"data", "state", "cache"} {
+		_ = os.MkdirAll(filepath.Join(dir, sub), 0o700)
+	}
+	p.ReadWrite = append(p.ReadWrite, dir)
+	host := OpenCodeHostDirs(home)
+	for _, d := range []string{host.Config, filepath.Join(home, ".opencode")} {
+		if _, err := os.Stat(d); err == nil {
+			p.ReadOnly = append(p.ReadOnly, d)
+		}
+	}
+	// Hidden even if outside home or below a granted parent: the host
+	// database (every stored credential) and service.json, the host service's
+	// password (config: configured, state: running). With it and local ports
+	// allowed the agent could drive the host service.
+	p.Deny = append(p.Deny, filepath.Join(host.Config, "service.json"), host.State, host.Data)
+	if d := binDir(bin, home); d != "" {
+		p.ReadOnly = append(p.ReadOnly, d)
+	}
+
+	if p.SetEnv == nil {
+		p.SetEnv = map[string]string{}
+	}
+	// The env allow list drops XDG_CONFIG_HOME: pass the host's on, so
+	// OpenCode inside reads the same config as on the host.
+	if v := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(v) {
+		p.SetEnv["XDG_CONFIG_HOME"] = v
+	}
+	p.SetEnv["XDG_DATA_HOME"] = filepath.Join(dir, "data")
+	p.SetEnv["XDG_STATE_HOME"] = filepath.Join(dir, "state")
+	p.SetEnv["XDG_CACHE_HOME"] = filepath.Join(dir, "cache")
+	p.SetEnv["OPENCODE_DISABLE_AUTOUPDATE"] = "1"
+	// The model catalog: the host's copy, so models.dev need not be allowed.
+	// Without one, OpenCode fetches it and lists only what it can reach.
+	if models := filepath.Join(host.Cache, "models.json"); fileExists(models) {
+		p.ReadOnly = append(p.ReadOnly, models)
+		p.SetEnv["OPENCODE_MODELS_PATH"] = models
+		p.SetEnv["OPENCODE_DISABLE_MODELS_FETCH"] = "1"
+	}
+	setOpenCodeConfig(p, map[string]any{"providers": providers})
+
+	// Every command gets --standalone (a global flag, first), so none
+	// attaches to the host's background service, whose tools run outside the
+	// sandbox. Without it they would also try to start one inside and fail.
+	// Added even if the user passed it too: "--standalone" later in argv may
+	// be a prompt word or follow "--". A duplicate makes some commands fail,
+	// which is visible and safe. `debug paths` alone rejects the flag; it
+	// needs no server.
+	if len(argv) > 1 && argv[1] == "--standalone" || len(argv) > 2 && argv[1] == "debug" && argv[2] == "paths" {
+		return argv
+	}
+	return slices.Insert(slices.Clone(argv), 1, "--standalone")
+}
+
+// setOpenCodeConfig merges cfg into the inline config (OPENCODE_CONFIG_CONTENT),
+// which OpenCode merges over the user's config files: our values win, lists
+// such as instructions are joined. A value from the user's own set_env is
+// merged the same way (maps deep, lists joined); if it is not a JSON object
+// it is replaced, with a warning.
+func setOpenCodeConfig(p *Policy, cfg map[string]any) {
+	cur := map[string]any{}
+	if v := p.SetEnv["OPENCODE_CONFIG_CONTENT"]; v != "" {
+		if err := json.Unmarshal([]byte(v), &cur); err != nil || cur == nil { // "null" decodes to nil, no error
+			fmt.Fprintln(os.Stderr, "sandboxai: warning: set_env OPENCODE_CONFIG_CONTENT is not a JSON object, replaced")
+			cur = map[string]any{}
+		}
+	}
+	// Through JSON, so our values have the same types as the decoded ones.
+	var add map[string]any
+	b, _ := json.Marshal(cfg)
+	_ = json.Unmarshal(b, &add)
+	mergeJSON(cur, add)
+	b, _ = json.Marshal(cur)
+	p.SetEnv["OPENCODE_CONFIG_CONTENT"] = string(b)
+}
+
+// mergeJSON merges src into dst: objects deep, lists joined, else src wins.
+func mergeJSON(dst, src map[string]any) {
+	for k, v := range src {
+		switch v := v.(type) {
+		case map[string]any:
+			if d, ok := dst[k].(map[string]any); ok {
+				mergeJSON(d, v)
+				continue
+			}
+		case []any:
+			if d, ok := dst[k].([]any); ok {
+				dst[k] = append(d, v...)
+				continue
+			}
+		}
+		dst[k] = v
+	}
+}
+
+// openCodeNote is OpenCode's Instruct: the note goes into a file named by its
+// content that the inline config lists under instructions. OpenCode has no
+// flag for system prompt text.
+// A failure only warns: the note is guidance, the sandbox blocks either way.
+func openCodeNote(p *Policy, home string, argv []string, note string) []string {
+	dir := openCodeNoteDir(home)
+	sum := sha256.Sum256([]byte(note))
+	path := filepath.Join(dir, "note-"+hex.EncodeToString(sum[:6])+".md")
+	err := os.MkdirAll(dir, 0o700)
+	if err == nil {
+		err = writeAtomic(path, []byte(note))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "sandboxai: warning: OpenCode runs without the sandbox note (blocks will look like errors): "+err.Error())
+		return argv
+	}
+	// Only this run's note: the others name other projects' folders and hosts.
+	p.ReadOnly = append(p.ReadOnly, path)
+	pruneNotes(dir, path)
+	setOpenCodeConfig(p, map[string]any{"instructions": []string{path}})
+	return argv
+}
+
+// pruneNotes removes notes no run has written for a week (each run rewrites
+// its own, so a running session's note is fresh).
+func pruneNotes(dir, keep string) {
+	old, _ := filepath.Glob(filepath.Join(dir, "note-*.md"))
+	for _, f := range old {
+		if fi, err := os.Lstat(f); err == nil && f != keep && time.Since(fi.ModTime()) > 7*24*time.Hour {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+// writeAtomic replaces path, never writing through a symlink planted there.
+func writeAtomic(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".note-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// binDir returns the folder of the agent's binary (path from LookPath) when
+// it sits in the hidden home, so it can start (e.g. ~/.opencode/bin), else "".
+func binDir(path, home string) string {
+	if path == "" {
+		return ""
+	}
+	dir := filepath.Dir(realPath(path))
+	if !within(dir, realPath(home)) || dir == realPath(home) {
+		return ""
+	}
+	return dir
+}
+
+func fileExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
+}

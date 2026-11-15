@@ -22,6 +22,15 @@ func TestVersionLess(t *testing.T) {
 		{"22.11.9", "22.12", true},
 		{"21.99.0", "22.12", true},
 		{"abc", "22.12", true},
+		// A pre-release comes before its release.
+		{"2.3.0-alpha.1", "2.3.0", true},
+		{"2.3.0", "2.3.0-alpha.1", false},
+		{"2.3.1-beta", "2.3.0", false},
+		{"2.3.0-alpha.1", "2.3.0-beta.1", true},
+		{"2.3.0-alpha.9", "2.3.0-alpha.10", true},
+		{"2.3.0-alpha.10", "2.3.0-alpha.9", false},
+		{"2.3.0-beta.2", "2.3.0-beta.10", true},
+		{"2.3.0-rc", "2.3.0-rc.1", true},
 	} {
 		if got := VersionLess(c.a, c.b); got != c.want {
 			t.Errorf("VersionLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)

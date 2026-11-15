@@ -147,6 +147,13 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path s
 		http.Error(w, "sandboxai proxy: unknown route "+name, http.StatusNotFound)
 		return
 	}
+	if s.strict && rt.modelAPI && r.Header.Get("Upgrade") != "" {
+		// A WebSocket (OpenAI Responses) carries tools in frames that strict
+		// mode cannot check. Clients fall back to plain requests.
+		s.log.Printf("DENY route %s: WebSocket upgrade (strict mode cannot check it)", name)
+		blocked(w, "WebSocket on a model API cannot be checked in strict mode")
+		return
+	}
 	if s.strict && rt.modelAPI && r.Method == http.MethodPost {
 		if why := s.inspect(r); why != "" {
 			s.log.Printf("DENY route %s: %s (strict mode)", name, why)
@@ -188,6 +195,14 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path s
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	host, port, err := net.SplitHostPort(r.Host)
+	if name, ok := strings.CutSuffix(strings.ToLower(host), RouteDomain); ok && err == nil {
+		// A route is not a host: it only answers plain requests, so a tunnel
+		// (e.g. OpenAI's Responses WebSocket over ws://) cannot work.
+		// Clients fall back to plain requests; no policy block, no DENY.
+		s.log.Printf("route %s: tunnel refused, client falls back to HTTP", name)
+		http.Error(w, "sandboxai proxy: routes take plain HTTP requests, no tunnels", http.StatusForbidden)
+		return
+	}
 	if err != nil || !s.allowed(host) {
 		s.deny(w, r.Host)
 		return

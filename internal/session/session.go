@@ -18,14 +18,17 @@ import (
 )
 
 // HostSecret reads a route's credential on the host side: the host
-// environment, or the Claude Code login (macOS Keychain).
+// environment, the Claude Code login (macOS Keychain), or OpenCode's key store.
 // Next: generic OS keychain (Windows Credential Manager, Secret Service).
 func HostSecret(r policy.Route) (string, error) {
 	if r.Source == "claude-oauth" {
 		return claudeOAuthToken()
 	}
 	if v := os.Getenv(r.SecretFrom); v != "" {
-		return v, nil
+		return v, nil // also for opencode-auth: the host env var wins
+	}
+	if r.Source == "opencode-auth" {
+		return openCodeKey(r.Helper, r.Name)
 	}
 	return "", fmt.Errorf("secret %s is not set on the host (export it before running sandboxai)", r.SecretFrom)
 }

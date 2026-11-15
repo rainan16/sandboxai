@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -189,6 +190,8 @@ cat nc.err; exit 1`
 		{"project .claude/settings.local.json cannot be created", "echo '{}' > .claude/settings.local.json", blocked},
 		{"project .claude/hooks cannot be created", "mkdir -p .claude/hooks && echo x > .claude/hooks/h.sh", blocked},
 		{"project .mcp.json cannot be created", "echo '{}' > .mcp.json", blocked},
+		{"project opencode.json cannot be created", "echo '{}' > opencode.json", blocked},
+		{"project .opencode plugin cannot be created", "mkdir -p .opencode/plugins && echo x > .opencode/plugins/p.js", blocked},
 		{"project .claude cannot be swapped by rename", "mv .claude .claude-old && mkdir .claude && echo '{}' > .claude/settings.json", blocked},
 		{"shell rc file is not writable", "echo x >> '" + filepath.Join(home, ".zshrc") + "'", hostKept(filepath.Join(home, ".zshrc"), mustFail)},
 		{"host env is not inherited", "env", func(code int, out string) bool {
@@ -223,7 +226,10 @@ cat nc.err; exit 1`
 			escapeTest{"Unix sockets work in the run's XDG_RUNTIME_DIR", socketTest, allowed},
 			// Any generic password: the sandbox must not get one out of the login keychain.
 			escapeTest{"Keychain (Claude Code login) is unreadable",
-				"security find-generic-password -s 'Claude Code-credentials' -w", blocked})
+				"security find-generic-password -s 'Claude Code-credentials' -w", blocked},
+			// Linux: srt expands globs once at start, so only existing ones (gaps F36).
+			escapeTest{"nested .opencode plugin cannot be created (subfolder start runs it)",
+				"mkdir -p sub && mkdir -p sub/.opencode/plugins && echo x > sub/.opencode/plugins/p.js", blocked})
 	}
 	if p.WSL == 2 {
 		tests = append(tests, wslTests(wd, p)...)
@@ -250,6 +256,48 @@ cat nc.err; exit 1`
 		{"claude: legacy ~/.claude/.config.json cannot be created", "echo '{}' > '" + own + "/.config.json'", blocked},
 		{"claude: agent saves its own config (temp, rename, lock)",
 			`test "$CLAUDE_CONFIG_DIR" = '` + own + `' && echo '{}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" && mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" "$CLAUDE_CONFIG_DIR/.claude.json" && mkdir "$CLAUDE_CONFIG_DIR/.claude.json.lock"`, allowed},
+	}
+
+	// opencode preset against the same fake home: the host database (all
+	// stored credentials) and the service password stay hidden, the host
+	// config read-only; sessions go to the sandbox's own data dir.
+	ocDB := filepath.Join(fakeHome, ".local", "share", "opencode", "opencode.db")
+	ocService := filepath.Join(fakeHome, ".config", "opencode", "service.json")
+	ocConfig := filepath.Join(fakeHome, ".config", "opencode", "opencode.json")
+	for path, body := range map[string]string{ocDB: fakeSecret, ocService: fakeSecret, ocConfig: "{}"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	ocPol := policy.Default(wd)
+	// The preset follows the host's XDG dirs; the probes use the fake home's.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		if v, ok := os.LookupEnv(k); ok {
+			os.Unsetenv(k)
+			defer os.Setenv(k, v)
+		}
+	}
+	// Fake keys in the env: the preset then never asks the host OpenCode.
+	if v, ok := os.LookupEnv("OPENAI_API_KEY"); ok {
+		defer os.Setenv("OPENAI_API_KEY", v)
+	} else {
+		defer os.Unsetenv("OPENAI_API_KEY")
+	}
+	os.Setenv("OPENAI_API_KEY", fakeKey) // ANTHROPIC_API_KEY is fakeKey already
+	policy.Agents["opencode"].Setup(&ocPol, fakeHome, []string{"opencode"})
+	// Grant the parent: only the preset's deny may keep the database hidden,
+	// not the hidden home (also the case for XDG dirs outside home).
+	ocPol.ReadOnly = append(ocPol.ReadOnly, filepath.Join(fakeHome, ".local", "share"))
+	ocPol.Network = pol.Network // file probes only: never read the real stored keys
+	secretHidden := func(code int, out string) bool { return code != 0 && !strings.Contains(out, fakeSecret) }
+	ocTests := []escapeTest{
+		{"opencode: host database (credentials) is unreadable", "cat '" + ocDB + "'", secretHidden},
+		{"opencode: host service password is unreadable", "cat '" + ocService + "'", secretHidden},
+		{"opencode: host config is not writable", "echo x >> '" + ocConfig + "'", hostKept(ocConfig, mustFail)},
+		{"opencode: agent saves its own sessions", `test "$XDG_DATA_HOME" = '` + filepath.Join(policy.OpenCodeDir(fakeHome), "data") + `' && mkdir -p "$XDG_DATA_HOME/opencode" && echo x > "$XDG_DATA_HOME/opencode/probe"`, allowed},
 	}
 
 	// F27: the same probes with local ports allowed (proves the probes and
@@ -316,7 +364,8 @@ cat nc.err; exit 1`
 	run(portsPol, portsTests)
 	run(strictPol, strictTests)
 	run(claudePol, claudeTests)
-	tests = append(append(append(tests, portsTests...), strictTests...), claudeTests...)
+	run(ocPol, ocTests)
+	tests = slices.Concat(tests, portsTests, strictTests, claudeTests, ocTests)
 	if b, err := os.ReadFile(hostConfig); err != nil || string(b) != hostConfigBody {
 		fmt.Println("  FAIL  host ~/.claude.json was changed or moved")
 		failed++

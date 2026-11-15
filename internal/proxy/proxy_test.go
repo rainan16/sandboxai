@@ -325,3 +325,53 @@ func TestStrictRoute(t *testing.T) {
 		t.Errorf("strict compressed body: %d, want 403", w.Code)
 	}
 }
+
+// A tunnel to a route host (OpenAI's Responses WebSocket) is refused without a
+// DENY line: strict mode could not check it, and clients fall back to HTTP.
+func TestConnectRouteRefused(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-real")
+	pol := policy.Default(t.TempDir())
+	if err := pol.AddRoute("openai"); err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	srv, err := New(pol, func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(&logged, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodConnect, "http://"+RouteHost("openai")+":80", nil)
+	req.Host = RouteHost("openai") + ":80"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status %d, want 403", rec.Code)
+	}
+	if strings.Contains(logged.String(), "DENY") {
+		t.Errorf("logged a DENY: %s", logged.String())
+	}
+}
+
+// In strict mode a WebSocket upgrade on a model route is refused: strict mode
+// cannot check the frames, and the key would be added.
+func TestRouteUpgradeRefused(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-real")
+	pol := policy.Default(t.TempDir())
+	pol.Strict = true
+	if err := pol.AddRoute("openai"); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	srv, err := New(pol, func(policy.Route) (map[string]string, error) { called = true; return nil, nil }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	req := httptest.NewRequest(http.MethodGet, "http://"+RouteHost("openai")+"/v1/responses", nil)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || called {
+		t.Errorf("status %d, key read %v; want 403 without the key", rec.Code, called)
+	}
+}

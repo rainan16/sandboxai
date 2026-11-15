@@ -220,10 +220,18 @@ var secretWords = []string{"TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASS", "KEY
 // never see a credential (hard requirement 3). Give the agent an API with
 // --secret instead, which keeps the key on the host.
 func ValidateEnv(name string) error {
-	for _, w := range strings.Split(strings.ToUpper(name), "_") {
-		if slices.Contains(secretWords, w) {
-			return fmt.Errorf("env %s looks like a secret and is never passed into the sandbox; use --secret for API keys (keys stay on the host)", name)
-		}
+	if SecretName(name) {
+		return fmt.Errorf("env %s looks like a secret and is never passed into the sandbox; use --secret for API keys (keys stay on the host)", name)
 	}
 	return nil
+}
+
+// SecretName reports whether a variable or header name looks like it holds
+// a credential (GITHUB_TOKEN, x-api-key, Authorization).
+func SecretName(name string) bool {
+	n := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+	if strings.HasSuffix(n, "AUTHORIZATION") {
+		return true
+	}
+	return slices.ContainsFunc(strings.Split(n, "_"), func(w string) bool { return slices.Contains(secretWords, w) })
 }

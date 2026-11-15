@@ -73,11 +73,15 @@ type Route struct {
 	SecretFrom string `json:"secret_from"` // host env var holding the key; in the sandbox it holds a placeholder
 	// Source says where the host reads the credential: "" = host env var
 	// SecretFrom, "claude-oauth" = Claude Code subscription login,
-	// "claude-mcp" = the headers of MCP server MCPServer in scope MCPScope of
+	// "opencode-auth" = SecretFrom, else the API key OpenCode stored for
+	// integration Name (`opencode auth login`), "claude-mcp" = the headers of MCP server MCPServer in scope MCPScope of
 	// the host's ~/.claude.json (gap G16).
 	Source    string `json:"source"`
 	MCPScope  string `json:"mcp_scope,omitempty"`
 	MCPServer string `json:"mcp_server,omitempty"`
+	// Helper: the OpenCode binary for "opencode-auth", set by the preset only.
+	// Never from a policy file: the host runs it.
+	Helper string `json:"-"`
 	// AddHeader/AddValue: the proxy makes sure this value is in the
 	// (comma-separated) request header, e.g. anthropic-beta for OAuth.
 	AddHeader  string `json:"add_header"`
@@ -114,6 +118,16 @@ func (p *Policy) SetRoute(r Route) {
 		}
 	}
 	p.Network.Routes = append(p.Network.Routes, r)
+}
+
+// route returns the route named name, if any.
+func (p *Policy) route(name string) (Route, bool) {
+	for _, r := range p.Network.Routes {
+		if r.Name == name {
+			return r, true
+		}
+	}
+	return Route{}, false
 }
 
 // NeedsProxy reports whether any network access is granted.
@@ -157,7 +171,7 @@ func Default(workdir string) Policy {
 
 // projectAgentConfig: files in the workdir that an agent runs on the HOST,
 // outside the sandbox, the next time the user starts it in this project
-// (hooks, status line, MCP servers, permission allow lists). If the sandboxed
+// (hooks, plugins, status line, MCP servers, permission allow lists). If the sandboxed
 // agent could write them, it could plant code that escapes later. srt already
 // protects .git/hooks, .git/config, .mcp.json, .vscode, .idea,
 // .claude/commands and .claude/agents; we add the rest and repeat the Claude
@@ -168,8 +182,19 @@ func projectAgentConfig(workdir string) []string {
 		".claude/settings.json", ".claude/settings.local.json",
 		".claude/hooks", ".claude/skills", ".claude/commands", ".claude/agents",
 		".mcp.json",
+		// OpenCode: config, plugins, tools, agents, commands.
+		"opencode.json", "opencode.jsonc", ".opencode",
 	} {
 		out = append(out, filepath.Join(workdir, filepath.FromSlash(p)))
+	}
+	// OpenCode also loads them from every folder between its start folder and
+	// the repo root, so a host start in a subfolder runs nested ones. Only
+	// below the workdir, and only on macOS: on Linux srt 0.0.83 left even
+	// existing nested ones writable and would still walk the tree (gaps F36).
+	if detect().OS == "darwin" {
+		for _, p := range []string{"opencode.json", "opencode.jsonc", ".opencode"} {
+			out = append(out, filepath.Join(workdir, "**", p))
+		}
 	}
 	return out
 }
