@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/proxy"
@@ -19,18 +20,21 @@ import (
 // change the sandbox, so we pin it and refuse anything else.
 const SrtVersion = "0.0.83"
 
-// srt: default backend on macOS. Runs the command under Anthropic's
-// sandbox-runtime (`srt`), which builds the Seatbelt profile and its own
+// srt: the backend on macOS, Linux and WSL2. Runs the command under
+// Anthropic's sandbox-runtime (`srt`), which builds the sandbox (Seatbelt on
+// macOS; bubblewrap, a network namespace and seccomp on Linux) and its own
 // filtering proxy. SandboxAI adds what srt lacks:
 //   - a scrubbed environment (srt inherits the host env, gap W1)
 //   - a generated settings file from flags and policy (W4)
 //   - our key-injection proxy as srt's parentProxy (W2)
 //   - a preflight that refuses to run if anything is missing (W7)
-type srt struct{}
+type srt struct {
+	linux bool // bubblewrap instead of Seatbelt
+}
 
 func (srt) Name() string { return "srt" }
 
-// Check is the preflight: pinned srt, Node >= 22.12, ripgrep, sandbox-exec.
+// Check is the preflight: every requirement for this host is met.
 func (srt) Check(p platform.Info) error {
 	var missing []string
 	for _, r := range srtRequirements(p) {
@@ -45,13 +49,6 @@ func (srt) Check(p platform.Info) error {
 }
 
 func srtRequirements(p platform.Info) []Requirement {
-	sbx := Requirement{Name: "sandbox-exec"}
-	if path, err := exec.LookPath("sandbox-exec"); err == nil {
-		sbx.Have, sbx.OK = path, true
-	} else {
-		sbx.Problem = "sandbox-exec not found"
-	}
-
 	srtFix := "npm i -g @anthropic-ai/sandbox-runtime@" + SrtVersion
 	srtReq := Requirement{Name: "srt", Want: SrtVersion}
 	if v, err := toolVersion("srt"); err != nil {
@@ -62,9 +59,20 @@ func srtRequirements(p platform.Info) []Requirement {
 		srtReq.OK = true
 	}
 
+	install := func(brew, apt string) string {
+		if p.OS == "darwin" {
+			return "brew install " + brew
+		}
+		return "apt install " + apt + ", or your distribution's package"
+	}
+	nodeFix := "brew install node"
+	if p.OS == "linux" {
+		// Distribution packages are often older than 22.12.
+		nodeFix = "from nodesource.com or nvm; distribution packages are often older"
+	}
 	node := Requirement{Name: "node", Want: ">= 22.12"}
 	if v, err := toolVersion("node"); err != nil {
-		node.Problem = "node not found (need >= 22.12; brew install node)"
+		node.Problem = "node not found (need >= 22.12; " + nodeFix + ")"
 	} else if node.Have = v; platform.VersionLess(v, "22.12") {
 		node.Problem = "node " + v + " found, need >= 22.12"
 	} else {
@@ -73,16 +81,91 @@ func srtRequirements(p platform.Info) []Requirement {
 
 	rg := Requirement{Name: "ripgrep"}
 	if v, err := toolVersion("rg"); err != nil {
-		rg.Problem = "ripgrep not found (brew install ripgrep)"
+		rg.Problem = "ripgrep not found (" + install("ripgrep", "ripgrep") + ")"
 	} else {
 		rg.Have, rg.OK = v, true
+	}
+
+	if p.OS == "linux" {
+		return append(linuxRequirements(p), srtReq, node, rg)
+	}
+	sbx := Requirement{Name: "sandbox-exec"}
+	if path, err := exec.LookPath("sandbox-exec"); err == nil {
+		sbx.Have, sbx.OK = path, true
+	} else {
+		sbx.Problem = "sandbox-exec not found"
 	}
 	return []Requirement{sbx, srtReq, node, rg}
 }
 
-// toolVersion runs `name --version` and returns the first version-like word.
-func toolVersion(name string) (string, error) {
-	out, err := exec.Command(name, "--version").Output()
+// linuxRequirements: what srt needs on Linux beyond Node: a real Linux
+// kernel (not WSL1), bubblewrap with working user namespaces, socat for the
+// proxy bridge, and a CPU srt ships seccomp filters for.
+func linuxRequirements(p platform.Info) []Requirement {
+	kernel := Requirement{Name: "kernel", Have: "linux", OK: true}
+	switch p.WSL {
+	case 1:
+		// ADR 0004: WSL1 has no namespaces or seccomp; never run there.
+		kernel = Requirement{Name: "kernel", Have: "WSL1", Problem: "WSL1 cannot sandbox: convert the distro to WSL2 (in Windows: wsl --set-version <distro> 2)"}
+	case 2:
+		kernel.Have = "WSL2"
+	}
+
+	// srt blocks Unix sockets and new namespaces with seccomp filters it
+	// ships for these two only; without them it warns and runs weaker.
+	arch := Requirement{Name: "arch", Have: p.Arch, Want: "amd64 or arm64"}
+	if p.Arch == "amd64" || p.Arch == "arm64" {
+		arch.OK = true
+	} else {
+		arch.Problem = "srt has seccomp filters for amd64 and arm64 only, found " + p.Arch
+	}
+
+	bwrap := Requirement{Name: "bubblewrap", Want: ">= 0.5"}
+	if v, err := toolVersion("bwrap"); err != nil {
+		bwrap.Problem = "bubblewrap not found (apt install bubblewrap)"
+	} else if bwrap.Have = v; platform.VersionLess(v, "0.5") {
+		bwrap.Problem = "bubblewrap " + v + " found, need >= 0.5"
+	} else if msg := userNamespaces(); msg != "" {
+		bwrap.Problem = msg
+	} else {
+		bwrap.OK = true
+	}
+
+	socat := Requirement{Name: "socat"}
+	if v, err := toolVersion("socat", "-V"); err != nil {
+		socat.Problem = "socat not found (apt install socat)"
+	} else {
+		socat.Have, socat.OK = v, true
+	}
+	return []Requirement{kernel, arch, bwrap, socat}
+}
+
+// userNamespaces tries what srt does: bubblewrap in new user, mount, PID
+// and network namespaces with its own /proc. Empty if it works, else the
+// problem and its fix. Once per process: Check runs before every run and
+// every escape test probe.
+var userNamespaces = sync.OnceValue(func() string {
+	// Ubuntu 24.04+: AppArmor strips capabilities from new user namespaces.
+	// An AppArmor profile for bwrap is not enough: srt's seccomp layer
+	// creates a nested user namespace of its own (srt README).
+	if b, err := os.ReadFile("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"); err == nil && strings.TrimSpace(string(b)) == "1" {
+		return "AppArmor restricts unprivileged user namespaces, which srt needs (sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; to keep it, add the line to /etc/sysctl.d/60-sandboxai.conf)"
+	}
+	out, err := exec.Command("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+		"--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-parent", "true").CombinedOutput()
+	if err != nil {
+		return "bubblewrap cannot create namespaces: " + strings.TrimSpace(string(out)) + " (check kernel.unprivileged_userns_clone and user.max_user_namespaces)"
+	}
+	return ""
+})
+
+// toolVersion runs `name --version` (or the given flags) and returns the
+// first version-like word.
+func toolVersion(name string, flags ...string) (string, error) {
+	if len(flags) == 0 {
+		flags = []string{"--version"}
+	}
+	out, err := exec.Command(name, flags...).Output()
 	if err != nil {
 		return "", err
 	}
@@ -108,7 +191,8 @@ type srtNetwork struct {
 	AllowedDomains []string        `json:"allowedDomains"`
 	DeniedDomains  []string        `json:"deniedDomains"`
 	ParentProxy    *srtParentProxy `json:"parentProxy,omitempty"`
-	// AllowUnixSockets: dirs where the sandbox may bind and connect Unix sockets.
+	// AllowUnixSockets (macOS): dirs where the sandbox may bind and connect
+	// Unix sockets. Linux ignores it: seccomp blocks all Unix sockets.
 	AllowUnixSockets []string `json:"allowUnixSockets,omitempty"`
 	// AllowLocalBinding (macOS): bind and accept on any local port and
 	// connect to localhost on any port.
@@ -127,9 +211,9 @@ type srtFilesystem struct {
 	DenyWrite  []string `json:"denyWrite"`
 }
 
-// buildSrtSettings translates the policy. runtime is the per-run socket dir
+// settings translates the policy. runtime is the per-run socket dir
 // (empty: no Unix sockets). extraDeny hides our own temp dir.
-func buildSrtSettings(s *Session, runtime string, extraDeny ...string) srtSettings {
+func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettings {
 	pol := s.Policy
 	deny := append(append([]string{}, pol.Deny...), extraDeny...)
 	// Reads: hide whole regions (home), then re-open only what is granted.
@@ -153,7 +237,9 @@ func buildSrtSettings(s *Session, runtime string, extraDeny ...string) srtSettin
 	if runtime != "" {
 		set.Filesystem.AllowWrite = append(set.Filesystem.AllowWrite, runtime)
 		set.Filesystem.AllowRead = append(set.Filesystem.AllowRead, runtime)
-		set.Network.AllowUnixSockets = []string{runtime}
+		if !b.linux {
+			set.Network.AllowUnixSockets = []string{runtime}
+		}
 	}
 	if s.ProxyTCP != "" {
 		// srt checks its allow list first, then sends everything to our proxy,
@@ -172,13 +258,27 @@ func buildSrtSettings(s *Session, runtime string, extraDeny ...string) srtSettin
 	return set
 }
 
-func (srt) Plan(s *Session) (string, error) {
+// unsupported: policy options srt cannot enforce here (ADR 0004: an error,
+// not a no-op).
+func (b srt) unsupported(s *Session) error {
+	if b.linux && s.Policy.LocalPorts() {
+		// Linux srt runs the command in its own network namespace and ignores
+		// allowLocalBinding: the host could not open a dev server (gap P6).
+		return errors.New("local ports are not supported on Linux yet: run without --allow-local-ports (or `sandboxai allow rm local-ports`)")
+	}
+	return nil
+}
+
+func (b srt) Plan(s *Session) (string, error) {
+	if err := b.unsupported(s); err != nil {
+		return "", err
+	}
 	if s.ProxyToken != "" {
 		sc := *s
 		sc.ProxyToken = "<per-run token>"
 		s = &sc
 	}
-	js, err := json.MarshalIndent(buildSrtSettings(s, "<per-run runtime dir>"), "", "  ")
+	js, err := json.MarshalIndent(b.settings(s, "<per-run runtime dir>"), "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -188,7 +288,10 @@ func (srt) Plan(s *Session) (string, error) {
 		"\n\nsrt settings:\n" + string(js), nil
 }
 
-func (srt) Run(ctx context.Context, s *Session) (int, error) {
+func (b srt) Run(ctx context.Context, s *Session) (int, error) {
+	if err := b.unsupported(s); err != nil {
+		return 1, err
+	}
 	// One private temp dir per run, outside the workdir: settings/ is hidden
 	// from the sandbox, tmp/ is the sandbox's own writable TMPDIR.
 	root, err := os.MkdirTemp("", "sandboxai-srt-")
@@ -212,6 +315,7 @@ func (srt) Run(ctx context.Context, s *Session) (int, error) {
 	// can talk over Unix sockets there (e.g. Claude Code sessions messaging
 	// each other), but never with host sessions in the shared /tmp dirs.
 	// Under /tmp because socket paths are limited to 104 bytes on macOS.
+	// On Linux seccomp blocks Unix sockets, so it is just a private dir.
 	runtime, err := os.MkdirTemp("/tmp", "sandboxai-run-")
 	if err != nil {
 		return 1, err
@@ -225,7 +329,7 @@ func (srt) Run(ctx context.Context, s *Session) (int, error) {
 	// TMPPREFIX: zsh writes here-docs and =(...) there (default /tmp/zsh).
 	sc.Env = append(slices.Clone(s.Env), "CLAUDE_CODE_TMPDIR="+tmp, "TMPPREFIX="+filepath.Join(tmp, "zsh"), "XDG_RUNTIME_DIR="+runtime)
 	s = &sc
-	js, err := json.Marshal(buildSrtSettings(s, runtime, dir))
+	js, err := json.Marshal(b.settings(s, runtime, dir))
 	if err != nil {
 		return 1, err
 	}

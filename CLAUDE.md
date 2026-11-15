@@ -18,11 +18,11 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 - Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Under srt our proxy is srt's `parentProxy`, with a per-run token (only in srt's settings file) so no other local process can use it.
 - No TLS interception (0007).
 - srt is the OS-level engine, unbundled for now (0010).
-- On macOS the engine is Anthropic srt (Node + ripgrep at runtime).
-- One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants, `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
+- The engine is Anthropic srt on macOS and Linux/WSL2 (Node + ripgrep at runtime; Linux also bubblewrap + socat). WSL1 refused; WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden` in `Default`) and refuses drives/Windows profiles as paths; local ports refused on Linux (srt ignores them there, gaps P6); the sandbox note has a Linux variant (`Grants.Linux`).
+- One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants (WSL2: no drive, `/mnt` or Windows profile), `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
 - Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
 - Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
-- Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`).
+- Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`). Linux: refused (srt's own localhost per sandbox).
 - Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent the sandbox note, `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` pointer if the binary is readable inside), via `Agent.Instruct`; Claude: `--append-system-prompt`; shells and `-- CMD`: none (0011).
 
 ## Layout
@@ -30,8 +30,8 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 - `internal/policy` — policy model, route presets (anthropic, openai), agent presets + sandbox note (`agents.go`), user config + domain validation (`config.go`)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets
-- `internal/backend` — srt only (macOS). Other engines removed until needed; backup in `misc/removed-non-srt/`
-- `internal/platform` — host detection (OS, arch), version compare, foreground check (`InForeground`)
+- `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. Other engines removed until needed; backup in `misc/removed-non-srt/`
+- `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
 - `docs/` — ADRs, `progress/` (status, log, gaps), `research/` (landscape, srt gap analysis)
 - `SECURITY.md` — vulnerability reporting
 - `bin/` (build output), `misc/` (private notes only, never a source of truth) — gitignored
@@ -39,7 +39,7 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 ## Commands
 ```bash
 make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
-gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x on a private repo)
+gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push
 make build                # -> bin/sandboxai
 make release RELEASE=X.Y.Z[-alpha.N]   # on a Mac, clean main: check + escape tests, README version bump, tag, push; workflow builds on Linux
 ./bin/sandboxai doctor --test

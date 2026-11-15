@@ -2,9 +2,9 @@
 
 Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports).
 
-## Current goal: srt as the engine, Mac first
+## Current goal: srt as the engine, Mac first, then Linux/WSL2
 1. Run Anthropic srt (`@anthropic-ai/sandbox-runtime`) on macOS with sandboxai as a wrapper. **Done.**
-2. Then WSL2 (srt Linux path).
+2. Then Linux and WSL2 (srt Linux path). **Linux done (Docker-verified 2026-11-15); real WSL2 host not yet tested.**
 3. Later: native Windows (srt Windows backend, alpha).
 
 Mac milestone (reached 2026-11-14):
@@ -15,6 +15,7 @@ Mac milestone (reached 2026-11-14):
 - Strict mode available (off by default): model API server-side web tools blocked on request (G17, ADR 0012, 2026-11-14).
 
 ## Where things stand
+- Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend with a Linux preflight (kernel not WSL1, amd64/arm64, bubblewrap >= 0.5 with working user namespaces + AppArmor userns check, socat, srt, Node, ripgrep). WSL2: `/mnt`, `/run/WSL` and all drive mounts (from `/proc/mounts`) hidden by default policy; drives and Windows profiles refused as workdir/grant (detected by kernel name or interop markers). Local ports refused on Linux (srt ignores `allowLocalBinding` there, P6; `allow local-ports` refuses too). Sandbox note per platform (Linux: private localhost, home writes discarded). Unix sockets all blocked by seccomp (P7). `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` job on every push/PR. Release builds linux arm64/amd64 tarballs too.
 - Mac toolchain: srt **0.0.83** pinned (`npm i -g @anthropic-ai/sandbox-runtime@0.0.83`), ripgrep 15.2.0, Node 24.10, Go 1.26.4. Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → doctor warns, never blocks).
 - `srt` backend (macOS default): scrubbed env (W1), key route via parentProxy (W2), credential deny list (W3), generated settings (W4), preflight (W7), `doctor --test` (W11).
 - Key route under srt uses the fake host `http://NAME.sandboxai.internal` (loopback URLs cannot go through srt's parentProxy).
@@ -42,7 +43,7 @@ Mac milestone (reached 2026-11-14):
 1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
 2. Keep CI green: `make check` on Linux per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps.
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
-4. WSL2 on srt (Linux path): bwrap + netns + seccomp; reject WSL1; deny /mnt/*, WSL interop (P2).
+4. WSL2: run `sandboxai doctor --test` on a real WSL2 host (Linux backend done; P2). Then README Linux Quick Start polish.
 5. Later: native Windows on srt (alpha, P1).
 6. Later: interactive host approval, audit log, keychain secrets, microvm.
 

@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -121,12 +122,14 @@ Defaults (run from a project folder; ~ and / are refused):
 Saved allowances live in ~/.config/sandboxai/config.json (host only; the
 agent cannot read or change it) and add to the flags; changes apply on the
 next run. --policy can widen access: only use files you trust.
-Domains: example.com or *.example.com. Paths: not /, ~ or a parent of ~.
+Domains: example.com or *.example.com. Paths: not /, ~ or a parent of ~
+(WSL2: not a Windows drive, /mnt or a Windows user profile).
 
 When something is blocked (deliberate, not a bug):
   host     HTTP 403 "blocked by sandbox policy" / "host is not on the allow list";
            Node fetch: "fetch failed" or ENOTFOUND
-  folder   "Operation not permitted" (EPERM)
+  folder   "Operation not permitted" (EPERM); Linux: "No such file or
+           directory" (hidden), "Read-only file system"; home writes are discarded
   fix      on the host: sandboxai allow net|read|write VALUE, then restart the run
 
 Signals: in a terminal, Ctrl-C goes to the command, not to sandboxai.
@@ -396,6 +399,10 @@ func cmdAllow(args []string) int {
 	if len(args) == 1 && (args[0] == "web-search" || args[0] == "local-ports") {
 		name, flag, note := args[0], &cfg.AllowWebSearch, " (takes effect in strict mode)"
 		if name == "local-ports" {
+			if !remove && runtime.GOOS == "linux" {
+				// Saved, it would make every run refuse to start (gap P6).
+				return fail(errors.New("local ports are not supported on Linux yet: srt gives the sandbox its own localhost, so the host could not open a dev server"))
+			}
 			flag, note = &cfg.AllowLocalPorts, " (the agent can also reach any service on localhost; off in strict mode)"
 			if cfg.Strict {
 				note = " (no effect now: strict mode is on and keeps local ports off; `sandboxai strict off` to use it)"
@@ -480,6 +487,9 @@ func cmdStrict(args []string) int {
 			return fail(err)
 		}
 		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		if !cfg.Strict && cfg.AllowLocalPorts && runtime.GOOS == "linux" {
+			fmt.Fprintln(os.Stderr, "warning: local ports are saved but not supported on Linux: runs are refused until `sandboxai allow rm local-ports`")
+		}
 		return 0
 	}
 	fmt.Fprintln(os.Stderr, "usage: sandboxai strict [on|off]")
@@ -569,7 +579,13 @@ func cmdDoctor(args []string) int {
 			} else {
 				doctorLine("info", "strict", "off (`sandboxai strict on`: web content only from allowed hosts)")
 			}
+			linuxPorts := "saved local ports are not supported on Linux (runs are refused; `sandboxai allow rm local-ports`)"
 			switch {
+			case p.OS == "linux" && policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
+				failed++
+				doctorLine("FAIL", "ports", linuxPorts)
+			case p.OS == "linux" && cfg.AllowLocalPorts:
+				doctorLine("warn", "ports", "strict mode keeps them off now; "+linuxPorts)
 			case policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
 				doctorLine("warn", "ports", "local ports allowed in every run: the agent can reach any localhost service (`sandboxai allow rm local-ports`)")
 			case cfg.AllowLocalPorts:

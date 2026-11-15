@@ -11,9 +11,9 @@ permissions:
   attestations: write
 
 jobs:
-  # Linux only: macOS minutes count 10x on private repos. The darwin
-  # binaries are cross-compiled (stdlib only, no cgo). Run the escape
-  # tests on a Mac before tagging (`doctor --test` locally, or `gh workflow run ci`).
+  # Linux only: macOS minutes count 10x on private repos. The darwin and
+  # linux binaries are cross-compiled (stdlib only, no cgo). CI runs the Linux escape
+  # tests on every push; run the macOS ones before tagging (`doctor --test` locally, or `gh workflow run ci`).
   release:
     runs-on: ubuntu-latest
     steps:
@@ -30,18 +30,20 @@ jobs:
           done
       - run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
       - run: make check
-      - name: Build darwin binaries
+      - name: Build darwin and linux binaries
         env:
           CGO_ENABLED: '0'
         run: |
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist
-          for arch in arm64 amd64; do
-            name="sandboxai_${version}_darwin_${arch}"
-            GOOS=darwin GOARCH=$arch make build VERSION="$version"
-            mkdir "dist/$name"
-            cp bin/sandboxai LICENSE README.md "dist/$name/"
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          for os in darwin linux; do
+            for arch in arm64 amd64; do
+              name="sandboxai_${version}_${os}_${arch}"
+              GOOS=$os GOARCH=$arch make build VERSION="$version"
+              mkdir "dist/$name"
+              cp bin/sandboxai LICENSE README.md "dist/$name/"
+              tar -C dist -czf "dist/$name.tar.gz" "$name"
+            done
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt)
       # SLSA build provenance (verify: gh attestation verify FILE -R rainan16/sandboxai).

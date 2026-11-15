@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 // Policy is the single, backend-independent description of what a sandboxed
@@ -119,12 +121,34 @@ func (p Policy) NeedsProxy() bool {
 	return len(p.Network.AllowDomains) > 0 || len(p.Network.Routes) > 0
 }
 
+// WSLHidden: on WSL2, the Windows drives (wherever wsl.conf mounts them),
+// /mnt (also /mnt/wsl, shared with other distros) and the WSL interop
+// sockets, through which a Windows .exe started inside would run on the
+// host, outside the sandbox (gap P2). A workdir or grant on a drive is
+// re-opened like one under home.
+func WSLHidden(h platform.Info) []string {
+	hide := []string{"/mnt", "/run/WSL"}
+	for _, d := range h.WinDrives {
+		if !within(d, "/mnt") {
+			hide = append(hide, d)
+		}
+	}
+	return hide
+}
+
+// detect is the host probe; a variable so tests can fake WSL.
+var detect = platform.Detect
+
 // Default returns a deny-by-default policy rooted at workdir.
 func Default(workdir string) Policy {
 	home, _ := os.UserHomeDir()
+	hide := []string{home}
+	if h := detect(); h.WSL == 2 {
+		hide = append(hide, WSLHidden(h)...)
+	}
 	return Policy{
 		Workdir:   workdir,
-		HideRead:  []string{home},
+		HideRead:  hide,
 		Deny:      defaultDeny(home),
 		DenyWrite: projectAgentConfig(workdir),
 		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "SHELL", "TMPDIR"},
@@ -220,7 +244,7 @@ func (p Policy) Validate() error {
 		return errors.New("workdir is required")
 	}
 	if ValidatePath(p.Workdir) != nil {
-		return fmt.Errorf("workdir %s is writable inside, and it is the whole disk or contains your home directory; start sandboxai from a project folder", p.Workdir)
+		return fmt.Errorf("workdir %s is writable inside, and it is the whole disk or contains your home directory (on WSL: a Windows drive or user profile); start sandboxai from a project folder", p.Workdir)
 	}
 	for _, path := range append(slices.Clone(p.ReadOnly), p.ReadWrite...) {
 		if err := ValidatePath(path); err != nil {

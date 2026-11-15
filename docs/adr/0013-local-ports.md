@@ -20,4 +20,5 @@ Agents start dev servers (`go run`, `npm run dev`) and want the user to open the
 ## Consequences
 - With the allowance on, the agent can reach every service on the host's localhost, and a listener on `0.0.0.0` may be reachable from the LAN (README limitation, SECURITY out of scope, gap G18).
 - Our own proxy is a localhost service too. It now requires a per-run token that only srt holds (ADR 0005), so a sandbox with local ports cannot use another run's allow list or key routes (G19, closed).
+- Linux (2026-11-15): srt ignores `allowLocalBinding` (own network namespace), so the Linux backend refuses a run with local ports on instead of ignoring it (ADR 0004; gaps P6).
 - Verified 2026-11-15: bind EPERM by default; with the flag a server inside answers 200 inside and from the host, other hosts still blocked; 36/36 escape tests, incl. allowed and strict-mode cases (`doctor --test`).

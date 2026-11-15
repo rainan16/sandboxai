@@ -35,8 +35,10 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	}
 	home, _ := os.UserHomeDir()
 	// Folders the user granted, before the preset adds its own (config dirs).
+	host := detect()
 	grants := Grants{Workdir: p.Workdir, Read: slices.Clone(p.ReadOnly), Write: slices.Clone(p.ReadWrite),
-		Strict: p.Strict, WebSearch: p.AllowWebSearch, AllowLocalPorts: p.AllowLocalPorts}
+		Strict: p.Strict, WebSearch: p.AllowWebSearch, AllowLocalPorts: p.AllowLocalPorts,
+		Linux: host.OS == "linux", WSL: host.WSL == 2}
 	argv = a.Setup(p, home, argv)
 	grants.HelpInside = helpInside(p) // after Setup: counts the preset's grants and denies
 	if a.Instruct != nil {
@@ -60,6 +62,10 @@ type Grants struct {
 	// HelpInside: the sandboxai binary is readable inside, so the note can
 	// point to `sandboxai help` (not when it sits in the hidden home).
 	HelpInside bool
+	// Linux: srt's bubblewrap path, where blocks look different (own
+	// localhost, hidden files missing, home writes discarded). WSL: WSL2,
+	// Windows drives hidden too.
+	Linux, WSL bool
 }
 
 // helpInside reports whether the agent can run `sandboxai help`: the
@@ -140,6 +146,23 @@ func SandboxNote(g Grants) string {
 	if LocalPortsOn(g.AllowLocalPorts, g.Strict) {
 		ports = "You may listen on local ports (dev servers) and connect to localhost; the user can open them from the host. "
 	}
+	files := "The home directory is hidden apart from these; system folders are readable but not writable. " +
+		"Reading or writing anywhere else fails with \"Operation not permitted\" (EPERM) on purpose; it is not a permissions bug to fix. "
+	if g.Linux {
+		// Own network namespace: local ports work inside but are not the
+		// host's, and srt cannot share them on Linux (gap P6).
+		ports = "You have a private localhost: you may listen on local ports and connect to your own servers there, " +
+			"but the user cannot open them from the host, and services on the host's localhost are unreachable (\"Connection refused\"); " +
+			"sharing local ports with the host is not supported on Linux yet. " +
+			"Unix sockets (for example the Docker socket) are blocked (\"Operation not permitted\"). "
+		files = "The home directory is hidden apart from these: hidden files read as \"No such file or directory\". " +
+			"System folders are readable but not writable (\"Read-only file system\"). " +
+			"Writes elsewhere in the home directory seem to work but go to a temporary layer that is thrown away when the session ends, so keep your work in the writable folders. " +
+			"These blocks are on purpose; they are not bugs to fix. "
+	}
+	if g.WSL {
+		files += "The Windows drives are hidden too, apart from the folders above, and Windows programs (.exe) cannot be started. "
+	}
 	help := ""
 	if g.HelpInside {
 		help = " Run `sandboxai help` for the sandbox defaults and options; it works inside, but changing allowances only works on the host."
@@ -151,8 +174,7 @@ func SandboxNote(g Grants) string {
 		"\"CONNECT tunnel failed, response 403\", or a generic fetch/DNS error such as \"fetch failed\" or ENOTFOUND for that host. " +
 		"Writable folders: " + list(append([]string{g.Workdir}, g.Write...)) + ". " +
 		"Extra read-only folders: " + list(g.Read) + ". " +
-		"The home directory is hidden apart from these; system folders are readable but not writable. " +
-		"Reading or writing anywhere else fails with \"Operation not permitted\" (EPERM) on purpose; it is not a permissions bug to fix. " +
+		files +
 		ports +
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
 		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +

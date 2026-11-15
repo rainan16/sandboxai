@@ -1,6 +1,9 @@
 package platform
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestVersionLess(t *testing.T) {
 	for _, c := range []struct {
@@ -23,5 +26,36 @@ func TestVersionLess(t *testing.T) {
 		if got := VersionLess(c.a, c.b); got != c.want {
 			t.Errorf("VersionLess(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+func TestWSLVersion(t *testing.T) {
+	for rel, want := range map[string]int{
+		"6.8.0-48-generic\n":                   0,
+		"5.15.167.4-microsoft-standard-WSL2\n": 2,
+		"5.10.16.3-microsoft-standard-WSL2\n":  2,
+		"4.19.128-microsoft-standard\n":        2,
+		"4.4.0-19041-Microsoft\n":              1,
+		"6.6.36.3-microsoft-standard-WSL2+\n":  2,
+	} {
+		if got := WSLVersion(rel); got != want {
+			t.Errorf("WSLVersion(%q) = %d, want %d", rel, got, want)
+		}
+	}
+}
+
+func TestWinDrives(t *testing.T) {
+	mounts := `none /mnt/wsl tmpfs rw,relatime 0 0
+C:\134 /mnt/c 9p rw,noatime,dirsync,aname=drvfs;path=C:\134;uid=1000;gid=1000,trans=fd 0 0
+D:\134 /d 9p rw,noatime,aname=drvfs;path=D:\134,trans=fd 0 0
+drvfsE /mnt/e\040drive virtiofs rw,relatime 0 0
+X: /x drvfs rw 0 0
+/dev/sdc / ext4 rw,relatime 0 0
+none /tmp/.X11-unix 9p rw,aname=wslg 0 0
+`
+	got := WinDrives(mounts)
+	want := []string{"/mnt/c", "/d", "/mnt/e drive", "/x"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("WinDrives = %q, want %q", got, want)
 	}
 }

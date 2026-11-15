@@ -14,7 +14,7 @@ func TestSrtSettings(t *testing.T) {
 	if err := pol.AddRoute("anthropic"); err != nil {
 		t.Fatal(err)
 	}
-	set := buildSrtSettings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234"}, "", "/private/settings")
+	set := (srt{}).settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234"}, "", "/private/settings")
 
 	if !slices.Equal(set.Filesystem.AllowWrite, []string{"/work", "/extra"}) {
 		t.Fatalf("allowWrite %v", set.Filesystem.AllowWrite)
@@ -37,19 +37,19 @@ func TestSrtSettings(t *testing.T) {
 	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTPS != "http://127.0.0.1:1234" {
 		t.Fatalf("parentProxy %+v", set.Network.ParentProxy)
 	}
-	set = buildSrtSettings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "tok"}, "")
+	set = (srt{}).settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "tok"}, "")
 	if want := "http://sandboxai:tok@127.0.0.1:1234"; set.Network.ParentProxy.HTTP != want || set.Network.ParentProxy.HTTPS != want {
 		t.Fatalf("parentProxy %+v, want token in both URLs", set.Network.ParentProxy)
 	}
 
 	// No network granted: no parent proxy, empty allow list (srt denies all).
-	set = buildSrtSettings(&Session{Policy: policy.Default("/work")}, "")
+	set = (srt{}).settings(&Session{Policy: policy.Default("/work")}, "")
 	if set.Network.ParentProxy != nil || len(set.Network.AllowedDomains) != 0 || len(set.Network.AllowUnixSockets) != 0 {
 		t.Fatalf("network not closed: %+v", set.Network)
 	}
 
 	// F17: Unix sockets only in the per-run runtime dir, which is writable.
-	set = buildSrtSettings(&Session{Policy: policy.Default("/work")}, "/private/tmp/sandboxai-run-1")
+	set = (srt{}).settings(&Session{Policy: policy.Default("/work")}, "/private/tmp/sandboxai-run-1")
 	if !slices.Equal(set.Network.AllowUnixSockets, []string{"/private/tmp/sandboxai-run-1"}) ||
 		!slices.Contains(set.Filesystem.AllowWrite, "/private/tmp/sandboxai-run-1") {
 		t.Fatalf("runtime dir: %+v", set)
@@ -61,13 +61,33 @@ func TestSrtSettings(t *testing.T) {
 	// --allow-local-ports: dev servers may listen.
 	pol = policy.Default("/work")
 	pol.AllowLocalPorts = true
-	if set = buildSrtSettings(&Session{Policy: pol}, ""); !set.Network.AllowLocalBinding {
+	if set = (srt{}).settings(&Session{Policy: pol}, ""); !set.Network.AllowLocalBinding {
 		t.Fatal("allowLocalBinding not set")
 	}
 	// Strict mode wins over the allowance.
 	pol.Strict = true
-	if set = buildSrtSettings(&Session{Policy: pol}, ""); set.Network.AllowLocalBinding {
+	if set = (srt{}).settings(&Session{Policy: pol}, ""); set.Network.AllowLocalBinding {
 		t.Fatal("allowLocalBinding set in strict mode")
+	}
+}
+
+func TestSrtSettingsLinux(t *testing.T) {
+	lin := srt{linux: true}
+	pol := policy.Default("/work")
+	// seccomp blocks Unix sockets on Linux; srt ignores the list there.
+	set := lin.settings(&Session{Policy: pol}, "/tmp/sandboxai-run-1")
+	if len(set.Network.AllowUnixSockets) != 0 ||
+		!slices.Contains(set.Filesystem.AllowWrite, "/tmp/sandboxai-run-1") {
+		t.Fatalf("linux: %+v", set)
+	}
+	// Local ports cannot be enforced on Linux: refuse, never ignore.
+	pol.AllowLocalPorts = true
+	if _, err := lin.Plan(&Session{Policy: pol}); err == nil {
+		t.Fatal("linux: local ports accepted")
+	}
+	pol.Strict = true // strict turns them off: nothing to refuse
+	if _, err := lin.Plan(&Session{Policy: pol}); err != nil {
+		t.Fatal(err)
 	}
 }
 

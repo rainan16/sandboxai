@@ -33,7 +33,7 @@ Out of scope (known, see `docs/progress/gaps.md`):
 - bugs in upstream srt (`@anthropic-ai/sandbox-runtime`) — report those to Anthropic; tell us too if SandboxAI should work around them
 - a `--policy` file you passed adding folders, hosts or routes or turning on `allow_local_ports`: it is trusted by design (G10); one that unhides your home, grants `/` or passes a secret env var is in scope
 - an agent ignoring the sandbox note (blocked hosts, ADR 0011): it is guidance, not enforcement; only a block that does not hold is a vulnerability
-- platforms and backends not implemented yet (Linux/WSL2, native Windows, microvm)
+- platforms and backends not implemented yet (native Windows, microvm), and the known srt differences on Linux listed in gaps P7
 
 ## Supported versions
 

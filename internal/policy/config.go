@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 // Config is the user-global allow list in ~/.config/sandboxai/config.json,
@@ -160,7 +162,8 @@ func ValidateDomain(d string) error {
 // ValidatePath accepts an absolute folder or file below the home directory or
 // elsewhere, but not "/", the home directory or a folder that contains it
 // (e.g. /Users): any of these would undo the hidden home (gap G1), the way
-// "*.com" would undo the host list.
+// "*.com" would undo the host list. On WSL2 the same holds for the hidden
+// Windows drives and the Windows user profiles on them.
 func ValidatePath(p string) error {
 	if !filepath.IsAbs(p) {
 		return fmt.Errorf("invalid path %q: must be absolute", p)
@@ -169,7 +172,32 @@ func ValidatePath(p string) error {
 	if c == filepath.Dir(c) || containsHome(c) {
 		return fmt.Errorf("invalid path %q: too broad (the whole disk or home directory); grant a folder below it", p)
 	}
+	if h := detect(); h.WSL == 2 && windowsTooBroad(c, h) {
+		return fmt.Errorf("invalid path %q: too broad (a Windows drive or user profile); grant a folder below it", p)
+	}
 	return nil
+}
+
+// windowsTooBroad: dir contains /mnt or a Windows drive, or is a drive's
+// Users folder or a profile in it (C:\Users\NAME is the Windows home:
+// .ssh, AppData, browser profiles). drvfs is case-insensitive.
+func windowsTooBroad(dir string, h platform.Info) bool {
+	for _, root := range append(WSLHidden(h), h.WinDrives...) {
+		if within(root, dir) {
+			return true
+		}
+	}
+	for _, d := range h.WinDrives {
+		if !within(dir, d) {
+			continue
+		}
+		rel, _ := filepath.Rel(d, dir)
+		parts := strings.Split(rel, string(filepath.Separator))
+		if strings.EqualFold(parts[0], "Users") && len(parts) <= 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // containsHome reports whether dir is the home directory or one of its parents.

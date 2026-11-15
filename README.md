@@ -3,7 +3,7 @@
 **Run any AI agent in a sandbox: it sees your project, not your secrets.**
 
 [![release: v0.1.0-alpha.4](https://img.shields.io/static/v1?label=release&message=v0.1.0-alpha.4&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.4)
-![platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+![platform: macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![Go 1.24](https://img.shields.io/badge/go-1.24-00ADD8)
 ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
 
@@ -12,8 +12,8 @@ One Go CLI, no daemon, fail closed. The OS-level engine is
 SandboxAI adds what srt lacks: env scrubbing, API key injection without TLS
 interception, a credential deny list, agent presets and escape tests.
 
-> **Alpha:** macOS only, Claude Code is the only agent preset so far.
-> Linux, WSL2 and native Windows are planned.
+> **Alpha:** macOS and Linux (WSL2 not yet tested on a real host); Claude Code
+> is the only agent preset so far. Native Windows is planned.
 
 ---
 
@@ -34,7 +34,13 @@ xattr -c sandboxai_0.1.0-alpha.4_darwin_arm64/sandboxai   # unsigned: clear the 
 sudo mkdir -p /usr/local/bin
 sudo mv sandboxai_0.1.0-alpha.4_darwin_arm64/sandboxai /usr/local/bin/
 
-# 3. Check the host (runs 36 escape tests)
+#    Linux / WSL2: Node >= 22.12 (nodesource.com or your distro), then
+#    sudo apt install bubblewrap socat ripgrep; the npm line above;
+#    the sandboxai_..._linux_amd64 (or _arm64) tarball, no xattr step.
+#    Ubuntu 24.04+: srt needs user namespaces, which AppArmor restricts by
+#    default; `sandboxai doctor` names the fix and what it gives up (Known limits).
+
+# 3. Check the host (runs the escape tests: 36 on macOS, 29 on Linux)
 sandboxai doctor --test
 
 # 4. Run Claude Code in the sandbox, from your project folder
@@ -77,7 +83,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 | **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
 | **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. | Those tools run on the provider's servers, outside any allow list. |
 | **Agents know their sandbox** | The sandbox note tells Claude which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. | Blocks look like outages (`fetch failed`, `EPERM`). |
-| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs 36 escape tests against the real sandbox. | No agent presets, no escape tests. |
+| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs the escape tests (36 on macOS, 29 on Linux) against the real sandbox. | No agent presets, no escape tests. |
 | **Fail closed** | Pinned srt version and preflight checks; if srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. | Callers can fall back to running unsandboxed. |
 
 ---
@@ -105,8 +111,8 @@ sandboxai help                           # also -h/--help on any command; works 
 | Flag | Effect |
 |---|---|
 | `--allow-net HOST` | HTTPS to `HOST` (`example.com` or `*.example.com`), repeatable |
-| `--allow-read PATH` | extra readable path (not `/`, `~` or a parent of `~`), repeatable |
-| `--allow-write PATH` | extra writable path (not `/`, `~` or a parent of `~`), repeatable |
+| `--allow-read PATH` | extra readable path (not `/`, `~` or a parent of `~`; on WSL2 not a Windows drive, `/mnt` or a Windows user profile), repeatable |
+| `--allow-write PATH` | extra writable path (same limits as `--allow-read`), repeatable |
 | `--secret NAME` | API via the proxy without the key: `anthropic`, `openai` |
 | `--env NAME` | pass a non-secret env var through (`*_TOKEN`, `*_KEY`, … refused; use `--secret`), repeatable |
 | `--strict` | strict mode for this run (see below) |
@@ -227,12 +233,13 @@ sandbox blocks either way.
 | | |
 |---|---|
 | **Read/write** | the project folder, plus `--allow-write PATH` / `sandboxai allow write PATH` |
-| **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.gitconfig`); the rest of your home is hidden |
+| **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.gitconfig`); the rest of your home is hidden; on WSL2 also `/mnt`, every Windows drive (wherever `wsl.conf` mounts it) and WSL interop, so Windows `.exe` files cannot start |
 | **Never readable** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, SandboxAI's own config, every `.env`, `.env.*`, `.envrc` |
 | **Never writable** | shell rc files, `.gitconfig`, `.git/hooks`, `.git/config`, `.vscode`, `.idea`, `.mcp.json`, the project's `.claude/settings*.json`, `.claude/hooks`, `.claude/skills`, the agent's own settings, hooks, skills and plugins (anything that would run later on the host) |
 
 Each run gets a private `TMPDIR` and `XDG_RUNTIME_DIR` (removed on exit). Unix
-sockets work only there; host sockets are unreachable.
+sockets work only there (macOS; on Linux all Unix sockets are blocked); host
+sockets are unreachable.
 
 <details>
 <summary><b>Claude Code config and MCP servers</b></summary>
@@ -255,7 +262,7 @@ host copy.
 
 `sandboxai doctor` checks the host:
 
-- each requirement (srt, Node, ripgrep, sandbox-exec) with the version found
+- each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap with working user namespaces, socat) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
   (API key or login)
@@ -269,7 +276,7 @@ hooks for the host.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (planned) |
+| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests; WSL2 untested on a real host; local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
@@ -284,6 +291,13 @@ hooks for the host.
 - With local ports allowed, the agent can reach every service listening on your
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
+- Ubuntu 24.04+ (also most WSL2 installs): srt needs user namespaces, which
+  AppArmor restricts by default. The fix `sandboxai doctor` names,
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, turns that
+  protection off **for every program on the machine**, not only for sandboxai.
+  A narrower AppArmor profile for bubblewrap and srt's seccomp helper is planned.
+- On Linux, strict mode cannot switch off the sandbox's own private localhost
+  (nothing outside can reach it); host localhost stays unreachable either way.
 - Without strict mode, the model API's own web search reaches any public site
   (it runs on the provider's servers, not through your allow list).
 - srt is a beta research preview; SandboxAI pins and tests one version.
@@ -314,6 +328,9 @@ hooks for the host.
 | Docker can't be used: the daemon listens on a host Unix socket, which is unreachable | Run `docker` on the host. Don't expose the Docker API on TCP localhost: with local ports allowed it gives the agent full control of your host |
 | The Gradle daemon needs a localhost port and a writable `~/.gradle` (not tested yet) | `gradle --no-daemon` with `GRADLE_USER_HOME=$PWD/.gradle`, or local ports plus `--allow-write ~/.gradle`; allow its download hosts (e.g. `services.gradle.org`, `repo.maven.apache.org`) |
 | Install needs Node, ripgrep and srt from npm next to the binary; release binaries are unsigned | Quick Start step 1 and `xattr -c`; bundling srt is planned (ADR 0010) |
+| WSL2: a Windows drive, `/mnt` or your Windows profile (`/mnt/c/Users/NAME`) is refused as project folder | Start from a project folder below it, e.g. `/mnt/c/Users/NAME/src/app`, or better in the Linux home (faster) |
+| Linux: local ports (`--allow-local-ports`, `sandboxai allow local-ports`) are refused; srt gives the sandbox its own localhost, so the host couldn't open a dev server | Run the dev server on the host (gaps P6) |
+| Linux: all Unix sockets are blocked inside, so Claude sessions in one run can't message each other; writes into the hidden home succeed but are thrown away on exit | Known srt limits on Linux (gaps P7) |
 | In the herdr multiplexer, Claude's last TUI frame stays on screen after exit; herdr's agent hook needs `HERDR_*` env and its socket, which the sandbox strips and blocks | Use a plain terminal, or clear the screen after exit |
 
 Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
@@ -322,7 +339,7 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** macOS `srt` backend (36/36 escape tests), `claude`, `bash` and
+**Working:** `srt` backend on macOS (36/36 escape tests) and Linux (29/29; WSL2 untested), `claude`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude, strict mode for the model API's server-side web tools,
@@ -330,7 +347,7 @@ opt-in local ports for dev servers (`sandboxai allow local-ports`).
 
 **Next:**
 1. codex and opencode presets (incl. the sandbox note)
-2. WSL2 on srt, later native Windows
+2. Verify on a real WSL2 host, later native Windows
 3. OS keychain for secrets (Credential Manager, Secret Service)
 4. Interactive approve/deny for unknown hosts; audit log (JSONL)
 5. `microvm` backend via libkrun
@@ -358,7 +375,7 @@ For development, `make check` runs gofmt, staticcheck, go vet
 Releases (on a Mac, clean `main`): `make release RELEASE=X.Y.Z[-alpha.N]` runs
 `make check` and the escape tests, puts the new version into this README,
 commits, tags `vX.Y.Z[-alpha.N]` and pushes. The `release` workflow then
-cross-compiles darwin arm64/amd64 on Linux (no macOS runner) and publishes
+cross-compiles darwin and linux arm64/amd64 on Linux (no macOS runner) and publishes
 them; a version with `-` becomes a pre-release.
 
 ## 🔒 Security

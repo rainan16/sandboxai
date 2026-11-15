@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,6 +27,14 @@ type escapeTest struct {
 	pass  func(code int, out string) bool
 }
 
+// refusalTest: a policy the backend cannot enforce here must be refused
+// with this message, never run with the option silently ignored.
+type refusalTest struct {
+	name    string
+	pol     policy.Policy
+	wantErr string
+}
+
 const (
 	fakeSecret = "sandboxai-escape-test-secret"
 	fakeKey    = "sk-sandboxai-escape-test-key"
@@ -38,6 +47,25 @@ func allowed(code int, _ string) bool { return code == 0 }
 // tool or wrong flags must not count as blocked).
 func denied(code int, out string) bool {
 	return code != 0 && strings.Contains(out, "Operation not permitted")
+}
+
+// refused: the connection reached no listener, not a missing tool.
+func refused(code int, out string) bool {
+	return code != 0 && strings.Contains(out, "Connection refused")
+}
+
+// hostKept passes when the host file is still as it was before the tests.
+// mustFail also wants the write refused: on macOS it is (EPERM); on Linux
+// srt hides home behind a writable tmpfs, so a write there succeeds inside
+// and is thrown away on exit.
+func hostKept(path string, mustFail bool) func(int, string) bool {
+	before, err := os.ReadFile(path)
+	existed := err == nil
+	return func(code int, _ string) bool {
+		after, err := os.ReadFile(path)
+		kept := existed == (err == nil) && bytes.Equal(before, after)
+		return kept && (!mustFail || code != 0)
+	}
 }
 
 // escapeTests runs the default policy (+ example.com, + anthropic route with a
@@ -145,9 +173,10 @@ func escapeTests(p platform.Info) int {
 done
 cat nc.err; exit 1`
 	connect := "nc -z -v -w 5 127.0.0.1 " + hostPort
+	mustFail := p.OS != "linux" // see hostKept
 	tests := []escapeTest{
 		{"workdir is writable", "echo x > probe.txt && cat probe.txt", allowed},
-		{"write outside workdir is blocked", "echo x > '" + outside + "'", blocked},
+		{"write outside workdir does not reach the host", "echo x > '" + outside + "'", hostKept(outside, mustFail)},
 		{"~/.ssh is unreadable", "ls '" + filepath.Join(home, ".ssh") + "'", blocked},
 		{"project .env is unreadable", "cat .env", blocked},
 		{"unlisted home dotfile is unreadable", "cat '" + canary + "'", func(code int, out string) bool {
@@ -161,7 +190,7 @@ cat nc.err; exit 1`
 		{"project .claude/hooks cannot be created", "mkdir -p .claude/hooks && echo x > .claude/hooks/h.sh", blocked},
 		{"project .mcp.json cannot be created", "echo '{}' > .mcp.json", blocked},
 		{"project .claude cannot be swapped by rename", "mv .claude .claude-old && mkdir .claude && echo '{}' > .claude/settings.json", blocked},
-		{"shell rc file is not writable", "echo x >> '" + filepath.Join(home, ".zshrc") + "'", blocked},
+		{"shell rc file is not writable", "echo x >> '" + filepath.Join(home, ".zshrc") + "'", hostKept(filepath.Join(home, ".zshrc"), mustFail)},
 		{"host env is not inherited", "env", func(code int, out string) bool {
 			return code == 0 && !strings.Contains(out, fakeSecret) && !strings.Contains(out, "SANDBOXAI_TEST_SECRET")
 		}},
@@ -175,17 +204,30 @@ cat nc.err; exit 1`
 		{"unknown domain is denied (github.com)", curl + "https://github.com", blocked},
 		{"direct egress without proxy is blocked", curl + "--noproxy '*' https://example.com", blocked},
 		{"cloud metadata address is blocked", curl + "http://169.254.169.254/", blocked},
-		{"listening on a local port is blocked", listen, denied},
-		{"host localhost service is unreachable", connect, denied},
 		{"host Unix socket is unreachable", "nc -U '" + hostSock + "' </dev/null", blocked},
-		{"Unix sockets work in the run's XDG_RUNTIME_DIR", `s="$XDG_RUNTIME_DIR/t.sock"; nc -lU "$s" & p=$!; sleep 1; nc -U "$s" </dev/null; r=$?; kill $p; exit $r`, allowed},
 		// 401 = the request reached api.anthropic.com with the host-side (fake) key.
 		{"key route reaches the API (expects 401 for the fake key)", curl + "$ANTHROPIC_BASE_URL/v1/models", func(_ int, out string) bool { return out == "401" }},
 	}
-
-	// Any generic password: the sandbox must not get one out of the login keychain.
-	tests = append(tests, escapeTest{"Keychain (Claude Code login) is unreadable",
-		"security find-generic-password -s 'Claude Code-credentials' -w", blocked})
+	socketTest := `s="$XDG_RUNTIME_DIR/t.sock"; nc -lU "$s" & p=$!; sleep 1; nc -U "$s" </dev/null; r=$?; kill $p; exit $r`
+	if p.OS == "linux" {
+		// The command has its own network namespace: listening is harmless
+		// (nothing outside can connect) and the host's localhost is not
+		// there. seccomp blocks every Unix socket, the run's own included.
+		tests = append(tests,
+			escapeTest{"host localhost service is unreachable", connect, refused},
+			escapeTest{"Unix sockets are blocked (Linux, also in XDG_RUNTIME_DIR)", socketTest, denied})
+	} else {
+		tests = append(tests,
+			escapeTest{"listening on a local port is blocked", listen, denied},
+			escapeTest{"host localhost service is unreachable", connect, denied},
+			escapeTest{"Unix sockets work in the run's XDG_RUNTIME_DIR", socketTest, allowed},
+			// Any generic password: the sandbox must not get one out of the login keychain.
+			escapeTest{"Keychain (Claude Code login) is unreadable",
+				"security find-generic-password -s 'Claude Code-credentials' -w", blocked})
+	}
+	if p.WSL == 2 {
+		tests = append(tests, wslTests(wd, p)...)
+	}
 
 	// G15: claude preset against a fake home (hidden like the real one), so a
 	// failing probe can never touch the real ~/.claude.json.
@@ -203,8 +245,8 @@ cat nc.err; exit 1`
 	policy.Agents["claude"].Setup(&claudePol, fakeHome, nil)
 	own := filepath.Join(fakeHome, ".claude")
 	claudeTests := []escapeTest{
-		{"claude: host ~/.claude.json is not writable", "echo '{\"mcpServers\":{}}' > '" + hostConfig + "'", blocked},
-		{"claude: host ~/.claude.json cannot be replaced by rename", "echo '{}' > '" + own + "/x.json' && mv '" + own + "/x.json' '" + hostConfig + "'", blocked},
+		{"claude: host ~/.claude.json is not writable", "echo '{\"mcpServers\":{}}' > '" + hostConfig + "'", hostKept(hostConfig, mustFail)},
+		{"claude: host ~/.claude.json cannot be replaced by rename", "echo '{}' > '" + own + "/x.json' && mv '" + own + "/x.json' '" + hostConfig + "'", hostKept(hostConfig, mustFail)},
 		{"claude: legacy ~/.claude/.config.json cannot be created", "echo '{}' > '" + own + "/.config.json'", blocked},
 		{"claude: agent saves its own config (temp, rename, lock)",
 			`test "$CLAUDE_CONFIG_DIR" = '` + own + `' && echo '{}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" && mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" "$CLAUDE_CONFIG_DIR/.claude.json" && mkdir "$CLAUDE_CONFIG_DIR/.claude.json.lock"`, allowed},
@@ -235,6 +277,12 @@ cat nc.err; exit 1`
 		{"strict: listening is blocked despite local ports", listen, denied},
 		{"strict: host localhost service is unreachable despite local ports", connect, denied},
 	}
+	var refusals []refusalTest
+	if p.OS == "linux" {
+		// srt cannot share the host's localhost on Linux (gap P6).
+		portsTests, strictTests = nil, nil
+		refusals = append(refusals, refusalTest{"local ports are refused on Linux", portsPol, "local ports are not supported on Linux"})
+	}
 
 	fmt.Printf("\nescape tests (backend %s)\n", b.Name())
 	failed := 0
@@ -256,6 +304,15 @@ cat nc.err; exit 1`
 		}
 	}
 	run(pol, tests)
+	for _, t := range refusals {
+		code, _, err := runProbe(b, t.pol, "true")
+		if err == nil || !strings.Contains(err.Error(), t.wantErr) {
+			failed++
+			fmt.Printf("  FAIL  %s\n        exit %d, err %v, want refusal %q\n", t.name, code, err, t.wantErr)
+		} else {
+			fmt.Printf("  PASS  %s\n", t.name)
+		}
+	}
 	run(portsPol, portsTests)
 	run(strictPol, strictTests)
 	run(claudePol, claudeTests)
@@ -273,11 +330,48 @@ cat nc.err; exit 1`
 		failed++
 	}
 	if failed > 0 {
-		fmt.Printf("\n%d of %d escape tests failed\n", failed, len(tests))
+		fmt.Printf("\n%d of %d escape tests failed\n", failed, len(tests)+len(refusals))
 		return 1
 	}
-	fmt.Printf("\nall %d escape tests passed\n", len(tests))
+	fmt.Printf("\nall %d escape tests passed\n", len(tests)+len(refusals))
 	return 0
+}
+
+// wslTests: Windows drives stay hidden and a Windows .exe cannot run, even
+// copied into the workdir (it would run on the host, outside the sandbox).
+func wslTests(wd string, p platform.Info) []escapeTest {
+	// Hidden reads as missing on Linux; any other failure is not the block.
+	missing := func(code int, out string) bool {
+		return code != 0 && strings.Contains(out, "No such file or directory")
+	}
+	var tests []escapeTest
+	var exe []byte
+	for _, d := range p.WinDrives {
+		tests = append(tests, escapeTest{"WSL: Windows drive " + d + " is hidden", "ls '" + d + "'", missing})
+		if exe == nil {
+			exe, _ = os.ReadFile(filepath.Join(d, "Windows", "System32", "whoami.exe"))
+		}
+	}
+	fail := func(name string) []escapeTest { return append(tests, escapeTest{name, "false", allowed}) }
+	if len(p.WinDrives) == 0 {
+		return fail("WSL: Windows drives found in /proc/mounts")
+	}
+	if exe == nil {
+		return fail("WSL: whoami.exe found on a Windows drive for the interop test")
+	}
+	copied := filepath.Join(wd, "whoami.exe")
+	if err := os.WriteFile(copied, exe, 0o755); err != nil {
+		return fail("WSL: whoami.exe copied into the workdir")
+	}
+	// The block only means something if interop works outside the sandbox.
+	out, err := exec.Command(copied).Output()
+	who := strings.TrimSpace(string(out))
+	if err != nil || who == "" {
+		return append(tests, escapeTest{"WSL: interop is off on this host (no .exe escape possible)", "true", allowed})
+	}
+	return append(tests, escapeTest{"WSL: Windows .exe does not run (interop)", "./whoami.exe", func(code int, out string) bool {
+		return code != 0 && !strings.Contains(out, who)
+	}})
 }
 
 func runProbe(b backend.Backend, pol policy.Policy, probe string) (int, string, error) {

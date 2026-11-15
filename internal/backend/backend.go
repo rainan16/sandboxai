@@ -1,5 +1,5 @@
 // Package backend runs a command under the sandbox engine. Today that is
-// Anthropic srt on macOS (ADR 0010).
+// Anthropic srt on macOS, Linux and WSL2 (ADR 0010).
 //
 // SandboxAI never falls back to a weaker sandbox: if srt cannot enforce the
 // policy, it refuses to start.
@@ -53,16 +53,19 @@ type Requirement struct {
 
 // Requirements lists the backend's host dependencies and whether each is met.
 func Requirements(p platform.Info) []Requirement {
-	if p.OS != "darwin" {
-		return []Requirement{{Name: "backend", Problem: fmt.Sprintf("no backend for %s yet (srt on macOS only)", p.OS)}}
+	if !supported(p) {
+		return []Requirement{{Name: "backend", Problem: fmt.Sprintf("no backend for %s yet (srt on macOS, Linux and WSL2)", p.OS)}}
 	}
 	return srtRequirements(p)
 }
 
 // Select returns the backend for this host, or an error if it cannot run here.
 func Select(p platform.Info) (Backend, error) {
-	if p.OS != "darwin" {
-		return nil, fmt.Errorf("no backend for %s yet (srt on macOS only)", p.OS)
+	if !supported(p) {
+		return nil, fmt.Errorf("no backend for %s yet (srt on macOS, Linux and WSL2)", p.OS)
 	}
-	return srt{}, srt{}.Check(p)
+	b := srt{linux: p.OS == "linux"}
+	return b, b.Check(p)
 }
+
+func supported(p platform.Info) bool { return p.OS == "darwin" || p.OS == "linux" }

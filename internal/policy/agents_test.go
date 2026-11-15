@@ -244,3 +244,25 @@ func TestHelpInsideDeny(t *testing.T) {
 		}
 	}
 }
+
+// Linux: the note describes srt's bubblewrap behaviour and never suggests
+// `allow local-ports`, which Linux refuses (gap P6).
+func TestSandboxNoteLinux(t *testing.T) {
+	for _, g := range []Grants{{Workdir: "/work", Linux: true}, {Workdir: "/work", Linux: true, Strict: true, AllowLocalPorts: true}} {
+		n := SandboxNote(g)
+		for _, want := range []string{"private localhost", "Connection refused", "No such file or directory", "Read-only file system", "thrown away", "Unix sockets"} {
+			if !strings.Contains(n, want) {
+				t.Errorf("linux note lacks %q: %s", want, n)
+			}
+		}
+		if strings.Contains(n, "allow local-ports") || strings.Contains(n, "bind: operation not permitted") || strings.Contains(n, "/mnt") {
+			t.Errorf("linux note has macOS or WSL text: %s", n)
+		}
+	}
+	if n := SandboxNote(Grants{Workdir: "/work", Linux: true, WSL: true}); !strings.Contains(n, "Windows drives are hidden") {
+		t.Errorf("wsl note lacks /mnt: %s", n)
+	}
+	if n := SandboxNote(Grants{Workdir: "/work"}); strings.Contains(n, "private localhost") {
+		t.Errorf("macOS note has Linux text: %s", n)
+	}
+}

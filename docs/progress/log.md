@@ -1,5 +1,29 @@
 # Progress log
 
+## 2026-11-15 — Linux backend (srt bubblewrap path)
+- `platform.Info.WSL` (0/1/2, from `/proc/sys/kernel/osrelease`); `backend.Select` takes darwin and linux, both srt.
+- Linux preflight (`doctor` + every run): kernel (WSL1 refused, ADR 0004), arch amd64/arm64 (srt's seccomp filters), bubblewrap >= 0.5 plus a real namespace probe and the Ubuntu 24.04 AppArmor userns sysctl, socat, then srt/Node/ripgrep with Linux install hints.
+- Settings: no `allowUnixSockets` on Linux (ignored, seccomp blocks all); WSL2 hides `/mnt` and `/run/WSL` (workdir under `/mnt/c` re-opened like one under home); local ports refused on Linux (P6).
+- Escape tests per platform: Linux expects host localhost unreachable and all Unix sockets blocked, local ports refused; macOS keeps listen/Keychain/ports tests; WSL2 adds `/mnt/c` hidden and a copied `whoami.exe` that must not run. Writes into hidden home now pass if the host file is unchanged (`hostKept`): on Linux srt mounts home as a writable tmpfs, writes succeed inside and are discarded (first Docker run: 4 false FAILs).
+- Verified: Linux 29/29 in Docker (node:24-bookworm, bwrap 0.8.0, `seccomp=unconfined` so bwrap can create namespaces; with Docker's default seccomp doctor reports the bubblewrap FAIL and run refuses); `run bash` with an allowed host works; macOS still 36/36.
+- CI: `escape-linux` job; release: linux arm64/amd64 tarballs. New gaps P7 (Linux srt differences), P8 (banner before the refusal).
+- `/code-review` fixes:
+  - Sandbox note per platform (`Grants.Linux`/`WSL`): on Linux it describes the private localhost ("Connection refused"), blocked Unix sockets, hidden files as "No such file or directory", "Read-only file system", and home writes being discarded; it no longer suggests `allow local-ports`. WSL2 adds `/mnt` hidden and no `.exe`. `sandboxai help` lists the Linux messages.
+  - `sandboxai allow local-ports` refuses on Linux (saved, it would make every run fail).
+  - WSL2 detection also by `/proc/sys/fs/binfmt_misc/WSLInterop`, `/run/WSL` or `WSL_DISTRO_NAME`, so a custom kernel without "microsoft" still hides `/mnt` (was fail-open).
+  - `/mnt` and `/run/WSL` move from the backend into `policy.Default` (`policy.WSLHidden`): the note, `helpInside` and policy files (cannot drop them) all see them.
+  - Escape tests: Linux localhost/socket probes match "Connection refused" / "Operation not permitted" (not any nonzero exit); the local-ports refusal is a `refusalTest` that must fail with the refusal message, counted in the total.
+  - Preflight: bwrap probe adds `--unshare-pid --proc /proc` (like srt) and runs once per process; Linux Node hint points to nodesource/nvm.
+  - Verified again: Linux 29/29 (Docker), macOS 36/36.
+- Second `/code-review` fixes (1–6):
+  - WSL2: `/mnt`, a drive root, a drive's `Users` folder or a Windows profile (`/mnt/c/Users/NAME`, case-insensitive) is refused as workdir or grant, like `$HOME` (was: `cd /mnt/c/Users/me && sandboxai run` opened the Windows home).
+  - WSL2 drives come from `/proc/self/mounts` (drvfs over 9p or virtiofs; `platform.WinDrives`), so wsl.conf `automount root=/` (`/c`, `/d`) is hidden too; `policy.WSLHidden(info)`.
+  - WSL1 only for a release ending in `-Microsoft`; any other Microsoft kernel is WSL2 (a custom `…-microsoft-custom` was refused as WSL1).
+  - `doctor` FAILs on Linux with saved local ports (every run would be refused); `strict off` warns.
+  - `hostKept` always requires the host file unchanged; on macOS the write must also fail.
+  - WSL escape tests: each drive must read as missing; the interop probe first runs the copied `whoami.exe` on the host (no interop there: reported, nothing to escape through) and fails if its output shows up inside.
+  - Verified: Linux 29/29 (Docker), saved local ports → doctor FAIL; simulated WSL2 (`WSL_DISTRO_NAME`) refuses `--allow-read /mnt`; macOS 36/36. Not verified on real WSL2 (drive parsing and interop test covered by unit tests only).
+
 ## 2026-11-15 — SIGINT from scripts, signal exit codes
 - A SIGINT sent only to sandboxai (`kill -INT`, `timeout -s INT`, CI cancel) was ignored while the command ran. Now ignored only when sandboxai is in the foreground process group of its terminal (`platform.InForeground`: `/dev/tty` + `TIOCGPGRP` vs `getpgrp` on darwin/linux, console attached on Windows); otherwise it stops the run like SIGTERM. (First version checked "stdin is a terminal": wrong for `timeout -s INT` / `&` from a terminal and for piped stdin; fixed after `/code-review`.)
 - A run stopped by a signal exits 128+N (130 SIGINT, 143 SIGTERM, 129 SIGHUP) instead of whatever srt returned. srt exits 0 when a signal killed the command but passes a code the command chose (TERM trap → 7), so the command's own code (1–128) is kept; 0, >128 or an error become 128+N. Dry run also returns 128+N if a signal came during startup.

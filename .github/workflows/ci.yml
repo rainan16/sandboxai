@@ -55,3 +55,24 @@ jobs:
       - run: brew install ripgrep
       - run: make build
       - run: ./bin/sandboxai doctor --test
+
+  # The same escape tests on Linux (bubblewrap path). Linux minutes are
+  # cheap, so on every push/PR.
+  escape-linux:
+    runs-on: ubuntu-latest
+    needs: check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Keep in step with backend.SrtVersion.
+      - run: npm i -g @anthropic-ai/sandbox-runtime@0.0.83
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep netcat-openbsd
+      # Ubuntu 24.04 strips capabilities from new user namespaces (doctor names this fix).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: make build
+      - run: ./bin/sandboxai doctor --test

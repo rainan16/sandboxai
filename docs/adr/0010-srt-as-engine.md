@@ -6,7 +6,7 @@ Status: Accepted — 2026-11-14. Partly supersedes 0002 (runtime dependencies) a
 srt (`@anthropic-ai/sandbox-runtime`) already implements Seatbelt profiles (macOS), bwrap + netns + seccomp (Linux/WSL2) and an alpha Windows backend (sandbox user, WFP, NTFS ACEs), including mandatory write denies (.git/hooks, shell rc files). Maintaining our own seatbelt/bwrap/wintoken backends duplicates that work. Gaps in srt that sandboxai fills: `docs/research/srt-wrapper-gap-analysis.md` (W1–W11).
 
 ## Decision
-- srt is the engine wherever it runs. macOS done; Linux/WSL2 and Windows next.
+- srt is the engine wherever it runs. macOS done; Linux done 2026-11-15 (WSL2 untested on a real host); Windows next.
 - sandboxai wraps srt: scrubbed env (allow list), generated settings file, credential deny list, preflight, agent presets, escape tests.
 - Our proxy is srt's `parentProxy` and injects keys on routes; no srt mask mode (keeps ADR 0007, no TLS interception).
 - srt version is pinned (currently 0.0.83); `doctor` refuses other versions.
