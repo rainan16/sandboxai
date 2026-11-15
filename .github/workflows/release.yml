@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: write
+  id-token: write          # provenance: Sigstore signing
+  attestations: write
+  artifact-metadata: write
 
 jobs:
   # Linux only: macOS minutes count 10x on private repos. The darwin
@@ -42,6 +45,13 @@ jobs:
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt)
+      # SLSA build provenance (verify: gh attestation verify FILE -R rainan16/sandboxai).
+      # Private repos need GitHub Enterprise Cloud, so this starts once the repo is public.
+      - name: Attest build provenance
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
