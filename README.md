@@ -25,8 +25,9 @@ brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
 # 2. Install the latest release, v0.1.0-alpha.1: download
-#    sandboxai_0.1.0-alpha.1_darwin_arm64.tar.gz (Intel: darwin_amd64) from
+#    sandboxai_0.1.0-alpha.1_darwin_arm64.tar.gz from
 #    https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.1
+#    (Intel Mac: darwin_amd64 here and below)
 cd ~/Downloads
 tar xzf sandboxai_0.1.0-alpha.1_darwin_arm64.tar.gz
 xattr -c sandboxai_0.1.0-alpha.1_darwin_arm64/sandboxai   # unsigned: clear the download quarantine

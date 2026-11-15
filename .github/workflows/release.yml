@@ -9,7 +9,6 @@ permissions:
   contents: write
   id-token: write          # provenance: Sigstore signing
   attestations: write
-  artifact-metadata: write
 
 jobs:
   # Linux only: macOS minutes count 10x on private repos. The darwin

@@ -9,7 +9,7 @@
 - Best-practice check: tag-driven SemVer releases, auto pre-release, checksums are standard; a version pinned in the README is the release-please style, needed while private + pre-release only. Switch to version-free `latest` links later (gaps P5).
 - CI `check` job fails once the repo is public while the README still pins the release (gaps P5), so the switch can't be forgotten.
 - Provenance: `actions/attest@v4` (SLSA build provenance for the tarballs). Skipped while the repo is private (needs GitHub Enterprise Cloud there); starts on its own once public.
-- Tag `v0.1.0-alpha.1`. Binaries unsigned (browser downloads need `xattr -d com.apple.quarantine`).
+- Tag `v0.1.0-alpha.1`. Binaries unsigned (browser downloads need `xattr -c`).
 
 ## 2026-11-14 — CI
 - `.github/workflows/ci.yml`: `make check` (staticcheck 2025.1.1, Go from `go.mod`) on `ubuntu-latest` for every push to `main` and every PR; escape tests on `macos-latest` only on manual runs (`gh workflow run ci`), because macOS minutes count 10x on a private repo. srt pinned in the workflow too (keep in step with `backend.SrtVersion`).
