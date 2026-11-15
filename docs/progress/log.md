@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-15 — v0.1.0-alpha.2 via `make release`
+- First release through `make release`: check, 28/28 escape tests, README bump (7 lines, alpha.1 → alpha.2), atomic push of `main` + tag.
+- Release workflow green: README check passed, provenance skipped (private), pre-release with both tarballs + `checksums.txt`.
+- Verified: checksums OK, README install steps with a simulated browser quarantine work, binary reports `0.1.0-alpha.2`, packed README names alpha.2.
+
 ## 2026-11-15 — first pre-release
 - `.github/workflows/release.yml`: on tag `v*`, `ubuntu-latest` only (macOS minutes 10x): `make check`, cross-compile darwin arm64/amd64 (`CGO_ENABLED=0`, `VERSION` from the tag), tarballs with binary + LICENSE + README, `checksums.txt`, `gh release create --generate-notes` (`--prerelease` when the tag has `-`).
 - Escape tests not in the workflow: run `doctor --test` on a Mac before tagging. Verified 28/28 with the cross-built arm64 binary.

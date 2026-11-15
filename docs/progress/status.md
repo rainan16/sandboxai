@@ -33,7 +33,7 @@ Mac milestone (reached 2026-11-14):
 - `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes, locally and in CI (Linux, every push/PR). Escape tests in CI: macOS, manual runs only (cost).
 - Code is srt-only: bwrap, wintoken, microvm, Linux socket bridge, `/r/NAME` proxy path, `--isolation`/`--backend` flags removed (backup `misc/removed-non-srt/`).
 - Git: pushed to https://github.com/rainan16/sandboxai (private, `main`, 2026-11-14). Repo review 2026-11-14 done (validation, signals, cleanups) and strict mode added; details in `log.md`.
-- Releases: `make release RELEASE=X.Y.Z[-alpha.N]` (Mac: check, escape tests, README version bump, commit, tag, push) → tag `v*` → `.github/workflows/release.yml` (Linux only: `make check`, cross-compiled darwin arm64/amd64 tarballs + `checksums.txt`, `-` in tag = pre-release). First pre-release `v0.1.0-alpha.1` (2026-11-15). Binaries unsigned. Escape tests run on a Mac before tagging, not in the workflow.
+- Releases: `make release RELEASE=X.Y.Z[-alpha.N]` (Mac: check, escape tests, README version bump, commit, tag, push) → tag `v*` → `.github/workflows/release.yml` (Linux only: `make check`, cross-compiled darwin arm64/amd64 tarballs + `checksums.txt`, `-` in tag = pre-release). Pre-releases `v0.1.0-alpha.1`, `v0.1.0-alpha.2` (2026-11-15; alpha.2 = first via `make release`, end to end verified). Binaries unsigned. Escape tests run on a Mac before tagging, not in the workflow.
 - Real config (`~/.config/sandboxai/config.json`): strict mode still off, so sandboxed Claude can still use web search; `sandboxai strict on` to block it.
 
 ## Next steps (in order)
