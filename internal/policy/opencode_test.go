@@ -17,6 +17,11 @@ import (
 // CI has no OpenCode installed.
 func stubOpenCodeStored(t *testing.T, keys map[string]bool) {
 	fakeOpenCodeOnPath(t)
+	// Host XDG dirs move OpenCode's paths (CI runners set XDG_CONFIG_HOME);
+	// tests expect the defaults under home unless they set their own.
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		t.Setenv(k, "")
+	}
 	old := openCodeStored
 	openCodeStored = func(string) map[string]bool { return keys }
 	t.Cleanup(func() { openCodeStored = old })
