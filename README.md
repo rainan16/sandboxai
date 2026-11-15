@@ -20,8 +20,9 @@ interception, a credential deny list, agent presets and escape tests.
 ## 🚀 Quick Start
 
 ```bash
-# 1. Dependencies (Node >= 22.12, srt pinned)
-brew install node ripgrep
+# 1. Dependencies (Node >= 22.12, srt pinned; gh for the download)
+brew install node ripgrep gh
+gh auth login
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
 # 2. Download the newest release (Apple Silicon; use darwin_amd64 on Intel)
@@ -29,6 +30,7 @@ tag=$(gh release list --repo rainan16/sandboxai --limit 1 --json tagName -q '.[0
 gh release download "$tag" --repo rainan16/sandboxai --pattern '*darwin_arm64.tar.gz' --pattern checksums.txt
 shasum -a 256 -c --ignore-missing checksums.txt
 tar xzf sandboxai_*_darwin_arm64.tar.gz
+sudo mkdir -p /usr/local/bin
 sudo mv sandboxai_*_darwin_arm64/sandboxai /usr/local/bin/
 
 # 3. Check the host (runs 28 escape tests)
@@ -312,14 +314,18 @@ Details: [`docs/progress/status.md`](docs/progress/status.md), decisions in
 
 ## 🛠️ Build
 
-Alternative to the release binary (needs Go 1.24+):
+Alternative to the release binary (needs Go 1.24+; the dependencies from
+Quick Start step 1 still apply):
 
 ```bash
 git clone https://github.com/rainan16/sandboxai && cd sandboxai
-make check   # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race
 make build   # -> bin/sandboxai
 ./bin/sandboxai doctor --test
 ```
+
+For development, `make check` runs gofmt, staticcheck, go vet
+(darwin/linux/windows) and `go test -race`; it needs staticcheck:
+`go install honnef.co/go/tools/cmd/staticcheck@2025.1.1`.
 
 Releases: push a tag `vX.Y.Z[-alpha.N]`; the `release` workflow runs
 `make check` on Linux, cross-compiles darwin arm64/amd64 and publishes them
