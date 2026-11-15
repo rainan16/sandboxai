@@ -1,9 +1,11 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -140,5 +142,57 @@ func TestStrictAndWebSearch(t *testing.T) {
 	}
 	if cmdStrict([]string{"maybe"}) == 0 {
 		t.Error("strict maybe: exit code 0")
+	}
+}
+
+// -h/--help on any command prints the full help to stdout and exits 0; a
+// bad flag is a usage error (2).
+func TestSubcommandHelp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devnull.Close()
+	stdout, stderr := os.Stdout, os.Stderr
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	os.Stderr = devnull
+
+	// helpOut runs fn with stdout captured.
+	helpOut := func(fn func() int) (int, string) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make(chan string)
+		go func() { b, _ := io.ReadAll(r); out <- string(b) }()
+		os.Stdout = w
+		code := fn()
+		os.Stdout = stdout
+		w.Close()
+		return code, <-out
+	}
+	for name, run := range map[string]func([]string) int{
+		"run": cmdRun, "doctor": cmdDoctor, "allow": cmdAllow, "strict": cmdStrict,
+	} {
+		for _, args := range [][]string{{"-h"}, {"--help"}} {
+			code, out := helpOut(func() int { return run(args) })
+			if code != 0 || !strings.Contains(out, "Usage:") {
+				t.Errorf("%s %v = %d, stdout has Usage: %v", name, args, code, strings.Contains(out, "Usage:"))
+			}
+		}
+	}
+	for _, args := range [][]string{{"net", "-h"}, {"rm", "--help"}, {"help"}} {
+		if code, out := helpOut(func() int { return cmdAllow(args) }); code != 0 || !strings.Contains(out, "Usage:") {
+			t.Errorf("allow %v = %d, want help", args, code)
+		}
+	}
+	// `help` as a later word is a value (folder named help), not a help request.
+	t.Setenv("HOME", t.TempDir())
+	if code, out := helpOut(func() int { return cmdAllow([]string{"write", "help"}) }); strings.Contains(out, "Usage:") {
+		t.Errorf("allow write help = %d, printed help instead of saving", code)
+	}
+	if code := cmdRun([]string{"--bogus"}); code != 2 {
+		t.Errorf("run --bogus = %d, want 2", code)
 	}
 }

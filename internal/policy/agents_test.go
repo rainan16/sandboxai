@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -119,8 +120,8 @@ func TestAppendClaudePrompt(t *testing.T) {
 }
 
 func TestSandboxNoteListsGrants(t *testing.T) {
-	n := SandboxNote(Grants{Hosts: []string{"gitlab.com", "*.gitlab.com"}, Workdir: "/work", Read: []string{"/docs"}, Write: []string{"/out"}})
-	for _, want := range []string{"gitlab.com, *.gitlab.com", "sandboxai allow net", "Writable folders: /work, /out.", "read-only folders: /docs.", "sandboxai allow read PATH", "sandboxai allow write PATH"} {
+	n := SandboxNote(Grants{Hosts: []string{"gitlab.com", "*.gitlab.com"}, Workdir: "/work", Read: []string{"/docs"}, Write: []string{"/out"}, HelpInside: true})
+	for _, want := range []string{"gitlab.com, *.gitlab.com", "sandboxai allow net", "Writable folders: /work, /out.", "read-only folders: /docs.", "sandboxai allow read PATH", "sandboxai allow write PATH", "`sandboxai help`"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("note lacks %q: %s", want, n)
 		}
@@ -175,5 +176,71 @@ func TestSandboxNoteStrict(t *testing.T) {
 	n = SandboxNote(Grants{Workdir: "/work", Strict: true, WebSearch: true})
 	if strings.Contains(n, "web search, web fetch") || strings.Contains(n, "allow web-search") {
 		t.Errorf("strict note with web search allowed: %s", n)
+	}
+}
+
+// The note points to `sandboxai help` only when the binary is readable inside.
+func TestSandboxNoteHelp(t *testing.T) {
+	if n := SandboxNote(Grants{Workdir: "/work"}); strings.Contains(n, "sandboxai help") {
+		t.Errorf("note points to help without HelpInside: %s", n)
+	}
+	for _, tc := range []struct {
+		path, dir string
+		want      bool
+	}{
+		{"/home/u/go/bin/sandboxai", "/home/u", true},
+		{"/home/u", "/home/u", true},
+		{"/usr/local/bin/sandboxai", "/home/u", false},
+		{"/home/user2/bin/sandboxai", "/home/u", false},
+	} {
+		if got := within(tc.path, tc.dir); got != tc.want {
+			t.Errorf("within(%q, %q) = %v, want %v", tc.path, tc.dir, got, tc.want)
+		}
+	}
+}
+
+// A symlinked home or grant still contains the (resolved) binary path.
+func TestRealPathSymlink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "home")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	exe := realPath(filepath.Join(link, "bin"))
+	if !within(exe, realPath(link)) {
+		t.Errorf("within(%q, realPath(%q)) = false, want true", exe, link)
+	}
+}
+
+// Deny wins over grants for the help pointer; glob denies are skipped.
+func TestHelpInsideDeny(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(exe, filepath.Join(bin, "sandboxai")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	dir := filepath.Dir(realPath(exe))
+	for _, tc := range []struct {
+		name string
+		p    Policy
+		want bool
+	}{
+		{"visible", Policy{}, true},
+		{"hidden", Policy{HideRead: []string{dir}}, false},
+		{"hidden, granted", Policy{HideRead: []string{dir}, ReadOnly: []string{dir}}, true},
+		{"granted, denied", Policy{HideRead: []string{dir}, ReadOnly: []string{dir}, Deny: []string{dir}}, false},
+		{"glob deny", Policy{Deny: []string{"**/.env"}}, true},
+	} {
+		if got := helpInside(&tc.p); got != tc.want {
+			t.Errorf("%s: helpInside = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

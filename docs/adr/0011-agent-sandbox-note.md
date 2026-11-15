@@ -9,6 +9,7 @@ When a host is not on the allow list, the agent should know it is a deliberate b
 - One agent-neutral text, `policy.SandboxNote`: you are in a sandbox, the allowed hosts (final list: saved allowances + flags), what a block looks like, do not retry or work around it, tell the user to run `sandboxai allow net HOST` and restart.
 - 2026-11-14: folders too. The note lists the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs), says a denied path is a deliberate `EPERM`, and points to `sandboxai allow read|write PATH`.
 - 2026-11-14: in strict mode (ADR 0012) the note adds that the model API's own web search, web fetch and MCP connector are blocked too, and points to `sandboxai allow web-search` while search is blocked.
+- 2026-11-15: the note says whether local ports are allowed, blocked, or blocked by strict mode (ADR 0013), and ends with a pointer to `sandboxai help` when the binary is readable inside (outside home or below a granted folder; not after `go install` to `~/go/bin`) (allowances still change only on the host).
 - Each agent preset delivers it in the agent's own documented way: `Agent{Setup, Instruct}`. `Instruct` is nil for agents without a model (shells).
 - Claude Code: `--append-system-prompt`, merged into the user's own if given; not added to subcommands (`claudeSubcommands`).
 - OpenCode, Codex: with their presets.
@@ -21,6 +22,7 @@ When a host is not on the allow list, the agent should know it is a deliberate b
 
 ## Consequences
 - Verified with a real `claude -p` run: Claude names the blocked host as a sandbox policy block, does not retry, suggests the fix.
-- Shells and `-- CMD` get no note; generic clients still see `fetch failed` (gap F23).
+- Shells and `-- CMD` get no note; generic clients still see `fetch failed` (gap F23). Since 2026-11-15 `sandboxai help` inside explains defaults and block messages to them.
+- It is guidance, not enforcement: an agent ignoring it still hits the same blocks (SECURITY.md).
 - The Claude subcommand list must be re-checked when bumping the tested Claude version (gap F24).
 - Allow-list changes need a restart (gap F9).

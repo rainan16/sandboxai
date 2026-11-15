@@ -2,6 +2,7 @@ package policy
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +38,7 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	grants := Grants{Workdir: p.Workdir, Read: slices.Clone(p.ReadOnly), Write: slices.Clone(p.ReadWrite),
 		Strict: p.Strict, WebSearch: p.AllowWebSearch, AllowLocalPorts: p.AllowLocalPorts}
 	argv = a.Setup(p, home, argv)
+	grants.HelpInside = helpInside(p) // after Setup: counts the preset's grants and denies
 	if a.Instruct != nil {
 		grants.Hosts = p.Network.AllowDomains
 		argv = a.Instruct(argv, SandboxNote(grants))
@@ -55,6 +57,47 @@ type Grants struct {
 	// AllowLocalPorts: the user allowed local ports (dev servers); strict
 	// mode still turns them off (LocalPortsOn).
 	AllowLocalPorts bool
+	// HelpInside: the sandboxai binary is readable inside, so the note can
+	// point to `sandboxai help` (not when it sits in the hidden home).
+	HelpInside bool
+}
+
+// helpInside reports whether the agent can run `sandboxai help`: the
+// `sandboxai` on PATH is the running binary, and that binary is readable
+// inside: not denied, and not in a hidden region such as home unless below a
+// granted folder.
+func helpInside(p *Policy) bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	exe = realPath(exe)
+	onPath, err := exec.LookPath("sandboxai")
+	if err != nil || realPath(onPath) != exe {
+		return false
+	}
+	in := func(dirs []string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return within(exe, realPath(d)) })
+	}
+	// Deny wins even inside grants. Glob entries (**/.env) never name the binary.
+	denied := slices.ContainsFunc(p.Deny, func(d string) bool {
+		return !strings.ContainsAny(d, "*?[") && within(exe, realPath(d))
+	})
+	return !denied && (!in(p.HideRead) || in(slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)))
+}
+
+// realPath resolves symlinks, so a symlinked home or grant still matches.
+func realPath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return filepath.Clean(path)
+}
+
+// within reports whether path is dir or below it.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // SandboxNote tells an agent that blocked hosts and folders are policy, not
@@ -97,6 +140,10 @@ func SandboxNote(g Grants) string {
 	if LocalPortsOn(g.AllowLocalPorts, g.Strict) {
 		ports = "You may listen on local ports (dev servers) and connect to localhost; the user can open them from the host. "
 	}
+	help := ""
+	if g.HelpInside {
+		help = " Run `sandboxai help` for the sandbox defaults and options; it works inside, but changing allowances only works on the host."
+	}
 	return "You are running inside sandboxai, a sandbox the user set up. Network and file access are limited to allow lists. " +
 		"Allowed hosts: " + list(g.Hosts) + " (plus your model API). " +
 		"Requests to any other host are blocked on purpose by this policy; it is not an outage or a bug. " + strict +
@@ -110,7 +157,7 @@ func SandboxNote(g Grants) string {
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
 		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +
 		"`sandboxai allow read PATH` or `sandboxai allow write PATH` " +
-		"(or `sandboxai run --allow-net HOST` / `--allow-read PATH` / `--allow-write PATH` for one run) and then restart the session."
+		"(or `sandboxai run --allow-net HOST` / `--allow-read PATH` / `--allow-write PATH` for one run) and then restart the session." + help
 }
 
 // ShellDir is the sandbox shells' own dotfile dir: rc files and history.

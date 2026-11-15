@@ -63,17 +63,22 @@ sandboxai allow read ~/datasets                # folders work the same way (read
 
 ## ✨ What you get
 
-| | |
-|---|---|
-| **Secrets stay on the host** | The agent gets a placeholder key; the SandboxAI proxy adds the real one on the way out. |
-| **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). |
-| **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. |
-| **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. |
-| **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. |
-| **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. |
-| **Agents know their sandbox** | Claude is told which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. |
-| **Proves itself** | `doctor --test` runs 36 escape tests against the real sandbox. |
-| **Fail closed** | If srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. |
+srt does the OS-level work: the Seatbelt profile, a domain allow list,
+blocking of local and metadata addresses, and write denies on rc files and
+`.git/hooks`. SandboxAI closes what srt leaves open:
+
+| | SandboxAI | srt alone |
+|---|---|---|
+| **Secrets stay on the host** | The agent gets a placeholder key; the SandboxAI proxy adds the real one on the way out, without TLS interception. | Key masking needs a MITM CA, and masked keys are also replaced in request bodies, so a service that stores input can echo the real key back ([#714](https://github.com/anthropics/sandbox-runtime/issues/714)). |
+| **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). | Inherits the host env and withholds only the vars you list, so shell tokens (e.g. a Claude Code session token) are visible inside. |
+| **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. | Reads allowed by default; `~/.ssh`, `~/.aws`, Keychains and `.env` are readable unless you list them. |
+| **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. | Same domain filter; no defaults for agents. |
+| **Easy, trusted grants** | Per-run flags and host-only saved allowances (`sandboxai allow`); one validation rejects `/`, `~` and broad wildcards. | JSON settings only, read from whatever path it is given. |
+| **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
+| **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. | Those tools run on the provider's servers, outside any allow list. |
+| **Agents know their sandbox** | The sandbox note tells Claude which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. | Blocks look like outages (`fetch failed`, `EPERM`). |
+| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs 36 escape tests against the real sandbox. | No agent presets, no escape tests. |
+| **Fail closed** | Pinned srt version and preflight checks; if srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. | Callers can fall back to running unsandboxed. |
 
 ---
 
@@ -92,6 +97,7 @@ sandboxai allow [rm] local-ports         # dev servers may listen; the agent can
 sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts, no local ports
 sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
 sandboxai version
+sandboxai help                           # also -h/--help on any command; works inside if installed outside ~
 ```
 
 **Run flags**
@@ -162,16 +168,35 @@ sandboxai allow web-search      # optional: keep web search, block the rest
 sandboxai strict off
 ```
 
-### When a host or folder is blocked
+### The sandbox note: when a host or folder is blocked
 
-Network errors alone can't say a block is deliberate (Node `fetch` reports it as
-`fetch failed` / `ENOTFOUND`; a hidden folder is a bare `Operation not permitted`).
-So agent presets hand the agent a short note: the allowed hosts, the writable and
-read-only folders, that blocks are policy, and the `sandboxai allow net|read|write` fix.
-Claude Code gets it in its system prompt (`--append-system-prompt`, merged with
-your own); other agents follow with their presets. Tools like curl see HTTP 403
-`blocked by sandbox policy` / `host is not on the allow list` with an
-`X-Proxy-Error` header.
+Without TLS interception, a block can't explain itself: Node `fetch` reports a
+blocked host as `fetch failed` / `ENOTFOUND`, a hidden folder is a bare
+`Operation not permitted`. An agent would read that as an outage and retry or
+work around it. So each run, the agent preset hands the agent a short text, the
+**sandbox note**, built from that run's grants:
+
+- you are inside sandboxai; blocks are deliberate, not outages or bugs
+- the allowed hosts (saved allowances + flags, plus the model API)
+- the writable folders (project + grants) and extra read-only folders
+- what a block looks like (403 `blocked by sandbox policy`, `fetch failed`,
+  `ENOTFOUND`, `EPERM`)
+- whether local ports are allowed, and whether strict mode is on
+- what to do: don't retry or work around it; tell the user to run
+  `sandboxai allow net|read|write …` on the host and restart
+- `sandboxai help` for details, when the binary is readable inside (installed
+  outside your home, e.g. `/usr/local/bin`); allowances only change on the host
+
+| Who | Gets the note |
+|---|---|
+| Claude Code | yes, in its system prompt (`--append-system-prompt`, merged with your own; not for `claude` subcommands) |
+| codex, opencode | with their presets (planned) |
+| shells, `-- CMD` | no; they see the raw errors, and `sandboxai help` explains them |
+
+See it with `sandboxai run --dry-run claude`. Tools like curl also see the
+proxy's HTTP 403 `blocked by sandbox policy` / `host is not on the allow list`
+with an `X-Proxy-Error` header. The note is guidance, not enforcement: the
+sandbox blocks either way.
 
 ---
 
@@ -274,27 +299,22 @@ hooks for the host.
   in an MCP server's `args` or URL is copied in.
 
 **Usability**
-- Agent settings are changed only outside the sandbox. Inside, the agent cannot
-  write its own settings (e.g. Claude's `/tui fullscreen` or `/config` choices
-  are lost on exit). Set them by running the agent once on the host.
-- `~/.claude/settings.json` is readable inside (Claude Code needs it). Keep
-  secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper`.
-- `mktemp` without `-p` fails on macOS (it ignores `TMPDIR`); use `mktemp -p "$TMPDIR"`.
-- Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be
-  read; grant the target with `--allow-read`.
-- `ps` can't run (process listing is blocked).
-- Ctrl-C goes to the sandboxed command, not to sandboxai. To stop a run from a
-  script, send SIGTERM (a SIGINT sent only to sandboxai is ignored while the
-  command runs).
-- Only Claude Code is told why a host or folder is blocked. Under `-- CMD` or a
-  shell, Node `fetch` and similar clients report a block as a generic `fetch failed` /
-  `ENOTFOUND`, a folder as `Operation not permitted`; changing the allow list needs a restart.
-- Docker, the Gradle daemon and localhost dev servers can't be reached.
-- Install needs Node, ripgrep and srt from npm next to the sandboxai binary
-  (bundling srt is planned, ADR 0010). Release binaries are unsigned.
-- In the herdr terminal multiplexer, Claude's last TUI frame stays on screen
-  after exit (a plain terminal is clean). herdr's agent hook needs `HERDR_*` env
-  and its socket, which the sandbox strips and blocks.
+
+| Issue | Possible solution |
+|---|---|
+| Agent settings can't be changed inside (e.g. Claude's `/tui fullscreen` or `/config` choices are lost on exit) | Run the agent once on the host and set them there |
+| `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
+| `mktemp` without `-p` fails on macOS (it ignores `TMPDIR`) | `mktemp -p "$TMPDIR"` |
+| Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be read | `--allow-read` the link target, or `sandboxai allow read PATH` |
+| `ps` and `pgrep` don't work. This is on purpose: host command lines often hold tokens, paths and hostnames, so the sandbox only sees its own processes (and macOS won't start the setuid `/bin/ps` from a sandbox) | Run `ps` on the host; inside, use `jobs` / `$!` for your own processes |
+| In a terminal, Ctrl-C goes to the sandboxed command (e.g. Claude cancels its turn), not to sandboxai, so it doesn't end the run; a `kill -INT` to a sandboxai in the terminal's foreground is ignored too | Exit the command its own way, or send SIGTERM. When sandboxai isn't in the terminal's foreground (no terminal, CI, background job `&`, `timeout -s INT`), SIGINT stops the run like SIGTERM. A run stopped by a signal sent to sandboxai exits with 128+signal (130 SIGINT, 143 SIGTERM), unless the command exits with its own code. A Ctrl-C typed in the terminal currently exits 0 (srt reports 0 for a killed command, gap F30) |
+| Only Claude Code gets the sandbox note; under `-- CMD` or a shell a block is a bare `fetch failed` / `ENOTFOUND` / `Operation not permitted` | `sandboxai help` inside explains the messages; allow on the host with `sandboxai allow net\|read\|write …` |
+| Allow-list changes don't apply to a running session | Restart the run |
+| Localhost services (dev servers, databases) are blocked | `--allow-local-ports` / `sandboxai allow local-ports` (not in strict mode; see the security limit above) |
+| Docker can't be used: the daemon listens on a host Unix socket, which is unreachable | Run `docker` on the host. Don't expose the Docker API on TCP localhost: with local ports allowed it gives the agent full control of your host |
+| The Gradle daemon needs a localhost port and a writable `~/.gradle` (not tested yet) | `gradle --no-daemon` with `GRADLE_USER_HOME=$PWD/.gradle`, or local ports plus `--allow-write ~/.gradle`; allow its download hosts (e.g. `services.gradle.org`, `repo.maven.apache.org`) |
+| Install needs Node, ripgrep and srt from npm next to the binary; release binaries are unsigned | Quick Start step 1 and `xattr -c`; bundling srt is planned (ADR 0010) |
+| In the herdr multiplexer, Claude's last TUI frame stays on screen after exit; herdr's agent hook needs `HERDR_*` env and its socket, which the sandbox strips and blocks | Use a plain terminal, or clear the screen after exit |
 
 Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 

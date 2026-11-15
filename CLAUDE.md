@@ -23,7 +23,7 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 - Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
 - Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
 - Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`).
-- Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent `policy.SandboxNote` (hosts + folders) via `Agent.Instruct` (0011).
+- Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent the sandbox note, `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` pointer if the binary is readable inside), via `Agent.Instruct`; Claude: `--append-system-prompt`; shells and `-- CMD`: none (0011).
 
 ## Layout
 - `cmd/sandboxai` — CLI (run, allow, strict, doctor, version); `run` without a command runs claude; `escape.go` = `doctor --test`
@@ -31,7 +31,7 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets
 - `internal/backend` — srt only (macOS). Other engines removed until needed; backup in `misc/removed-non-srt/`
-- `internal/platform` — host detection (OS, arch), version compare
+- `internal/platform` — host detection (OS, arch), version compare, foreground check (`InForeground`)
 - `docs/` — ADRs, `progress/` (status, log, gaps), `research/` (landscape, srt gap analysis)
 - `SECURITY.md` — vulnerability reporting
 - `bin/` (build output), `misc/` (private notes only, never a source of truth) — gitignored

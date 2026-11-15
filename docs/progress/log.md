@@ -1,5 +1,32 @@
 # Progress log
 
+## 2026-11-15 — SIGINT from scripts, signal exit codes
+- A SIGINT sent only to sandboxai (`kill -INT`, `timeout -s INT`, CI cancel) was ignored while the command ran. Now ignored only when sandboxai is in the foreground process group of its terminal (`platform.InForeground`: `/dev/tty` + `TIOCGPGRP` vs `getpgrp` on darwin/linux, console attached on Windows); otherwise it stops the run like SIGTERM. (First version checked "stdin is a terminal": wrong for `timeout -s INT` / `&` from a terminal and for piped stdin; fixed after `/code-review`.)
+- A run stopped by a signal exits 128+N (130 SIGINT, 143 SIGTERM, 129 SIGHUP) instead of whatever srt returned. srt exits 0 when a signal killed the command but passes a code the command chose (TERM trap → 7), so the command's own code (1–128) is kept; 0, >128 or an error become 128+N. Dry run also returns 128+N if a signal came during startup.
+- Tests: `TestWatchSignals`, `TestIsForeground`. Real runs in a pty session: foreground `kill -INT` ignored (command ends normally, 0); background-group `kill -INT` → 130 at once; TERM → 143; TERM trap → 7. Without a terminal: `kill -INT` → 130, no leftover process.
+- Second `/code-review`:
+  - Foreground is asked per SIGINT (`watchSignals` takes a func), not once at start: `run bash &` then `fg` no longer ends the session on Ctrl-C; Ctrl-Z + `bg` + `kill -INT` stops it.
+  - Help pointer in the note (`helpInside`): workdir counts as readable (`./bin/sandboxai run` from a project), checks the policy's `HideRead` instead of only home, resolves symlinks for home and grants too (`realPath`), and needs `sandboxai` on PATH to be the running binary.
+  - Docs: a Ctrl-C typed in the terminal exits 0 (srt reports 0 for a killed command, new gap F30); 128+N only for signals sent to sandboxai.
+- Third `/code-review` (fixes 4–5):
+  - `helpInside` runs after the preset's `Setup` (counts its grants and denies) and honours `Deny` (wins even inside grants; glob entries skipped). Test `TestHelpInsideDeny`.
+  - `help` counts as a help request only as the first word: `allow write help` saves a folder named `help` (was: printed usage, saved nothing).
+- `/code-review` follow-up: sandbox note points to `sandboxai help` only if the binary is readable inside (`Grants.HelpInside`: outside home or below a grant); `allow`/`strict` go through `parseFlags` too and take `-h`/`--help` anywhere (`allow net -h`); `TestSubcommandHelp` captures stdout and checks for `Usage:`.
+- README usability row, `help` (signals, exit codes), status updated.
+
+## 2026-11-15 — help for agents
+- `help` gains Defaults (files/network/env), "When something is blocked" (403/EPERM/`fetch failed` → `sandboxai allow`, restart), exit codes, README link; notes that saved allowances add to flags and `--policy` can widen.
+- `-h`/`--help` on run, doctor, allow, strict prints the full help to stdout, exit 0 (was Go's flag dump, exit 2); bad flag → `see: sandboxai help`, exit 2. Test `TestSubcommandHelp`.
+- Sandbox note ends with a pointer to `sandboxai help` (works inside; allowances only change on the host).
+- Docs: "sandbox note" defined in one place (README section "The sandbox note": why, contents, who gets it, `--dry-run` to see it); ADR 0011, status, CLAUDE.md, gaps F23 aligned.
+- README known limits: Docker / Gradle / localhost line split into three, each with its fix (local ports; Docker on the host; Gradle `--no-daemon` + `GRADLE_USER_HOME`, untested); gaps F7 updated.
+- README known limits: Usability is now an issue / possible solution table (restart after allow-list changes split out as its own row).
+- `ps` (F21): README row says it's intentional (host command lines can hold secrets; only own processes visible; setuid `/bin/ps`); cause checked in srt's profile (`process-info* (target same-sandbox)`).
+- Checked: `sandboxai help` works inside the sandbox (binary on PATH is readable); `allow list` there fails with EPERM (config hidden, by design).
+
+## 2026-11-15 — README: srt gaps in "What you get"
+- "What you get" table now has a "srt alone" column per feature (from `research/srt-wrapper-gap-analysis.md` W1–W13 + strict mode); new rows "Easy, trusted grants", "Presets and proof".
+
 ## 2026-11-15 — v0.1.0-alpha.3 (local ports)
 - `make release`: check, 36/36 escape tests, README bump, atomic push of `main` + tag. Release commit now conventional (`chore(release): vX`); commits follow Conventional Commits from here on.
 - CI and release workflow green; pre-release with both tarballs + `checksums.txt`.

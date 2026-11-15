@@ -8,8 +8,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -46,7 +48,7 @@ const defaultAgent = "claude"
 
 func main() {
 	if len(os.Args) < 2 {
-		usage()
+		usage(os.Stderr)
 		os.Exit(2)
 	}
 	var code int
@@ -62,17 +64,19 @@ func main() {
 	case "version", "--version":
 		fmt.Println("sandboxai", version)
 	case "help", "-h", "--help":
-		usage()
+		usage(os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
-		usage()
+		usage(os.Stderr)
 		code = 2
 	}
 	os.Exit(code)
 }
 
-func usage() {
-	fmt.Fprint(os.Stderr, `sandboxai - run AI agents in a sandbox
+// usage prints the full help: help and -h/--help on any command go to
+// stdout (exit 0), usage errors to stderr.
+func usage(w io.Writer) {
+	fmt.Fprint(w, `sandboxai - run AI agents in a sandbox
 
 Usage:
   sandboxai run [flags] -- COMMAND [ARGS...]
@@ -106,13 +110,75 @@ The agent never sees real API keys or your environment: everything is
 stripped except PATH, HOME, LANG, TERM, USER, SHELL, TMPDIR and --env names. Keys named by
 --secret stay on the host; the proxy adds them to requests.
 
-Saved allowances live in ~/.config/sandboxai/config.json (host only; the
-agent cannot read or change it). Domains: example.com or *.example.com.
+Defaults (run from a project folder; ~ and / are refused):
+  files    project folder read/write; the rest of your home hidden; credentials
+           (~/.ssh, ~/.aws, Keychains, .env, ...) never readable; rc files,
+           .git/hooks and agent settings never writable
+  network  only allowed hosts (HTTPS); private and metadata addresses blocked,
+           loopback too unless --allow-local-ports
+  env      scrubbed as above; secret-looking --env names (*_TOKEN, *_KEY) refused
 
-Example:
+Saved allowances live in ~/.config/sandboxai/config.json (host only; the
+agent cannot read or change it) and add to the flags; changes apply on the
+next run. --policy can widen access: only use files you trust.
+Domains: example.com or *.example.com. Paths: not /, ~ or a parent of ~.
+
+When something is blocked (deliberate, not a bug):
+  host     HTTP 403 "blocked by sandbox policy" / "host is not on the allow list";
+           Node fetch: "fetch failed" or ENOTFOUND
+  folder   "Operation not permitted" (EPERM)
+  fix      on the host: sandboxai allow net|read|write VALUE, then restart the run
+
+Signals: in a terminal, Ctrl-C goes to the command, not to sandboxai.
+SIGTERM/SIGHUP stop the run; so does SIGINT when sandboxai is not in the
+terminal's foreground (no terminal, CI, background job, timeout -s INT).
+
+Exit codes: run returns the command's code, or 128+N if signal N sent to
+sandboxai stopped it and the command set no code of its own (130 SIGINT,
+143 SIGTERM; a Ctrl-C typed in the terminal goes to the command, and srt
+then reports 0); 1 = sandboxai error or doctor not ready;
+2 = usage error.
+
+Examples:
   sandboxai run --allow-net github.com claude
-  sandboxai allow net gitlab.com *.gitlab.com
+  sandboxai run --dry-run -- env
+  sandboxai allow net gitlab.com '*.gitlab.com'
+
+More: https://github.com/rainan16/sandboxai#readme
 `)
+}
+
+// parseFlags parses a subcommand's flags; -h/--help prints the full help.
+// It returns the exit code and whether to stop.
+func parseFlags(fs *flag.FlagSet, args []string) (int, bool) {
+	fs.Usage = func() {}
+	switch err := fs.Parse(args); {
+	case errors.Is(err, flag.ErrHelp):
+		usage(os.Stdout)
+		return 0, true
+	case err != nil:
+		fmt.Fprintln(os.Stderr, "see: sandboxai help")
+		return 2, true
+	}
+	return 0, false
+}
+
+// parseArgs is parseFlags for commands without flags (allow, strict): it
+// also takes -h/--help anywhere in args (`allow net -h`) and `help` as the
+// first word, and returns the rest. Not `help` as the last word: that is a
+// valid folder (`allow write help`).
+func parseArgs(name string, args []string) ([]string, int, bool) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	if code, stop := parseFlags(fs, args); stop {
+		return nil, code, true
+	}
+	rest := fs.Args()
+	if slices.ContainsFunc(rest, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" }) ||
+		(len(rest) > 0 && rest[0] == "help") {
+		usage(os.Stdout)
+		return nil, 0, true
+	}
+	return rest, 0, false
 }
 
 func cmdRun(args []string) int {
@@ -129,8 +195,8 @@ func cmdRun(args []string) int {
 	fs.Var(&nets, "allow-net", "allowed host")
 	fs.Var(&secrets, "secret", "API route preset")
 	fs.Var(&envs, "env", "pass-through env var")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, stop := parseFlags(fs, args); stop {
+		return code
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
@@ -202,7 +268,7 @@ func cmdRun(args []string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	running, stopSignals := watchSignals(cancel)
+	sigs, stopSignals := watchSignals(cancel, platform.InForeground)
 	defer stopSignals()
 	var logger *log.Logger
 	if *verbose {
@@ -216,10 +282,16 @@ func cmdRun(args []string) int {
 	}
 	sess, cleanup, err := session.Start(ctx, pol, argv, logger, headers)
 	if err != nil {
+		if code, ok := sigs.exitCode(); ok {
+			return code
+		}
 		return fail(err)
 	}
 	defer cleanup()
 	if *dry {
+		if code, ok := sigs.exitCode(); ok {
+			return code
+		}
 		plan, err := b.Plan(sess)
 		if err != nil {
 			return fail(err)
@@ -227,35 +299,66 @@ func cmdRun(args []string) int {
 		fmt.Printf("backend: %s\n%s\n", b.Name(), plan)
 		return 0
 	}
-	running.Store(true)
+	sigs.running.Store(true)
 	code, err := b.Run(ctx, sess)
+	// srt exits 0 when a signal killed the command, so 0 can't tell a stop
+	// from success; an exit code the command chose itself (e.g. a TERM trap)
+	// is kept.
+	if sigCode, ok := sigs.exitCode(); ok && (err != nil || code == 0 || code > 128 || code < 0) {
+		return sigCode
+	}
 	if err != nil {
 		return fail(err)
 	}
 	return code
 }
 
+// runSignals tracks the signal that stopped a run.
+type runSignals struct {
+	running atomic.Bool  // the sandboxed command has started
+	got     atomic.Int32 // first signal that cancelled the run, 0 if none
+}
+
+// exitCode is 128+signal (shell convention, e.g. 130 for SIGINT) if a
+// signal stopped the run.
+func (s *runSignals) exitCode() (int, bool) {
+	n := s.got.Load()
+	return 128 + int(n), n != 0
+}
+
 // watchSignals cancels the run on SIGTERM or SIGHUP; the backend then asks
 // the sandbox to stop and the deferred cleanup removes the per-run dirs.
-// Ctrl-C (SIGINT) reaches the sandboxed command straight from the terminal,
-// so once the command runs we only swallow it here: cancelling would end an
-// interactive shell or agent on every Ctrl-C. Before that, Ctrl-C aborts.
-func watchSignals(cancel func()) (running *atomic.Bool, stop func()) {
-	running = new(atomic.Bool)
+// In the terminal's foreground, Ctrl-C (SIGINT) reaches the sandboxed
+// command straight from the terminal, so once the command runs we only
+// swallow it here: cancelling would end an interactive shell or agent on
+// every Ctrl-C. Outside it (no terminal, CI, background job, `timeout -s INT`)
+// there is no interactive Ctrl-C to protect, and SIGINT stops the run like
+// SIGTERM. foreground is asked per SIGINT: job control (Ctrl-Z, bg, fg) can
+// move the run in and out of the foreground.
+func watchSignals(cancel func(), foreground func() bool) (*runSignals, func()) {
+	s := new(runSignals)
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		for sig := range ch {
-			if sig != os.Interrupt || !running.Load() {
-				cancel()
+			if sig == os.Interrupt && s.running.Load() && foreground() {
+				continue
 			}
+			if n, ok := sig.(syscall.Signal); ok {
+				s.got.CompareAndSwap(0, int32(n))
+			}
+			cancel()
 		}
 	}()
-	return running, func() { signal.Stop(ch); close(ch) }
+	return s, func() { signal.Stop(ch); close(ch) }
 }
 
 // cmdAllow shows and edits the saved allowances in the user config.
 func cmdAllow(args []string) int {
+	args, code, stop := parseArgs("allow", args)
+	if stop {
+		return code
+	}
 	path, err := policy.ConfigPath()
 	if err != nil {
 		return fail(err)
@@ -352,6 +455,10 @@ func cmdAllow(args []string) int {
 
 // cmdStrict shows or sets strict mode in the user config.
 func cmdStrict(args []string) int {
+	args, code, stop := parseArgs("strict", args)
+	if stop {
+		return code
+	}
 	path, err := policy.ConfigPath()
 	if err != nil {
 		return fail(err)
@@ -410,8 +517,8 @@ func validateAllow(kind, v string) error {
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	test := fs.Bool("test", false, "run escape tests")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, stop := parseFlags(fs, args); stop {
+		return code
 	}
 	p := platform.Detect()
 	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
