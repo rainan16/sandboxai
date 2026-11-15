@@ -24,8 +24,9 @@ interception, a credential deny list, agent presets and escape tests.
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# 2. Download the latest release (Apple Silicon; use darwin_amd64 on Intel)
-gh release download --repo rainan16/sandboxai --pattern '*darwin_arm64.tar.gz' --pattern checksums.txt
+# 2. Download the newest release (Apple Silicon; use darwin_amd64 on Intel)
+tag=$(gh release list --repo rainan16/sandboxai --limit 1 --json tagName -q '.[0].tagName')
+gh release download "$tag" --repo rainan16/sandboxai --pattern '*darwin_arm64.tar.gz' --pattern checksums.txt
 shasum -a 256 -c --ignore-missing checksums.txt
 tar xzf sandboxai_*_darwin_arm64.tar.gz
 sudo mv sandboxai_*_darwin_arm64/sandboxai /usr/local/bin/
