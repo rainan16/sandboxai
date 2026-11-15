@@ -7,6 +7,7 @@
 - ADR 0014 superseded by 0015. Open: srt upstream issue (helper without a nested userns).
 - CI: 24.04 passed (29/29 after the sysctl). 26.04 failed: with the sysctl off, Ubuntu's `bwrap-userns-restrict` still stacks `unpriv_bwrap` on bwrap's children (helper `setgroups` EPERM). `doctor` now adds disabling that profile (`/etc/apparmor.d/disable/` link + `apparmor_parser -R`; only with or after the sysctl), as one backticked command that CI extracts and runs.
 - Verified in CI (run 43732570599): ubuntu-24.04 (sysctl only) and ubuntu-26.04 (sysctl + Ubuntu's bwrap profile off), each running the command `doctor` printed: `doctor` ready, 29/29 escape tests.
+- Full CI run by hand on `8695df3` (run 43733291792): macOS 36/36, ubuntu-24.04 29/29, ubuntu-26.04 29/29.
 
 ## 2026-11-15 — AppArmor policy fails in CI on 24.04, 25.04, 26.04 (P9)
 - 24.04 (no Ubuntu bwrap profile), our policy loaded: `bwrap: execvp true: Operation not permitted`. bwrap sets no_new_privs before exec; AppArmor then only allows stacking transitions, so `px` to `sandboxai-bwrap-child` is refused. The Docker test could not show this (no AppArmor).

@@ -288,7 +288,7 @@ hooks for the host.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests; WSL2 untested on a real host; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
+| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested on a real host; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
@@ -355,7 +355,7 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** `srt` backend on macOS (36/36 escape tests) and Linux (29/29; WSL2 untested), `claude`, `bash` and
+**Working:** `srt` backend on macOS (36/36 escape tests) and Linux (29/29 on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested), `claude`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude, strict mode for the model API's server-side web tools,

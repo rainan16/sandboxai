@@ -4,7 +4,7 @@ Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 001
 
 ## Current goal: srt as the engine, Mac first, then Linux/WSL2
 1. Run Anthropic srt (`@anthropic-ai/sandbox-runtime`) on macOS with sandboxai as a wrapper. **Done.**
-2. Then Linux and WSL2 (srt Linux path). **Linux done (Docker-verified 2026-11-15); real WSL2 host not yet tested.**
+2. Then Linux and WSL2 (srt Linux path). **Linux done (2026-11-15: Docker, CI on Ubuntu 24.04 and 26.04); real WSL2 host not yet tested.**
 3. Later: native Windows (srt Windows backend, alpha).
 
 Mac milestone (reached 2026-11-14):
@@ -15,7 +15,7 @@ Mac milestone (reached 2026-11-14):
 - Strict mode available (off by default): model API server-side web tools blocked on request (G17, ADR 0012, 2026-11-14).
 
 ## Where things stand
-- Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend. `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` on every push/PR. Release builds linux arm64/amd64 tarballs too.
+- Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend. `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` on every push/PR: ubuntu-24.04 and ubuntu-26.04, 29/29 each (2026-11-15). Release builds linux arm64/amd64 tarballs too.
   - Preflight rows: kernel (WSL1 refused), arch (amd64/arm64: srt's seccomp filters), bubblewrap >= 0.5, `namespaces` (probe: bwrap, then bwrap -> shell -> seccomp helper like srt), socat, srt, Node, ripgrep. A missing seccomp helper blocks the run (srt would run without its Unix-socket filter).
   - srt's seccomp helper is pinned in srt's settings (`seccomp.applyPath`): the root-owned copy if installed, else the one in srt's npm package (found through the srt link, else `npm root -g`; must be srt 0.0.83).
   - Ubuntu 24.04+ (most WSL2): AppArmor restricts user namespaces. `doctor` names srt's documented fix (permanent sysctl in `/etc/sysctl.d/99-srt-userns.conf`, link to srt's README, cost stated: machine-wide); 25.04+ also need Ubuntu's `bwrap-userns-restrict` disabled (not in srt's README), same command. Our AppArmor policy (ADR 0014) did not work and is removed: bwrap's no_new_privs blocks any profile switch that would give srt's helper capabilities (ADR 0015). Open issue (not filed): srt helper without a nested userns. P9.
@@ -37,7 +37,7 @@ Mac milestone (reached 2026-11-14):
 - By design: agent settings are changed only on the host (settings.json read-only inside). Fullscreen TUI: on the host Claude Code turns it on via a rollout flag, which reads as off inside (nonessential traffic disabled), so the classic renderer is used and its last frame stays on screen after exit. Fix: `"tui": "fullscreen"` in host `~/.claude/settings.json`, or `CLAUDE_CODE_NO_FLICKER=1` on the host (passed through by the claude preset). Known limit: inside herdr the last frame still stays on screen (gaps F14).
 - `run bash` / `run zsh` (shell presets): rc files and history come from `~/.local/state/sandboxai/shell/` (rc read-only inside, edit on the host); real `~/.zshrc`/`~/.bashrc` stay hidden. Each run gets a private writable `TMPDIR` and a private `XDG_RUNTIME_DIR` for Unix sockets (both removed on exit; sockets only there, F17). `mktemp` without `-p` fails (gaps F16).
 - No token refresh by sandboxai: expired host login → run `claude` once outside the sandbox.
-- `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes, locally and in CI (Linux, every push/PR). Escape tests in CI: macOS, manual runs only (cost).
+- `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes, locally and in CI (Linux, every push/PR). Escape tests in CI: Linux (ubuntu-24.04, ubuntu-26.04) every push/PR; macOS manual runs only (cost), last 36/36 on `8695df3` (2026-11-15).
 - Code is srt-only: bwrap, wintoken, microvm, Linux socket bridge, `/r/NAME` proxy path, `--isolation`/`--backend` flags removed (backup `misc/removed-non-srt/`).
 - Git: pushed to https://github.com/rainan16/sandboxai (private, `main`, 2026-11-14). Repo review 2026-11-14 done (validation, signals, cleanups) and strict mode added; details in `log.md`.
 - Releases: `make release RELEASE=X.Y.Z[-alpha.N]` (Mac: check, escape tests, README version bump, commit, tag, push) → tag `v*` → `.github/workflows/release.yml` (Linux only: `make check`, cross-compiled darwin arm64/amd64 tarballs + `checksums.txt`, `-` in tag = pre-release). Pre-releases `v0.1.0-alpha.1`, `v0.1.0-alpha.2`, `v0.1.0-alpha.3` (2026-11-15; alpha.3 = local ports + proxy token, end to end verified). Binaries unsigned. Escape tests run on a Mac before tagging, not in the workflow.
