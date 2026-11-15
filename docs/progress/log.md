@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-15 — AppArmor policy fails in CI on 24.04, 25.04, 26.04 (P9)
+- 24.04 (no Ubuntu bwrap profile), our policy loaded: `bwrap: execvp true: Operation not permitted`. bwrap sets no_new_privs before exec; AppArmor then only allows stacking transitions, so `px` to `sandboxai-bwrap-child` is refused. The Docker test could not show this (no AppArmor).
+- Experiment on ubuntu-26.04 (branch `exp/p9-bwrap-profile`): Ubuntu's `local/` hooks sending the helper to our profile: exec EPERM (same cause); `priority=1` profile flag: parser 5.0.2 rejects it; baseline: helper `setgroups` EPERM, nested bwrap denied (`unpriv_bwrap` blocks `sys_admin`) on stock 26.04 too.
+- Result: no AppArmor policy can give srt's helper the capabilities for its nested userns without giving them to anything bwrap starts. Direction pending (gaps P9).
+
 ## 2026-11-15 — CI: Ubuntu's bwrap profile confirmed on 25.04 and 26.04; Linux jobs pinned
 - First CI run with the policy: `ubuntu-latest` is 26.04 now (bwrap 0.11.1), so `escape-linux` hit the same conflict as the VMs and 24.04 was untested. All three: bwrap runs under Ubuntu's `bwrap-userns-restrict`, srt's helper inside it fails (`write /proc/self/setgroups: Permission denied`), `--apparmor-install` refuses (another profile names `/usr/bin/bwrap`). The VM job itself works (image check, boot, cloud-init, guest script).
 - CI: `escape-linux` matrix ubuntu-24.04 (required) + ubuntu-26.04 (`continue-on-error` until P9's fix); `escape-ubuntu-vm` only 25.04. P9 Med -> High.
