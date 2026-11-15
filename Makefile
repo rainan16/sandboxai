@@ -33,8 +33,9 @@ release:
 	$(MAKE) check
 	$(MAKE) build VERSION=$(RELEASE)
 	./bin/sandboxai doctor --test
+	@test -z "$$(git status --porcelain)" || { echo "make check changed files; review and commit them first"; exit 1; }
 	prev=$$(git describe --tags --abbrev=0 | sed 's/^v//; s/\./\\./g'); \
 	sed -i.bak "s/$$prev/$(RELEASE)/g" README.md && rm README.md.bak
 	git commit -qam "release v$(RELEASE)"
 	git tag -a v$(RELEASE) -m v$(RELEASE)
-	git push origin main v$(RELEASE)
+	git push --atomic origin main v$(RELEASE)
