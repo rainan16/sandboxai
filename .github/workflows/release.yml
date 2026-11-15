@@ -19,6 +19,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # The README pins the release it installs; `make release` bumps it.
+      - name: README names this release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for want in "releases/tag/$GITHUB_REF_NAME)" "sandboxai_${version}_darwin_arm64.tar.gz"; do
+            grep -qF "$want" README.md || { echo "::error::README.md lacks '$want'; tag with make release RELEASE=$version"; exit 1; }
+          done
       - run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
       - run: make check
       - name: Build darwin binaries

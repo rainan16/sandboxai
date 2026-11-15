@@ -24,7 +24,7 @@ check: fmt lint vet test
 clean:
 	rm -rf bin
 
-# make release RELEASE=0.1.0-alpha.2 (on a Mac): escape tests, README version, tag, push.
+# make release RELEASE=X.Y.Z[-alpha.N] (on a Mac): escape tests, README version, tag, push.
 # The release workflow builds and publishes on Linux.
 release:
 	@case "$(RELEASE)" in ""|v*) echo "usage: make release RELEASE=X.Y.Z[-alpha.N]"; exit 1;; esac
