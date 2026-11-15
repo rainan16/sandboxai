@@ -107,7 +107,7 @@ func TestSandboxEnvDropsSecrets(t *testing.T) {
 	}
 }
 
-// Linux: srt runs the seccomp helper the AppArmor profile names.
+// Linux: srt runs the seccomp helper sandboxai found and version-checked.
 func TestSrtSettingsSeccompHelper(t *testing.T) {
 	pol := policy.Default("/work")
 	if set := (srt{linux: true}).settings(&Session{Policy: pol}, ""); set.Seccomp != nil {

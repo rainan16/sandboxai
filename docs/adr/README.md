@@ -17,4 +17,5 @@ Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Sup
 | 0011 | Tell agents about the sandbox through their presets | Accepted | 2026-11-14 |
 | 0012 | Strict mode blocks the model API's server-side web tools (default off) | Accepted | 2026-11-14 |
 | 0013 | Local ports opt-in (srt `allowLocalBinding`), off in strict mode | Accepted | 2026-11-15 |
-| 0014 | AppArmor policy for srt on Ubuntu 24.04+, not the machine-wide sysctl | Accepted (not yet run on a host) | 2026-11-15 |
+| 0014 | AppArmor policy for srt on Ubuntu 24.04+, not the machine-wide sysctl | Superseded by 0015 (does not work: bwrap's no_new_privs) | 2026-11-15 |
+| 0015 | Ubuntu 24.04+: srt's documented sysctl, no AppArmor policy of our own | Accepted | 2026-11-15 |

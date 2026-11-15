@@ -91,7 +91,6 @@ Usage:
   sandboxai allow [rm] local-ports           listen on local ports (dev servers), connect to localhost
   sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts, no local ports
   sandboxai doctor [--test]     check the host; --test also runs escape tests
-  sandboxai doctor --apparmor-install       Ubuntu 24.04+: script for user namespaces (| sudo sh)
   sandboxai version
 
 Run flags (before the command; anything after it goes to the command,
@@ -528,19 +527,10 @@ func validateAllow(kind, v string) error {
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	test := fs.Bool("test", false, "run escape tests")
-	install := fs.Bool("apparmor-install", false, "print a root script that installs sandboxai's AppArmor policy (Ubuntu 24.04+)")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
 	}
 	p := platform.Detect()
-	if *install {
-		out, err := backend.AppArmorInstall(p)
-		if err != nil {
-			return fail(err)
-		}
-		fmt.Print(out)
-		return 0
-	}
 	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
 
 	fmt.Println("requirements")

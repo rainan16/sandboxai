@@ -23,7 +23,7 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 - Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
 - Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
 - Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`). Linux: refused (srt's own localhost per sandbox).
-- Ubuntu 24.04+ (0014): `doctor --apparmor-install` root script, not the machine-wide sysctl: root-owned, sha256-checked copy of srt's helper; bwrap and helper get userns, whatever they start is confined. Bump `SeccompHelperSHA256` with `SrtVersion`.
+- Ubuntu 24.04+ (0015, supersedes 0014): no AppArmor policy works (bwrap's no_new_privs blocks any profile switch that would give srt's helper capabilities); `doctor` names srt's documented fix, the permanent sysctl in `/etc/sysctl.d/`, with its cost and a link to srt's README (not a sandboxai issue).
 - Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent the sandbox note, `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` pointer if the binary is readable inside), via `Agent.Instruct`; Claude: `--append-system-prompt`; shells and `-- CMD`: none (0011).
 
 ## Layout
@@ -40,11 +40,10 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 ## Commands
 ```bash
 make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
-gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push (`escape-linux` on ubuntu-24.04 and -26.04 runners; 25.04 in a QEMU VM, `escape-ubuntu-vm`)
+gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push (`escape-linux` on ubuntu-24.04 and -26.04 runners, userns restriction off as srt documents)
 make build                # -> bin/sandboxai
 make release RELEASE=X.Y.Z[-alpha.N]   # on a Mac, clean main: check + escape tests, README version bump, tag, push; workflow builds on Linux
 ./bin/sandboxai doctor --test
-./bin/sandboxai doctor --apparmor-install   # Linux, Ubuntu 24.04+: root script (| sudo sh): userns for bwrap + root copy of srt's helper; children confined
 ./bin/sandboxai run --dry-run --secret anthropic --allow-net example.com -- env   # flags before the command
 ./bin/sandboxai run claude -p "hi"
 ./bin/sandboxai allow net gitlab.com   # saved allowance; test with HOME=<scratch> to keep the real config clean

@@ -1,6 +1,6 @@
 # ADR 0014: AppArmor policy for srt on Ubuntu 24.04+, not the machine-wide sysctl
 
-Status: Accepted — 2026-11-15; **does not work (CI 2026-11-15: bwrap's no_new_privs blocks the profile switch), to be superseded, see gaps P9** (CI: `escape-linux` on ubuntu-24.04 and ubuntu-26.04 runners, `escape-ubuntu-vm` for 25.04). Reviewed 2026-11-15: kept, with one open conflict on 25.04+ (below).
+Status: **Superseded by ADR 0015** — 2026-11-15. Does not work: bubblewrap sets no_new_privs, so AppArmor refuses the switch to our child profile (CI, 24.04: `bwrap: execvp true: Operation not permitted`). Kept for the record; the code is removed.
 
 ## Context
 Ubuntu 24.04+ (and most WSL2 installs) set `kernel.apparmor_restrict_unprivileged_userns=1`: a new user namespace gets no capabilities. srt needs them twice: bubblewrap builds the sandbox in one, srt's seccomp helper (`apply-seccomp`) makes a nested one. srt's README offers the sysctl (off for every program on the machine) or an AppArmor profile for "the relevant binaries". The restriction blocks a common step in kernel exploits, so turning it off machine-wide trades away a host protection for the sandbox.

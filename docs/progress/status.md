@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports), 0014 (AppArmor policy).
+Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports), 0015 (Ubuntu userns: srt's sysctl; supersedes 0014).
 
 ## Current goal: srt as the engine, Mac first, then Linux/WSL2
 1. Run Anthropic srt (`@anthropic-ai/sandbox-runtime`) on macOS with sandboxai as a wrapper. **Done.**
@@ -18,10 +18,10 @@ Mac milestone (reached 2026-11-14):
 - Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend. `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` on every push/PR. Release builds linux arm64/amd64 tarballs too.
   - Preflight rows: kernel (WSL1 refused), arch (amd64/arm64: srt's seccomp filters), bubblewrap >= 0.5, `namespaces` (probe: bwrap, then bwrap -> shell -> seccomp helper like srt), socat, srt, Node, ripgrep. A missing seccomp helper blocks the run (srt would run without its Unix-socket filter).
   - srt's seccomp helper is pinned in srt's settings (`seccomp.applyPath`): the root-owned copy if installed, else the one in srt's npm package (found through the srt link, else `npm root -g`; must be srt 0.0.83).
-  - Ubuntu 24.04+ (most WSL2): AppArmor restricts user namespaces. `sandboxai doctor --apparmor-install | sudo sh` copies the helper to root-owned `/usr/local/libexec/sandboxai/srt-0.0.83/` (sha256 pinned: `backend.SeccompHelperSHA256`) and loads `/etc/apparmor.d/sandboxai`: four profiles, bwrap and the helper may use namespaces and capabilities, what they start may not. The machine-wide sysctl stays the fallback. **Not yet passed anywhere.** CI `escape-linux` runs on ubuntu-24.04 (no bwrap profile shipped) and ubuntu-26.04; `escape-ubuntu-vm` on 25.04. **25.04+ ship Ubuntu's `bwrap-userns-restrict`, the install refuses there (confirmed in CI 2026-11-15; 26.04 is the current LTS and `ubuntu-latest`).** **CI 2026-11-15: the policy fails on 24.04 too (no_new_privs blocks the profile switch); no AppArmor-only fix found. Direction pending (gaps P9).** P9.
+  - Ubuntu 24.04+ (most WSL2): AppArmor restricts user namespaces. `doctor` names srt's documented fix (permanent sysctl in `/etc/sysctl.d/99-srt-userns.conf`, link to srt's README, cost stated: machine-wide). Our AppArmor policy (ADR 0014) did not work and is removed: bwrap's no_new_privs blocks any profile switch that would give srt's helper capabilities (ADR 0015). Upstream srt issue to file. P9.
   - WSL2: `/mnt`, `/run/WSL` and all drive mounts (from `/proc/mounts`) hidden by default policy; drives, `/mnt` and Windows profiles refused as workdir/grant; detected by kernel name or interop markers. Not yet run on a real WSL2 host (P2).
   - Differences from macOS: local ports refused (srt ignores `allowLocalBinding`, P6; `allow local-ports` refuses, `doctor` FAILs on a saved one); all Unix sockets blocked by seccomp; hidden home is a writable tmpfs, writes discarded on exit (P7). The sandbox note has a Linux variant that says so.
-- Toolchain: srt **0.0.83** pinned (with it the seccomp helper hashes, `backend.SeccompHelperSHA256`; a test fails when they no longer match the installed srt) (`npm i -g @anthropic-ai/sandbox-runtime@0.0.83`). Mac: ripgrep 15.2.0, Node 24.10, Go 1.26.4. Linux: bubblewrap >= 0.5, socat. Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → doctor warns, never blocks).
+- Toolchain: srt **0.0.83** pinned (`npm i -g @anthropic-ai/sandbox-runtime@0.0.83`). Mac: ripgrep 15.2.0, Node 24.10, Go 1.26.4. Linux: bubblewrap >= 0.5, socat. Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → doctor warns, never blocks).
 - `srt` backend (macOS default): scrubbed env (W1), key route via parentProxy (W2), credential deny list (W3), generated settings (W4), preflight (W7), `doctor --test` (W11).
 - Key route under srt uses the fake host `http://NAME.sandboxai.internal` (loopback URLs cannot go through srt's parentProxy).
 - CLI: `sandboxai run [flags]` without a command runs `claude`; bare `sandboxai` prints usage. Run flags go before the command, everything after it is passed to the command (`run --dry-run claude`, not `run claude --dry-run`).
@@ -46,7 +46,7 @@ Mac milestone (reached 2026-11-14):
 ## Next steps (in order)
 0. **When the repo goes public: do gaps P5 first** (version-free README release links, drop the README bump from `make release` and its check from `release.yml`). CI fails on public until done; provenance and free macOS runs start then.
 1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
-2. Keep CI green: `make check` and the Linux escape tests (`escape-linux`, AppArmor policy installed) per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps. **P9: make the install work next to Ubuntu's bwrap profile (25.04+, 26.04 LTS); 24.04 job must pass.** srt bump: update `SrtVersion`, `SeccompHelperSHA256`, the CI npm lines.
+2. Keep CI green: `make check` and the Linux escape tests (`escape-linux` on ubuntu-24.04 and -26.04, userns restriction off as srt documents) per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps. **P9: file the srt upstream issue (helper without a nested userns).** srt bump: update `SrtVersion` and the CI npm lines.
 3. Presets: codex, opencode (incl. `Instruct` for the sandbox note; check their providers' server-side tools for strict mode, G17).
 4. WSL2: run `sandboxai doctor --test` on a real WSL2 host (Linux backend done; P2). Then README Linux Quick Start polish.
 5. Later: native Windows on srt (alpha, P1).

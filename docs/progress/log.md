@@ -1,5 +1,11 @@
 # Progress log
 
+## 2026-11-15 — Ubuntu 24.04+: srt's documented sysctl, AppArmor policy removed (ADR 0015, P9)
+- Decision (user): option 1. `doctor`'s `namespaces` fix under Ubuntu's restriction: srt's documented fix, permanent (`echo kernel.apparmor_restrict_unprivileged_userns=0 | sudo tee /etc/sysctl.d/99-srt-userns.conf && sudo sysctl --system`), with its cost (machine-wide, as on Debian/Fedora) and a link to srt's README, so it reads as an srt requirement, not a sandboxai one.
+- Removed: `doctor --apparmor-install`, `apparmor.go` (profiles, install script), `RootHelper`, `SeccompHelperSHA256`, `owner_*.go`. Kept (`userns.go`): helper from the pinned srt package pinned in srt's settings, missing helper blocks the run.
+- CI: `escape-linux` on ubuntu-24.04 and ubuntu-26.04 asserts the restriction is on, that `doctor` fails and names the fix, runs that exact fix, then the escape tests. `escape-ubuntu-vm` and its script removed (25.04 EOL, same as 26.04). Experiment branch `exp/p9-bwrap-profile` deleted.
+- ADR 0014 superseded by 0015. Open: srt upstream issue (helper without a nested userns).
+
 ## 2026-11-15 — AppArmor policy fails in CI on 24.04, 25.04, 26.04 (P9)
 - 24.04 (no Ubuntu bwrap profile), our policy loaded: `bwrap: execvp true: Operation not permitted`. bwrap sets no_new_privs before exec; AppArmor then only allows stacking transitions, so `px` to `sandboxai-bwrap-child` is refused. The Docker test could not show this (no AppArmor).
 - Experiment on ubuntu-26.04 (branch `exp/p9-bwrap-profile`): Ubuntu's `local/` hooks sending the helper to our profile: exec EPERM (same cause); `priority=1` profile flag: parser 5.0.2 rejects it; baseline: helper `setgroups` EPERM, nested bwrap denied (`unpriv_bwrap` blocks `sys_admin`) on stock 26.04 too.

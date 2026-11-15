@@ -20,15 +20,6 @@ import (
 // change the sandbox, so we pin it and refuse anything else.
 const SrtVersion = "0.0.83"
 
-// SeccompHelperSHA256: srt's apply-seccomp per CPU in the SrtVersion npm
-// package. The AppArmor install gives that binary user namespaces, so it
-// copies only a file with this hash (a user-writable npm folder could hold
-// another). Update with SrtVersion: sha256sum vendor/seccomp/*/apply-seccomp.
-var SeccompHelperSHA256 = map[string]string{
-	"arm64": "4fee55ac7f22dd023ba1674ff1c3fa1b502ef8121800a78ae1bc9c515091ab17",
-	"amd64": "7effeb0f2d94f7b8bbb8d25a9b21fe77416e5f5c7e408cefea5a07f7560ca24a", // npm dir x64
-}
-
 // srt: the backend on macOS, Linux and WSL2. Runs the command under
 // Anthropic's sandbox-runtime (`srt`), which builds the sandbox (Seatbelt on
 // macOS; bubblewrap, a network namespace and seccomp on Linux) and its own
@@ -154,10 +145,6 @@ func linuxRequirements(p platform.Info, haveSrt bool) []Requirement {
 			userns = Requirement{Name: "namespaces", Problem: msg}
 		} else {
 			userns.OK = true
-			if appArmorRestricts() {
-				// Allowed for bwrap and the helper; by our profile or another way.
-				userns.Have += " for bubblewrap and srt (AppArmor restriction on)"
-			}
 		}
 	}
 
@@ -185,9 +172,7 @@ var userNamespaces = sync.OnceValue(func() string {
 		return err.Error() + ": without it srt runs with no Unix-socket filter (reinstall: npm i -g " + srtPackage + "@" + SrtVersion + ")"
 	} else {
 		// As srt runs it: bwrap starts a shell, the shell starts the helper
-		// with nested user namespaces refused (srt's default). Under
-		// sandboxai's AppArmor policy that is the bwrap -> child -> helper
-		// chain, not the helper on its own.
+		// with nested user namespaces refused (srt's default).
 		out, err := exec.Command("bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
 			"--unshare-user", "--unshare-pid", "--unshare-net", "--die-with-parent",
 			"sh", "-c", `SRT_ALLOW_NESTED_USERNS=0 exec "$0" true`, helper).CombinedOutput()
@@ -228,7 +213,7 @@ type srtSettings struct {
 	// /dev/ttys*). Without it a TUI like Claude Code cannot read cursor keys.
 	AllowPty bool `json:"allowPty"`
 	// Seccomp (Linux): the apply-seccomp binary srt runs, pinned to the one
-	// the AppArmor profile names (apparmor.go).
+	// in the srt package sandboxai checked (userns.go).
 	Seccomp *srtSeccomp `json:"seccomp,omitempty"`
 }
 
