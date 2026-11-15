@@ -12,11 +12,22 @@ import (
 	"github.com/rainan16/sandboxai/internal/platform"
 )
 
-// stubOpenCodeStored fakes the host's `opencode auth list`.
+// stubOpenCodeStored fakes the host's `opencode auth list`, with a stand-in
+// `opencode` first on PATH: the preset asks only when it finds a binary, and
+// CI has no OpenCode installed.
 func stubOpenCodeStored(t *testing.T, keys map[string]bool) {
+	fakeOpenCodeOnPath(t)
 	old := openCodeStored
 	openCodeStored = func(string) map[string]bool { return keys }
 	t.Cleanup(func() { openCodeStored = old })
+}
+
+func fakeOpenCodeOnPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 func openCodeConfig(t *testing.T, p Policy) map[string]any {
@@ -71,6 +82,7 @@ func TestOpenCodeAgentNoKeys(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	// `opencode auth list` failed (nil): asked once, not per provider.
+	fakeOpenCodeOnPath(t)
 	calls := 0
 	old := openCodeStored
 	openCodeStored = func(string) map[string]bool { calls++; return nil }
