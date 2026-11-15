@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -134,11 +135,18 @@ func TestStrictAndWebSearch(t *testing.T) {
 	if c := load(); c.Strict || c.AllowWebSearch {
 		t.Errorf("after off: %+v", c)
 	}
-	if cmdAllow([]string{"local-ports"}) != 0 || !load().AllowLocalPorts {
-		t.Error("allow local-ports not saved")
-	}
-	if cmdAllow([]string{"rm", "local-ports"}) != 0 || load().AllowLocalPorts {
-		t.Error("allow rm local-ports not saved")
+	if runtime.GOOS == "linux" {
+		// Refused on Linux: saved, it would make every run refuse (gap P6).
+		if cmdAllow([]string{"local-ports"}) == 0 || load().AllowLocalPorts {
+			t.Error("allow local-ports: not refused on Linux")
+		}
+	} else {
+		if cmdAllow([]string{"local-ports"}) != 0 || !load().AllowLocalPorts {
+			t.Error("allow local-ports not saved")
+		}
+		if cmdAllow([]string{"rm", "local-ports"}) != 0 || load().AllowLocalPorts {
+			t.Error("allow rm local-ports not saved")
+		}
 	}
 	if cmdStrict([]string{"maybe"}) == 0 {
 		t.Error("strict maybe: exit code 0")
