@@ -1,5 +1,10 @@
 # Progress log
 
+## 2026-11-15 — v0.1.0-alpha.3 (local ports)
+- `make release`: check, 36/36 escape tests, README bump, atomic push of `main` + tag. Release commit now conventional (`chore(release): vX`); commits follow Conventional Commits from here on.
+- CI and release workflow green; pre-release with both tarballs + `checksums.txt`.
+- Verified: checksums OK, arm64 binary reports `0.1.0-alpha.3`, packed README names alpha.3.
+
 ## 2026-11-15 — local ports (F27)
 - User report: Claude in the sandbox could not start a Go dev server (`bind: operation not permitted`) and had no allowance to point to.
 - New opt-in `sandboxai allow [rm] local-ports` / `--allow-local-ports` → srt `allowLocalBinding` (macOS: bind/accept on any local port, connect to localhost on any port). Default off; run banner says when it is on.
