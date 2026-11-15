@@ -11,6 +11,7 @@ Risk compared with a local fetch: no access to the LAN, no exposure of the user'
 - New setting, **strict mode**, **off by default** (user decision). `sandboxai strict on|off` (user config `strict`), `--strict` for one run, `strict` in a policy file. The saved config and flags can only turn it on.
 - In strict mode our proxy reads the body of POST requests on model API routes (plain HTTP to us, so no TLS interception is needed, ADR 0007) and refuses a request with 403 that uses web search, web fetch or the MCP connector. MCP server routes (JSON-RPC) are not inspected.
 - `sandboxai allow web-search` (`allow_web_search`, `--allow-web-search`) re-enables web search in strict mode. Web fetch and the MCP connector stay blocked: they reach any URL the agent names, like a local download.
+- 2026-11-15: strict mode also turns off local ports (`allow local-ports`, F27, ADR 0013), even when allowed: srt's `allowLocalBinding` opens every service on the host's localhost. Enforced in `Policy.LocalPorts`, which the srt backend and the sandbox note use.
 - Fail closed: the agent can send raw API requests itself (it has the route URL), so a JSON body that is not one clean object, has duplicate keys or a malformed `tools` list is refused, and so is a compressed body. Non-JSON bodies (file uploads) pass; they cannot carry tools.
 - The refusal uses the provider's error shape (`permission_error`) plus `X-Proxy-Error`, and the sandbox note says strict mode is on, so the agent reports the block instead of working around it.
 - Without strict mode nothing changes.

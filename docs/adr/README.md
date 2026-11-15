@@ -16,3 +16,4 @@ Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Sup
 | 0010 | srt as the OS-level engine, unbundled for now | Accepted | 2026-11-14 |
 | 0011 | Tell agents about the sandbox through their presets | Accepted | 2026-11-14 |
 | 0012 | Strict mode blocks the model API's server-side web tools (default off) | Accepted | 2026-11-14 |
+| 0013 | Local ports opt-in (srt `allowLocalBinding`), off in strict mode | Accepted | 2026-11-15 |

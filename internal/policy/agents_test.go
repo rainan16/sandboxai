@@ -159,6 +159,19 @@ func TestSandboxNoteStrict(t *testing.T) {
 	if !strings.Contains(n, "web search, web fetch") || !strings.Contains(n, "sandboxai allow web-search") {
 		t.Errorf("strict note: %s", n)
 	}
+	if n := SandboxNote(Grants{Workdir: "/work"}); !strings.Contains(n, "sandboxai allow local-ports") || !strings.Contains(n, "only your HTTP(S)_PROXY") {
+		t.Error("note does not say how to allow local ports")
+	}
+	if n := SandboxNote(Grants{Workdir: "/work", AllowLocalPorts: true}); strings.Contains(n, "allow local-ports") || !strings.Contains(n, "You may listen") {
+		t.Errorf("local ports note: %s", n)
+	}
+	if n := SandboxNote(Grants{Workdir: "/work", Strict: true}); !strings.Contains(n, "strict mode blocks them") || !strings.Contains(n, "sandboxai strict off") || !strings.Contains(n, "allow local ports") {
+		t.Errorf("strict local ports note: %s", n)
+	}
+	// Already allowed: strict mode is the only thing to change.
+	if n := SandboxNote(Grants{Workdir: "/work", Strict: true, AllowLocalPorts: true}); strings.Contains(n, "You may listen") || strings.Contains(n, "allow local ports") || !strings.Contains(n, "sandboxai strict off") {
+		t.Errorf("strict note with local ports allowed: %s", n)
+	}
 	n = SandboxNote(Grants{Workdir: "/work", Strict: true, WebSearch: true})
 	if strings.Contains(n, "web search, web fetch") || strings.Contains(n, "allow web-search") {
 		t.Errorf("strict note with web search allowed: %s", n)

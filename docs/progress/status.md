@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode).
+Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports).
 
 ## Current goal: srt as the engine, Mac first
 1. Run Anthropic srt (`@anthropic-ai/sandbox-runtime`) on macOS with sandboxai as a wrapper. **Done.**
@@ -10,7 +10,7 @@ Last updated: 2026-11-15. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 001
 Mac milestone (reached 2026-11-14):
 - `sandboxai doctor` passes;
 - `sandboxai run claude` starts Claude Code under srt: workdir writable, ~/.ssh unreadable, no secrets in env, real API key never in the sandbox, unknown domain denied;
-- `sandboxai doctor --test`: 28/28 escape tests pass on the host (verified 2026-11-14).
+- `sandboxai doctor --test`: 36/36 escape tests pass on the host (verified 2026-11-15).
 - Home directory hidden from reads except workdir + granted paths (G1, 2026-11-14).
 - Strict mode available (off by default): model API server-side web tools blocked on request (G17, ADR 0012, 2026-11-14).
 
@@ -19,9 +19,10 @@ Mac milestone (reached 2026-11-14):
 - `srt` backend (macOS default): scrubbed env (W1), key route via parentProxy (W2), credential deny list (W3), generated settings (W4), preflight (W7), `doctor --test` (W11).
 - Key route under srt uses the fake host `http://NAME.sandboxai.internal` (loopback URLs cannot go through srt's parentProxy).
 - CLI: `sandboxai run [flags]` without a command runs `claude`; bare `sandboxai` prints usage. Run flags go before the command, everything after it is passed to the command (`run --dry-run claude`, not `run claude --dry-run`).
-- Saved allowances: `~/.config/sandboxai/config.json` (allow_net/read/write, env, allow_web_search, strict), loaded on every run, edited with `sandboxai allow [rm] net|read|write|env VALUE...` / `allow list`. Only adds access. Agent can't read/write it (Deny list).
+- Saved allowances: `~/.config/sandboxai/config.json` (allow_net/read/write, env, allow_web_search, allow_local_ports, strict), loaded on every run, edited with `sandboxai allow [rm] net|read|write|env VALUE...` / `allow list`. Only adds access. Agent can't read/write it (Deny list).
 - One check for flags, saved config and `--policy` files (`Policy.Validate`): domains `example.com` / `*.example.com` (`*gitlab.*` rejected); workdir and paths absolute and not `/`, `$HOME` or a parent of it (starting from `~` is refused, it would make home writable); env names and `set_env` keys that look like secrets (`*_TOKEN`, `*_KEY`, …) rejected (hard block, no override), use `--secret`. A policy file cannot drop `deny`, `deny_write` or `hide_read`.
 - Strict mode (ADR 0012, off by default): `sandboxai strict on|off` / `--strict`; the proxy refuses model API requests that use server-side web search, web fetch or the MCP connector, which bypass the host allow list (G17). `sandboxai allow web-search` / `--allow-web-search` re-enables search.
+- Local ports (F27, off by default): `sandboxai allow local-ports` / `--allow-local-ports` sets srt `allowLocalBinding`: dev servers can listen and the host can open them; the agent can then also connect to any localhost port (host services). Strict mode turns it off even when allowed (`Policy.LocalPorts`, ADR 0013). The sandbox note tells the agent which case applies. Other hosts stay blocked. Remaining risk with it on: G18.
 - Signals: Ctrl-C goes to the sandboxed command (sandboxai ignores it while the command runs); SIGTERM/SIGHUP stop srt gracefully and remove the per-run dirs. `--dry-run` reads no secret.
 - Blocked hosts and folders read as policy, not outages: `policy.SandboxNote` (agent-neutral: allowed hosts, writable and read-only folders, what a block looks like (403 / `EPERM`), `sandboxai allow net HOST` / `allow read|write PATH`), delivered per preset via `Agent.Instruct` (ADR 0011). Claude: `--append-system-prompt` (not for `claude` subcommands). OpenCode: with its preset. Shells and `-- CMD`: none, so Node `fetch` there still reports a block as `fetch failed` / `ENOTFOUND` (it drops the 403 and reason; no network-level fix without TLS interception). Allow-list changes need a restart. Our proxy answers denials and internal addresses with 403 `blocked by sandbox policy` + `X-Proxy-Error: blocked-by-sandboxai-policy` (internal address was 502).
 - `doctor`: checklist per requirement (ok/FAIL, version found, fix), Claude version + auth mode (API key or login), settings-secret warnings, saved-allowance count, strict mode on/off, ends with `ready` / `not ready` (exit 1).

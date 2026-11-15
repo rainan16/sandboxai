@@ -83,7 +83,8 @@ Usage:
   sandboxai allow net|read|write|env VALUE...    save, used by every run
   sandboxai allow rm net|read|write|env VALUE... remove
   sandboxai allow [rm] web-search            server-side web search in strict mode
-  sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts
+  sandboxai allow [rm] local-ports           listen on local ports (dev servers), connect to localhost
+  sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts, no local ports
   sandboxai doctor [--test]     check the host; --test also runs escape tests
   sandboxai version
 
@@ -96,6 +97,7 @@ e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   --env NAME            pass a non-secret environment variable through (repeatable)
   --strict              strict mode for this run: block the model API's own web tools
   --allow-web-search    in strict mode, still allow the model API's web search
+  --allow-local-ports   listen on local ports (dev servers) and connect to localhost (off in strict mode)
   --policy FILE         JSON policy file (flags are added on top)
   --dry-run             print what would run, do not execute
   -v                    log every proxied request
@@ -120,6 +122,7 @@ func cmdRun(args []string) int {
 	verbose := fs.Bool("v", false, "verbose proxy log")
 	strict := fs.Bool("strict", false, "strict mode")
 	webSearch := fs.Bool("allow-web-search", false, "server-side web search in strict mode")
+	localPorts := fs.Bool("allow-local-ports", false, "listen on and connect to local ports")
 	var reads, writes, nets, secrets, envs multi
 	fs.Var(&reads, "allow-read", "extra readable path")
 	fs.Var(&writes, "allow-write", "extra writable path")
@@ -160,6 +163,7 @@ func cmdRun(args []string) int {
 	pol.Env = append(pol.Env, envs...)
 	pol.Strict = pol.Strict || *strict
 	pol.AllowWebSearch = pol.AllowWebSearch || *webSearch
+	pol.AllowLocalPorts = pol.AllowLocalPorts || *localPorts
 	// Flags and saved entries get the same checks as a policy file.
 	if err := pol.Validate(); err != nil {
 		return fail(err)
@@ -189,6 +193,12 @@ func cmdRun(args []string) int {
 	}
 	if pol.Strict {
 		fmt.Fprintf(os.Stderr, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
+	}
+	switch {
+	case pol.LocalPorts():
+		fmt.Fprintln(os.Stderr, "sandboxai: local ports allowed (agent can listen and reach any localhost service; a server bound to 0.0.0.0 is reachable from your network)")
+	case pol.AllowLocalPorts:
+		fmt.Fprintln(os.Stderr, "sandboxai: local ports allowed but off in strict mode")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -270,6 +280,9 @@ func cmdAllow(args []string) int {
 		if cfg.AllowWebSearch {
 			fmt.Println("  web-search")
 		}
+		if cfg.AllowLocalPorts {
+			fmt.Println("  local-ports")
+		}
 		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
 		return 0
 	}
@@ -277,24 +290,31 @@ func cmdAllow(args []string) int {
 	if remove {
 		args = args[1:]
 	}
-	if len(args) == 1 && args[0] == "web-search" {
-		if cfg.AllowWebSearch == !remove {
-			fmt.Printf("web-search already %s\n", map[bool]string{true: "allowed", false: "not allowed"}[!remove])
+	if len(args) == 1 && (args[0] == "web-search" || args[0] == "local-ports") {
+		name, flag, note := args[0], &cfg.AllowWebSearch, " (takes effect in strict mode)"
+		if name == "local-ports" {
+			flag, note = &cfg.AllowLocalPorts, " (the agent can also reach any service on localhost; off in strict mode)"
+			if cfg.Strict {
+				note = " (no effect now: strict mode is on and keeps local ports off; `sandboxai strict off` to use it)"
+			}
+		}
+		if *flag == !remove {
+			fmt.Printf("%s already %s\n", name, map[bool]string{true: "allowed", false: "not allowed"}[!remove])
 			return 0
 		}
-		cfg.AllowWebSearch = !remove
+		*flag = !remove
 		if err := cfg.Save(path); err != nil {
 			return fail(err)
 		}
 		if remove {
-			fmt.Println("removed web-search")
+			fmt.Println("removed " + name)
 		} else {
-			fmt.Println("added web-search (takes effect in strict mode)")
+			fmt.Println("added " + name + note)
 		}
 		return 0
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env VALUE... | sandboxai allow [rm] web-search")
+		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env VALUE... | sandboxai allow [rm] web-search|local-ports")
 		return 2
 	}
 	kind, values := args[0], args[1:]
@@ -362,9 +382,9 @@ func cmdStrict(args []string) int {
 // strictSummary says what strict mode blocks.
 func strictSummary(webSearch bool) string {
 	if webSearch {
-		return "model API web fetch and MCP connector blocked; web search allowed"
+		return "model API web fetch, MCP connector and local ports blocked; web search allowed"
 	}
-	return "model API web search, web fetch and MCP connector blocked; `sandboxai allow web-search` re-enables search"
+	return "model API web search, web fetch, MCP connector and local ports blocked; `sandboxai allow web-search` re-enables search"
 }
 
 func onOff(b bool) string {
@@ -441,6 +461,12 @@ func cmdDoctor(args []string) int {
 				doctorLine("info", "strict", "on: "+strictSummary(cfg.AllowWebSearch))
 			} else {
 				doctorLine("info", "strict", "off (`sandboxai strict on`: web content only from allowed hosts)")
+			}
+			switch {
+			case policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
+				doctorLine("warn", "ports", "local ports allowed in every run: the agent can reach any localhost service (`sandboxai allow rm local-ports`)")
+			case cfg.AllowLocalPorts:
+				doctorLine("info", "ports", "local ports allowed but off in strict mode")
 			}
 		}
 	}

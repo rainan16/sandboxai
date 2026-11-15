@@ -52,7 +52,7 @@ func NoHeaders(policy.Route) (map[string]string, error) { return nil, nil }
 
 // Start prepares a session. headers is HostHeaders, or NoHeaders for a dry run. The returned cleanup must be called after the run.
 // Our proxy listens on a host loopback port and is srt's parentProxy: srt sets
-// the proxy variables inside and forwards to us. Routes use a fake host so the
+// the proxy variables inside and forwards to us with the per-run token. Routes use a fake host so the
 // request goes through srt's proxy.
 func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Logger, headers func(policy.Route) (map[string]string, error)) (*backend.Session, func(), error) {
 	s := &backend.Session{Policy: pol, Argv: argv, Env: setEnv(pol)}
@@ -67,7 +67,7 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 	if err != nil {
 		return nil, nil, err
 	}
-	s.ProxyTCP = l.Addr().String()
+	s.ProxyTCP, s.ProxyToken = l.Addr().String(), srv.Token()
 
 	pctx, cancel := context.WithCancel(ctx)
 	go srv.Serve(pctx, l)

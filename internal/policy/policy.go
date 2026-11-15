@@ -45,6 +45,12 @@ type Policy struct {
 	// AllowWebSearch re-enables server-side web search in strict mode. Web
 	// fetch and the MCP connector stay blocked: they reach any URL.
 	AllowWebSearch bool `json:"allow_web_search"`
+	// AllowLocalPorts lets the agent listen on local ports (dev servers) and
+	// connect to any port on localhost. Off by default: localhost reaches
+	// every service on the host (databases, Docker, other dev servers), and
+	// on macOS a listener may bind all interfaces, i.e. the local network.
+	// Strict mode turns it off (LocalPorts).
+	AllowLocalPorts bool `json:"allow_local_ports"`
 }
 
 // Network is the egress part of a Policy. Nothing is reachable unless
@@ -234,4 +240,16 @@ func (p Policy) Validate() error {
 		}
 	}
 	return nil
+}
+
+// LocalPorts reports whether the agent may use local ports: allowed and not
+// in strict mode, which keeps the agent off the host's localhost services.
+func (p Policy) LocalPorts() bool {
+	return LocalPortsOn(p.AllowLocalPorts, p.Strict)
+}
+
+// LocalPortsOn is the one rule for allowed local ports and strict mode, for
+// callers that hold a Config instead of a Policy (doctor, the sandbox note).
+func LocalPortsOn(allow, strict bool) bool {
+	return allow && !strict
 }

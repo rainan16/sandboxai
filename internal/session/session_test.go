@@ -58,6 +58,14 @@ func TestStartEnvHasNoSecret(t *testing.T) {
 	if !strings.HasPrefix(s.ProxyTCP, "127.0.0.1:") {
 		t.Errorf("ProxyTCP = %q, want loopback", s.ProxyTCP)
 	}
+	if s.ProxyToken == "" {
+		t.Error("no proxy token: any local process could use the proxy")
+	}
+	for _, kv := range s.Env {
+		if strings.Contains(kv, s.ProxyToken) {
+			t.Fatalf("proxy token in sandbox env: %s", kv)
+		}
+	}
 }
 
 // A dry run reads no secret: it starts even when the host has none.

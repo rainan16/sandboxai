@@ -1,5 +1,22 @@
 # Progress log
 
+## 2026-11-15 — local ports (F27)
+- User report: Claude in the sandbox could not start a Go dev server (`bind: operation not permitted`) and had no allowance to point to.
+- New opt-in `sandboxai allow [rm] local-ports` / `--allow-local-ports` → srt `allowLocalBinding` (macOS: bind/accept on any local port, connect to localhost on any port). Default off; run banner says when it is on.
+- Sandbox note: blocked → how to allow it; allowed → agent may listen.
+- Strict mode turns local ports off even when allowed (`Policy.LocalPorts`; srt backend and sandbox note use it), ADR 0012 updated.
+- Escape tests +2 (30/30): listening on a local port blocked, host service on localhost unreachable; both probes checked to succeed with `--allow-local-ports` and fail again with `--strict`.
+- Verified: bind EPERM by default; with the flag 200 inside and host → sandbox; example.com still blocked.
+- Review follow-up: listen escape test uses a free port (a fixed port in use made it pass without srt); ADR 0013; G18 for the all-or-nothing srt rule (F27 closed); research W13; README, SECURITY updated.
+- Second review: port probes pass only on EPERM ("Operation not permitted"), not on any failure (missing nc, wrong flags); +4 escape tests (34/34): with local ports allowed both probes work, with strict mode both fail again. `doctor` warns on a saved `local-ports`. Note: only the agent's own HTTP(S)_PROXY on localhost works; strict wording says `sandboxai strict off`. Run banner: a server on 0.0.0.0 is reachable from the network.
+- Code review follow-up: strict note no longer asks to allow local ports when they already are (`Grants.AllowLocalPorts`); one precedence rule `policy.LocalPortsOn` for run, doctor and note; listen probe polls with a connect (up to 5s) instead of `sleep 1` + `kill -0`, and moves to a second free port if the first was taken. 34/34 escape tests.
+- `/code-review` follow-up (findings 1, 2, 4, 6):
+  - G19 (closed): the proxy had no authentication; with local ports allowed, one run's agent could use another run's proxy (allow list, key routes). Per-run token in srt's `parentProxy` URL, 407 without it; dry run prints `<per-run token>`. ADR 0005/0013, SECURITY.
+  - Listen probe: a connect that another process answered counted as listening; now it also needs our `nc -l` to have reported no error (it exits silently after one connection), else "in use" → next port. Checked with a foreign listener on the port.
+  - `allow local-ports` with saved strict mode on says it has no effect until `sandboxai strict off`.
+  - +2 escape tests (36/36): another run's proxy refuses the key route and its allow list. gaps F27 count fixed.
+  - Open from the same review, now in gaps: G20 (IPv6/`0.0.0.0` probes), P6 (Linux meaning of `allowLocalBinding`), F28 and F29 (cleanups).
+
 ## 2026-11-15 — v0.1.0-alpha.2 via `make release`
 - First release through `make release`: check, 28/28 escape tests, README bump (7 lines, alpha.1 → alpha.2), atomic push of `main` + tag.
 - Release workflow green: README check passed, provenance skipped (private), pre-release with both tarballs + `checksums.txt`.

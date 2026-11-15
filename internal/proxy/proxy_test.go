@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -167,6 +168,52 @@ func TestMCPRouteInjectsHeaders(t *testing.T) {
 	srv.ServeHTTP(httptest.NewRecorder(), req)
 	if got.Get("Authorization") != "Bearer real" || got.Get("X-Team") != "t1" || len(got.Values("X-Team")) != 1 {
 		t.Fatalf("upstream headers %v", got)
+	}
+}
+
+// The listening proxy answers only with the run's token: another local
+// process (a sandbox with local ports allowed) gets 407, not the key route.
+func TestServeRequiresToken(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "sk-real")
+	pol := policy.Default(t.TempDir())
+	if err := pol.AddRoute("anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	srv, err := New(pol, func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go srv.Serve(ctx, l)
+
+	// An unknown route: 404 means the request got past the token check.
+	get := func(userinfo string) int {
+		u, _ := url.Parse("http://" + userinfo + l.Addr().String())
+		c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+		resp, err := c.Get("http://" + RouteHost("nope") + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for userinfo, want := range map[string]int{
+		"":                             http.StatusProxyAuthRequired,
+		User + ":wrong@":               http.StatusProxyAuthRequired,
+		"other:" + srv.Token() + "@":   http.StatusProxyAuthRequired,
+		User + ":" + srv.Token() + "@": http.StatusNotFound,
+	} {
+		if got := get(userinfo); got != want {
+			t.Errorf("proxy user %q: status %d, want %d", strings.ReplaceAll(userinfo, srv.Token(), "<token>"), got, want)
+		}
+	}
+	if len(srv.Token()) < 32 {
+		t.Errorf("token too short: %d", len(srv.Token()))
 	}
 }
 

@@ -9,6 +9,9 @@
 //     placeholder key.
 //   - Loopback, link-local, private-network and cloud-metadata destinations
 //     are always refused.
+//   - Every request needs the per-run token (Proxy-Authorization). Only srt
+//     holds it (parentProxy URL), so another sandbox that may connect to
+//     localhost (local ports) cannot use this run's allow list or keys.
 //   - Strict mode: model API requests that use the provider's server-side web
 //     tools are refused (see serverTool).
 package proxy
@@ -16,6 +19,10 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +39,9 @@ import (
 )
 
 const Placeholder = "sandboxai-injected-by-proxy"
+
+// User is the user name that goes with the token in the proxy URL.
+const User = "sandboxai"
 
 // RouteDomain is the fake domain for routes. Requests reach us through srt's
 // proxy (we are its parentProxy). It never resolves; only this proxy answers for it.
@@ -50,6 +60,8 @@ type Server struct {
 	// direct carries plain-HTTP requests to allowed hosts; it dials through
 	// dial, so internal addresses stay refused. Shared to reuse connections.
 	direct *http.Transport
+	// token is the per-run proxy password; Serve refuses requests without it.
+	token string
 }
 
 type route struct {
@@ -67,6 +79,11 @@ type route struct {
 func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error), logger *log.Logger) (*Server, error) {
 	s := &Server{allow: pol.Network.AllowDomains, routes: map[string]route{}, log: logger,
 		strict: pol.Strict, webSearch: pol.AllowWebSearch}
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		return nil, err
+	}
+	s.token = hex.EncodeToString(tok)
 	s.direct = &http.Transport{DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
 		h, p, _ := net.SplitHostPort(addr)
 		return s.dial(ctx, h, p)
@@ -86,11 +103,31 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 	return s, nil
 }
 
-// Serve accepts connections on l until ctx is done.
+// Token returns the per-run proxy password. It belongs in srt's parentProxy
+// URL only and must never reach the sandbox.
+func (s *Server) Token() string { return s.token }
+
+// Serve accepts connections on l until ctx is done. Every request must carry
+// the token.
 func (s *Server) Serve(ctx context.Context, l net.Listener) {
-	s.srv = &http.Server{Handler: s, ReadHeaderTimeout: 30 * time.Second}
+	s.srv = &http.Server{Handler: http.HandlerFunc(s.authed), ReadHeaderTimeout: 30 * time.Second}
 	go func() { <-ctx.Done(); s.srv.Close(); s.direct.CloseIdleConnections() }()
 	_ = s.srv.Serve(l)
+}
+
+// authed lets a request through only with this run's token. The port is on
+// the host's localhost, where other local processes (a sandbox with local
+// ports allowed) can connect too.
+func (s *Server) authed(w http.ResponseWriter, r *http.Request) {
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(User+":"+s.token))
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(want)) != 1 {
+		s.log.Printf("DENY %s (no proxy token: not from this run's sandbox)", r.Host)
+		w.Header().Set("Proxy-Authenticate", `Basic realm="sandboxai"`)
+		http.Error(w, "sandboxai proxy: this proxy belongs to another sandbox run", http.StatusProxyAuthRequired)
+		return
+	}
+	r.Header.Del("Proxy-Authorization")
+	s.ServeHTTP(w, r)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

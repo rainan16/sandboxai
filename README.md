@@ -34,7 +34,7 @@ xattr -c sandboxai_0.1.0-alpha.2_darwin_arm64/sandboxai   # unsigned: clear the 
 sudo mkdir -p /usr/local/bin
 sudo mv sandboxai_0.1.0-alpha.2_darwin_arm64/sandboxai /usr/local/bin/
 
-# 3. Check the host (runs 28 escape tests)
+# 3. Check the host (runs 36 escape tests)
 sandboxai doctor --test
 
 # 4. Run Claude Code in the sandbox, from your project folder
@@ -67,11 +67,12 @@ sandboxai allow read ~/datasets                # folders work the same way (read
 |---|---|
 | **Secrets stay on the host** | The agent gets a placeholder key; the SandboxAI proxy adds the real one on the way out. |
 | **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). |
-| **Allow-listed network** | Only hosts you allow; private, loopback and cloud-metadata addresses are always blocked. |
-| **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed. |
+| **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. |
+| **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. |
+| **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. |
 | **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. |
 | **Agents know their sandbox** | Claude is told which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. |
-| **Proves itself** | `doctor --test` runs 28 escape tests against the real sandbox. |
+| **Proves itself** | `doctor --test` runs 36 escape tests against the real sandbox. |
 | **Fail closed** | If srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. |
 
 ---
@@ -87,7 +88,8 @@ sandboxai allow [list]                   # show saved allowances
 sandboxai allow KIND VALUE...            # save for every run; KIND: net|read|write|env
 sandboxai allow rm KIND VALUE...         # remove
 sandboxai allow [rm] web-search          # strict mode: still allow the model API's web search
-sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts
+sandboxai allow [rm] local-ports         # dev servers may listen; the agent can reach localhost
+sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts, no local ports
 sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
 sandboxai version
 ```
@@ -103,6 +105,7 @@ sandboxai version
 | `--env NAME` | pass a non-secret env var through (`*_TOKEN`, `*_KEY`, … refused; use `--secret`), repeatable |
 | `--strict` | strict mode for this run (see below) |
 | `--allow-web-search` | in strict mode, still allow the model API's web search |
+| `--allow-local-ports` | listen on local ports (dev servers) and connect to any localhost port; off in strict mode |
 | `--policy FILE` | JSON policy file; flags add to it |
 | `--dry-run` | print what would run, don't execute |
 | `-v` | log every proxied request |
@@ -253,6 +256,9 @@ hooks for the host.
 - Any host you allow can be used to send data out (no TLS inspection by design).
   On an allowed host, any port is reachable.
 - The agent can spend your API key or subscription through its route.
+- With local ports allowed, the agent can reach every service listening on your
+  localhost (databases, Docker API, other dev servers), and a server it binds to
+  `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
 - Without strict mode, the model API's own web search reaches any public site
   (it runs on the provider's servers, not through your allow list).
 - srt is a beta research preview; SandboxAI pins and tests one version.
@@ -296,10 +302,11 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** macOS `srt` backend (28/28 escape tests), `claude`, `bash` and
+**Working:** macOS `srt` backend (36/36 escape tests), `claude`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
-folders explained to Claude, strict mode for the model API's server-side web tools.
+folders explained to Claude, strict mode for the model API's server-side web tools,
+opt-in local ports for dev servers (`sandboxai allow local-ports`).
 
 **Next:**
 1. codex and opencode presets (incl. the sandbox note)

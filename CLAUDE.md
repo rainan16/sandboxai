@@ -15,13 +15,14 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 ## Key decisions (docs/adr/)
 - Single Go binary, no daemon (0002); srt (Node) + ripgrep are runtime dependencies for now.
 - Fail closed, reject WSL1 (0004). Never run unsandboxed.
-- Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Under srt our proxy is srt's `parentProxy`.
+- Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Under srt our proxy is srt's `parentProxy`, with a per-run token (only in srt's settings file) so no other local process can use it.
 - No TLS interception (0007).
 - srt is the OS-level engine, unbundled for now (0010).
 - On macOS the engine is Anthropic srt (Node + ripgrep at runtime).
 - One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants, `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
 - Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
-- Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search.
+- Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
+- Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`).
 - Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent `policy.SandboxNote` (hosts + folders) via `Agent.Instruct` (0011).
 
 ## Layout

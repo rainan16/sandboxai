@@ -32,6 +32,9 @@ type Session struct {
 	Argv   []string
 	// ProxyTCP is the host loopback address of our proxy (srt's parentProxy).
 	ProxyTCP string
+	// ProxyToken is our proxy's per-run password. It goes into srt's settings
+	// file only, never into the sandbox.
+	ProxyToken string
 	// Env is added to the filtered environment: API base URLs and placeholder
 	// keys. Never contains real secrets.
 	Env []string

@@ -35,7 +35,7 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	home, _ := os.UserHomeDir()
 	// Folders the user granted, before the preset adds its own (config dirs).
 	grants := Grants{Workdir: p.Workdir, Read: slices.Clone(p.ReadOnly), Write: slices.Clone(p.ReadWrite),
-		Strict: p.Strict, WebSearch: p.AllowWebSearch}
+		Strict: p.Strict, WebSearch: p.AllowWebSearch, AllowLocalPorts: p.AllowLocalPorts}
 	argv = a.Setup(p, home, argv)
 	if a.Instruct != nil {
 		grants.Hosts = p.Network.AllowDomains
@@ -52,6 +52,9 @@ type Grants struct {
 	Read, Write []string
 	// Strict mode, and whether web search stays allowed in it.
 	Strict, WebSearch bool
+	// AllowLocalPorts: the user allowed local ports (dev servers); strict
+	// mode still turns them off (LocalPortsOn).
+	AllowLocalPorts bool
 }
 
 // SandboxNote tells an agent that blocked hosts and folders are policy, not
@@ -78,6 +81,22 @@ func SandboxNote(g Grants) string {
 			strict += "The user can allow web search with `sandboxai allow web-search`. "
 		}
 	}
+	ports := "Listening on local ports (dev servers, `go run`, `npm run dev`) fails with \"bind: operation not permitted\" (EPERM), " +
+		"and connecting to services on localhost fails too (only your HTTP(S)_PROXY on localhost works), on purpose. " +
+		"The user can allow it with `sandboxai allow local-ports` " +
+		"(or `sandboxai run --allow-local-ports` for one run) and then restart the session. "
+	if g.Strict {
+		allow := ", allow local ports,"
+		if g.AllowLocalPorts {
+			allow = "" // already allowed: only strict mode is in the way
+		}
+		ports = "Listening on local ports (dev servers) fails with \"bind: operation not permitted\" (EPERM), " +
+			"and connecting to services on localhost fails too (only your HTTP(S)_PROXY on localhost works), on purpose: strict mode blocks them. " +
+			"The user can turn strict mode off with `sandboxai strict off` (or run without `--strict`)" + allow + " and restart the session. "
+	}
+	if LocalPortsOn(g.AllowLocalPorts, g.Strict) {
+		ports = "You may listen on local ports (dev servers) and connect to localhost; the user can open them from the host. "
+	}
 	return "You are running inside sandboxai, a sandbox the user set up. Network and file access are limited to allow lists. " +
 		"Allowed hosts: " + list(g.Hosts) + " (plus your model API). " +
 		"Requests to any other host are blocked on purpose by this policy; it is not an outage or a bug. " + strict +
@@ -87,6 +106,7 @@ func SandboxNote(g Grants) string {
 		"Extra read-only folders: " + list(g.Read) + ". " +
 		"The home directory is hidden apart from these; system folders are readable but not writable. " +
 		"Reading or writing anywhere else fails with \"Operation not permitted\" (EPERM) on purpose; it is not a permissions bug to fix. " +
+		ports +
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
 		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +
 		"`sandboxai allow read PATH` or `sandboxai allow write PATH` " +

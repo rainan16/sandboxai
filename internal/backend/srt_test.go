@@ -37,6 +37,10 @@ func TestSrtSettings(t *testing.T) {
 	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTPS != "http://127.0.0.1:1234" {
 		t.Fatalf("parentProxy %+v", set.Network.ParentProxy)
 	}
+	set = buildSrtSettings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "tok"}, "")
+	if want := "http://sandboxai:tok@127.0.0.1:1234"; set.Network.ParentProxy.HTTP != want || set.Network.ParentProxy.HTTPS != want {
+		t.Fatalf("parentProxy %+v, want token in both URLs", set.Network.ParentProxy)
+	}
 
 	// No network granted: no parent proxy, empty allow list (srt denies all).
 	set = buildSrtSettings(&Session{Policy: policy.Default("/work")}, "")
@@ -49,6 +53,21 @@ func TestSrtSettings(t *testing.T) {
 	if !slices.Equal(set.Network.AllowUnixSockets, []string{"/private/tmp/sandboxai-run-1"}) ||
 		!slices.Contains(set.Filesystem.AllowWrite, "/private/tmp/sandboxai-run-1") {
 		t.Fatalf("runtime dir: %+v", set)
+	}
+	if set.Network.AllowLocalBinding {
+		t.Fatal("local ports open by default")
+	}
+
+	// --allow-local-ports: dev servers may listen.
+	pol = policy.Default("/work")
+	pol.AllowLocalPorts = true
+	if set = buildSrtSettings(&Session{Policy: pol}, ""); !set.Network.AllowLocalBinding {
+		t.Fatal("allowLocalBinding not set")
+	}
+	// Strict mode wins over the allowance.
+	pol.Strict = true
+	if set = buildSrtSettings(&Session{Policy: pol}, ""); set.Network.AllowLocalBinding {
+		t.Fatal("allowLocalBinding set in strict mode")
 	}
 }
 

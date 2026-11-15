@@ -23,6 +23,8 @@ type Config struct {
 	Strict bool `json:"strict,omitempty"`
 	// AllowWebSearch: server-side web search in strict mode; `sandboxai allow web-search`.
 	AllowWebSearch bool `json:"allow_web_search,omitempty"`
+	// AllowLocalPorts: listen on and connect to local ports; `sandboxai allow local-ports`.
+	AllowLocalPorts bool `json:"allow_local_ports,omitempty"`
 }
 
 // ConfigKinds are the list names `sandboxai allow` accepts.
@@ -120,13 +122,16 @@ func (c Config) Apply(p *Policy) {
 	// Only ever turns strict on: a policy file cannot switch it off again.
 	p.Strict = p.Strict || c.Strict
 	p.AllowWebSearch = p.AllowWebSearch || c.AllowWebSearch
+	p.AllowLocalPorts = p.AllowLocalPorts || c.AllowLocalPorts
 }
 
-// Len is the number of allow entries (web-search counts as one).
+// Len is the number of allow entries (web-search and local-ports count as one each).
 func (c Config) Len() int {
 	n := len(c.AllowNet) + len(c.AllowRead) + len(c.AllowWrite) + len(c.Env)
-	if c.AllowWebSearch {
-		n++
+	for _, b := range []bool{c.AllowWebSearch, c.AllowLocalPorts} {
+		if b {
+			n++
+		}
 	}
 	return n
 }

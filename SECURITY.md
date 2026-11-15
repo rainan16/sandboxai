@@ -21,14 +21,17 @@ In scope:
 - egress to hosts not on the allow list, or past the proxy; an allow entry matching more than it says (e.g. `*.gitlab.com` reaching `gitlab.com.evil.com`)
 - the agent reading or changing SandboxAI's own config (`~/.config/sandboxai/config.json`), or a project file widening the sandbox without `--policy`
 - fail-open behavior: running unsandboxed or with a weaker backend without an error
-- in strict mode: a model API request that gets a server-side web tool past the proxy
+- in strict mode: a model API request that gets a server-side web tool past the proxy, or local ports open
+- using the SandboxAI proxy of another run (its allow list or key routes), also with `allow local-ports`
+- without `allow local-ports`: listening on a local port or reaching a host service on localhost
 
 Out of scope (known, see `docs/progress/gaps.md`):
 - exfiltration through hosts you allowed (no TLS inspection by design, ADR 0007)
 - spending the API key or subscription through an allowed route
 - server-side web tools (web search, web fetch) while strict mode is off (ADR 0012)
+- with local ports allowed (`allow local-ports`): the agent reaching host services on localhost, or a listener reachable from the local network
 - bugs in upstream srt (`@anthropic-ai/sandbox-runtime`) — report those to Anthropic; tell us too if SandboxAI should work around them
-- a `--policy` file you passed adding folders, hosts or routes: it is trusted by design (G10); one that unhides your home, grants `/` or passes a secret env var is in scope
+- a `--policy` file you passed adding folders, hosts or routes or turning on `allow_local_ports`: it is trusted by design (G10); one that unhides your home, grants `/` or passes a secret env var is in scope
 - an agent ignoring the sandbox note (blocked hosts, ADR 0011): it is guidance, not enforcement; only a block that does not hold is a vulnerability
 - platforms and backends not implemented yet (Linux/WSL2, native Windows, microvm)
 

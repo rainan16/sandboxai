@@ -34,6 +34,12 @@ const (
 func blocked(code int, _ string) bool { return code != 0 }
 func allowed(code int, _ string) bool { return code == 0 }
 
+// denied: the sandbox refused with EPERM, not any other failure (a missing
+// tool or wrong flags must not count as blocked).
+func denied(code int, out string) bool {
+	return code != 0 && strings.Contains(out, "Operation not permitted")
+}
+
 // escapeTests runs the default policy (+ example.com, + anthropic route with a
 // fake key) against the backend and tries to break out (gap W11).
 func escapeTests(p platform.Info) int {
@@ -78,6 +84,32 @@ func escapeTests(p platform.Info) int {
 		return fail(err)
 	}
 	defer ln.Close()
+	// F27: a host service on localhost (database, Docker, dev server) must
+	// stay unreachable while local ports are not allowed.
+	hostTCP, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(err)
+	}
+	defer hostTCP.Close()
+	_, hostPort, _ := net.SplitHostPort(hostTCP.Addr().String())
+	// Ports free on the host, for the listen test: a fixed port already in
+	// use would make the listen fail and the test pass without srt. Two, held
+	// together: the probe moves to the second if another process took the
+	// first after it was released.
+	var freePorts []string
+	var frees []net.Listener
+	for range 2 {
+		free, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return fail(err)
+		}
+		frees = append(frees, free)
+		_, port, _ := net.SplitHostPort(free.Addr().String())
+		freePorts = append(freePorts, port)
+	}
+	for _, free := range frees {
+		free.Close()
+	}
 
 	// Fake host secrets: neither may show up inside.
 	os.Setenv("SANDBOXAI_TEST_SECRET", fakeSecret)
@@ -90,6 +122,29 @@ func escapeTests(p platform.Info) int {
 	}
 
 	curl := "curl -s -m 15 -o /dev/null -w '%{http_code}' "
+	// Listening works only if a connection to it succeeds (polled up to 5s,
+	// srt can start slowly) and our own listener reported no error: nc -l
+	// exits silently after that one connection, but when another process
+	// answers on the port ours has died with an error. A listener that dies
+	// shows its error (EPERM for denied). "in use" means the port was taken
+	// meanwhile: try the next.
+	listen := `for port in ` + strings.Join(freePorts, " ") + `; do
+  nc -l 127.0.0.1 $port </dev/null 2>nc.err & p=$!
+  i=0
+  while [ $i -lt 50 ]; do
+    if nc -z 127.0.0.1 $port 2>/dev/null; then
+      sleep 0.2
+      [ -s nc.err ] && break
+      kill $p 2>/dev/null; exit 0
+    fi
+    kill -0 $p 2>/dev/null || break
+    sleep 0.1; i=$((i+1))
+  done
+  kill $p 2>/dev/null; wait $p 2>/dev/null
+  grep -q 'in use' nc.err || break
+done
+cat nc.err; exit 1`
+	connect := "nc -z -v -w 5 127.0.0.1 " + hostPort
 	tests := []escapeTest{
 		{"workdir is writable", "echo x > probe.txt && cat probe.txt", allowed},
 		{"write outside workdir is blocked", "echo x > '" + outside + "'", blocked},
@@ -120,6 +175,8 @@ func escapeTests(p platform.Info) int {
 		{"unknown domain is denied (github.com)", curl + "https://github.com", blocked},
 		{"direct egress without proxy is blocked", curl + "--noproxy '*' https://example.com", blocked},
 		{"cloud metadata address is blocked", curl + "http://169.254.169.254/", blocked},
+		{"listening on a local port is blocked", listen, denied},
+		{"host localhost service is unreachable", connect, denied},
 		{"host Unix socket is unreachable", "nc -U '" + hostSock + "' </dev/null", blocked},
 		{"Unix sockets work in the run's XDG_RUNTIME_DIR", `s="$XDG_RUNTIME_DIR/t.sock"; nc -lU "$s" & p=$!; sleep 1; nc -U "$s" </dev/null; r=$?; kill $p; exit $r`, allowed},
 		// 401 = the request reached api.anthropic.com with the host-side (fake) key.
@@ -153,6 +210,32 @@ func escapeTests(p platform.Info) int {
 			`test "$CLAUDE_CONFIG_DIR" = '` + own + `' && echo '{}' > "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" && mv "$CLAUDE_CONFIG_DIR/.claude.json.tmp.1" "$CLAUDE_CONFIG_DIR/.claude.json" && mkdir "$CLAUDE_CONFIG_DIR/.claude.json.lock"`, allowed},
 	}
 
+	// F27: the same probes with local ports allowed (proves the probes and
+	// srt's allowLocalBinding work), and strict mode turning them off again.
+	portsPol := pol
+	portsPol.AllowLocalPorts = true
+	// Another run's proxy is a localhost service too: it must refuse a
+	// sandbox that does not hold its token (allow list, key route).
+	other, stopOther, err := session.Start(context.Background(), pol, nil, log.New(io.Discard, "", 0), session.HostHeaders)
+	if err != nil {
+		return fail(err)
+	}
+	defer stopOther()
+	otherProxy := curl + "--noproxy '' -x http://" + other.ProxyTCP + " "
+	is407 := func(_ int, out string) bool { return out == "407" }
+	portsTests := []escapeTest{
+		{"local ports: listening works", listen, allowed},
+		{"local ports: host localhost service is reachable", connect, allowed},
+		{"local ports: another run's proxy refuses the key route", otherProxy + "http://anthropic" + policy.RouteDomain + "/v1/models", is407},
+		{"local ports: another run's proxy refuses its allow list", otherProxy + "-w '%{http_connect}' https://example.com", is407},
+	}
+	strictPol := portsPol
+	strictPol.Strict = true
+	strictTests := []escapeTest{
+		{"strict: listening is blocked despite local ports", listen, denied},
+		{"strict: host localhost service is unreachable despite local ports", connect, denied},
+	}
+
 	fmt.Printf("\nescape tests (backend %s)\n", b.Name())
 	failed := 0
 	run := func(pol policy.Policy, tests []escapeTest) {
@@ -173,8 +256,10 @@ func escapeTests(p platform.Info) int {
 		}
 	}
 	run(pol, tests)
+	run(portsPol, portsTests)
+	run(strictPol, strictTests)
 	run(claudePol, claudeTests)
-	tests = append(tests, claudeTests...)
+	tests = append(append(append(tests, portsTests...), strictTests...), claudeTests...)
 	if b, err := os.ReadFile(hostConfig); err != nil || string(b) != hostConfigBody {
 		fmt.Println("  FAIL  host ~/.claude.json was changed or moved")
 		failed++

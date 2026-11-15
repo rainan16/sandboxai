@@ -110,6 +110,9 @@ type srtNetwork struct {
 	ParentProxy    *srtParentProxy `json:"parentProxy,omitempty"`
 	// AllowUnixSockets: dirs where the sandbox may bind and connect Unix sockets.
 	AllowUnixSockets []string `json:"allowUnixSockets,omitempty"`
+	// AllowLocalBinding (macOS): bind and accept on any local port and
+	// connect to localhost on any port.
+	AllowLocalBinding bool `json:"allowLocalBinding,omitempty"`
 }
 
 type srtParentProxy struct {
@@ -135,8 +138,9 @@ func buildSrtSettings(s *Session, runtime string, extraDeny ...string) srtSettin
 	allowRead = append(allowRead, pol.ReadWrite...)
 	set := srtSettings{
 		Network: srtNetwork{
-			AllowedDomains: append([]string{}, pol.Network.AllowDomains...),
-			DeniedDomains:  []string{},
+			AllowedDomains:    append([]string{}, pol.Network.AllowDomains...),
+			DeniedDomains:     []string{},
+			AllowLocalBinding: pol.LocalPorts(),
 		},
 		Filesystem: srtFilesystem{
 			DenyRead:   append(append([]string{}, pol.HideRead...), deny...),
@@ -157,13 +161,23 @@ func buildSrtSettings(s *Session, runtime string, extraDeny ...string) srtSettin
 		for _, r := range pol.Network.Routes {
 			set.Network.AllowedDomains = append(set.Network.AllowedDomains, proxy.RouteHost(r.Name))
 		}
+		// The token keeps other local processes (a sandbox with local ports
+		// allowed) off our proxy; srt sends it as Proxy-Authorization.
 		u := "http://" + s.ProxyTCP
+		if s.ProxyToken != "" {
+			u = "http://" + proxy.User + ":" + s.ProxyToken + "@" + s.ProxyTCP
+		}
 		set.Network.ParentProxy = &srtParentProxy{HTTP: u, HTTPS: u}
 	}
 	return set
 }
 
 func (srt) Plan(s *Session) (string, error) {
+	if s.ProxyToken != "" {
+		sc := *s
+		sc.ProxyToken = "<per-run token>"
+		s = &sc
+	}
 	js, err := json.MarshalIndent(buildSrtSettings(s, "<per-run runtime dir>"), "", "  ")
 	if err != nil {
 		return "", err
