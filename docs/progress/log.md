@@ -2,6 +2,59 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-18 — Review round 7
+- Copilot logout step asks the store afterwards (`auth list --format json`, credential id): marker removed once the placeholder is gone, also when it was gone before (a failing logout no longer repeats on every start).
+- Agent links only recorded by the preset (`Policy.AgentLinks`); `run` creates them after the backend accepted the host, never in a dry run. Backend selection moved before the agent preset.
+- Checked, no change: pruning removes only links whose target is gone (they cannot start anything; inside only the old version is readable anyway); host `auth list` per start (decided earlier).
+- Verified: tests, escape 37/37, dry run creates no link, Claude and Copilot reply.
+- Fix: OpenCode's host checks looked up the not-yet-created link (argv[0] already rewritten), so every dry run and the first run after an OpenCode update skipped stored keys and Copilot silently (`--secret anthropic` stopped with "not set"). Presets now resolve the real binary via `Policy.hostBinary` (recorded link -> target). Regression test goes through `ApplyAgent` with no link.
+- Regression fix: removing OpenCode's `binDir` grant broke npm installs under home on a system node (`~/.npm-global`): the script was unreadable. `openAgentBinary` now opens a script's package folder (`node_modules/<pkg>`, or only the file outside a package, never a bin folder), starts it by its real path (the npm bin folder is hidden), and warns only when the shebang's interpreter is in home (nvm, F38). Not through an agent link: bwrap binds the link as a plain file, so the script's own path (Node `__dirname`) points away from its package. Verified: unit tests; real run of an npm-style script under home starts and reads its package file.
+- Scripts open the whole (outermost) `node_modules` folder, not the package: bun keeps the platform package (`opencode-linux-x64`) next to it. pnpm's `/bin/sh` shim stays a gap (F38). One `readShebang` for script detection and interpreter.
+- Own `github-copilot` route (`--policy`): placeholder imported only when its header is `Authorization` (else the placeholder would go upstream, or the route is not meant for OpenCode); such a route also never triggers the placeholder logout.
+
+## 2026-11-18 — Review round 8
+- Link pruning also removes `.tmp-<pid>` links of killed runs, once older than a minute (a younger one may belong to a run creating its link now). `TestStartWithoutCopilot` no longer defers the first session's cleanup (ran twice, second session never closed).
+- Own `github-copilot` route with a non-`Authorization` header: a placeholder from an earlier run stays and goes upstream (not a secret); accepted, ADR 0016. ADR 0016 Copilot entry brought in line with the code (import every start, `--standalone` first, marker rule).
+- Recorded, not fixed: F40 (Copilot without opt-in: host `auth list` and import every start, dry-run side effects), F41 (writable check before `Setup`), F42 (whole npm global `node_modules` readable), F37 extended (`openCodeUpstream` global cache).
+- Verified (Linux/WSL2): `make check`, escape 37/37, `run claude --version`, `run opencode --version`. macOS not run.
+
+## 2026-11-18 — Review round 6
+- Logout of the Copilot placeholder only when the host answered without a Copilot login (the store is shared by parallel runs; a route that fails once leaves it, the start warning explains). Wrapper mode decided at setup: import when the route is up, or logout.
+- Own `github-copilot` route (`--policy`): placeholder imported too, pointing OpenCode at it.
+- Dry run notes optional routes (credential and API checked at start).
+- Checked, no change: agent binary planted in a preset-writable folder (`~/.claude`) only ever runs inside the sandbox, as it did before via PATH (no host use; host checks see the real path); host `auth list` per start ~0.7 s (needed to know about Copilot).
+
+## 2026-11-18 — Review round 5
+- Copilot placeholder imported on every start with the route up (OpenCode skips it when present, ~0.4 s): a placeholder lost inside comes back (was: marker blocked re-import). (Logout rule changed again in round 6.)
+- Agent links: one folder per target (`bin/<hash>/NAME`), never repointed, so parallel runs and agent updates cannot switch a running session's binary; links to removed versions pruned.
+- Verified: tests, escape 37/37, Claude and Copilot (fresh link and repeat). One Copilot run gave no answer once, not reproduced (OpenCode's Copilot model list has a 5 s timeout; suspected).
+
+## 2026-11-18 — Review round 4 (agent binary, Copilot)
+- Agent binary in home: started through a link with the agent's name (`~/.local/state/sandboxai/bin/NAME`, read-only), so the process keeps its name (herdr, multi-call binaries, shell name checks); left alone when found in a sandbox-writable folder, so the preset's host checks see the planted link (was weakened by resolving first).
+- Routes get `Optional`/`ReadyEnv` (presets only): an optional route whose credential fails at start is dropped with a warning; the wrapper imports the Copilot placeholder only when sandboxai sets `SANDBOXAI_COPILOT=1` (route up), else logs it out. Logout only when the host answered and has no login (not for an own route or no answer). `--standalone` first; failures print a warning.
+- Enterprise URL with port/path/user: refused, not guessed. `doctor` TUI check: project settings and `managed-settings.d`.
+- Verified: tests, escape 37/37, Copilot fresh import + repeat, Claude via the link.
+
+## 2026-11-18 — Copilot review round 3
+- Copilot route optional: checked at start (`session.copilotRoute`); a missing/bad host login warns and drops only Copilot (was: aborted every opencode run). Upstream = the host login's API (`apiEndpoint`, `copilot-api.<enterprise>`, default), https only; Business/Enterprise no longer refused.
+- Inside step: import once (marker), marker kept until a logout succeeds. `doctor` TUI check: no user-level `settings.local.json`.
+- Checked, no change: srt's seccomp folder holds only `apply-seccomp`; script installs under home (bun/npm) did not work before either (F38); `auth list` per start ~0.7 s; Claude by its versioned path (works, install detection not seen to complain).
+- Verified: tests, escape 37/37, real Copilot reply inside, host store unchanged.
+
+## 2026-11-17 — GitHub Copilot in the opencode preset (F31)
+- Research (binary + stub server, no real token): Copilot plugin needs an OAuth login in OpenCode's store; `gho_` token sent directly (no exchange) to `metadata.apiEndpoint` / `api.githubcopilot.com`.
+- Built: placeholder login imported into the sandbox's own store **inside the sandbox** (shell step before `opencode`; review found the first version ran the host binary on sandbox-writable dirs = escape), logout when the host login is gone (marker), route `github-copilot`, token read on the host from `auth export` (active login; other endpoints refused). `doctor` auth line mentions Copilot.
+- Review fixes: metadata test accepts curl 5/7/52/56 or any `HTTP/x 403` with `x-proxy-error: blocked-by-*`; Copilot endpoint compared case/slash-insensitively; `doctor` TUI check reads managed settings; script warning only outside granted folders. Checked, no change: `expires: 0` (same as the real login; a refresh would go to blocked github.com), `auth list` ~0.7 s per start.
+- Verified on WSL2: Copilot models listed inside, Claude Haiku replies (also `--strict`), escape tests 37/37, host store unchanged, no token inside. GPT models unavailable for this account on the host too (stub-tested only).
+
+## 2026-11-17 — WSL2 on a real host (P2)
+- Host: WSL2, Ubuntu 22.04, kernel 5.15, Node via nvm, Claude native install in `~/.local`, run inside herdr.
+- Found: srt's seccomp helper lives in `~/.nvm/...`; the hidden home made it unreadable inside, so every command exited 127, and 28 "blocked" escape tests passed anyway (any non-zero exit counted). Fix: helper added to srt's `allowRead`; escape tests now stop unless `true` runs first.
+- Found: native `claude` (`~/.local/bin` -> `~/.local/share/claude/versions/X`) not found inside. Fix (`ApplyAgent` -> `openAgentBinary`, every preset): an agent binary in home is opened read-only as a single file, never its folder, and started by its real path; scripts there (npm/nvm) are left alone with a warning (F38). Replaces opencode's folder grant (`binDir`), which opened e.g. all of `~/.local/bin`.
+- Metadata test: passes only on curl exit 7 or a 403 with `X-Proxy-Error: blocked-by-*` (srt answers `blocked-by-allowlist`); a timeout fails. `doctor` TUI warning only when claude is installed; `"tui": null` is no choice.
+- Interactive `run claude`: fullscreen prompt inside, "Yes" breaks the session (F14); `doctor` warns when no host renderer is chosen and names the fix.
+- Verified: `doctor --test` 37/37, `run claude -p` replies, `run opencode --version`. Local `make check` lint fails: installed staticcheck older than Go (tooling, not code); vet and `go test -race` pass.
+
 ## 2026-11-15 — opencode preset (ADR 0016)
 - OpenCode 2.3.0 facts: ignores `*_BASE_URL`; `providers.NAME.settings.baseURL` via `OPENCODE_CONFIG_CONTENT` works (Anthropic needs `/v1`), merged over the user config (our values win, `instructions` joined); credentials live in `opencode.db`; every command attaches to a host background service unless `--standalone`.
 - Preset: anthropic/openai routes (env key, else `opencode auth export` on the host); own XDG data/state/cache; host db, state and `service.json` denied (host `XDG_*` honoured); config and `~/.opencode` read-only; `--standalone` first on every command; host `models.json`; note as a per-run file (only that file granted, 7-day prune). Project `opencode.json`/`.opencode/` deny-write (nested: macOS only, F36).
