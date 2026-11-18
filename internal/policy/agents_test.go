@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClaudeAgent(t *testing.T) {
@@ -264,5 +265,221 @@ func TestSandboxNoteLinux(t *testing.T) {
 	}
 	if n := SandboxNote(Grants{Workdir: "/work"}); strings.Contains(n, "private localhost") {
 		t.Errorf("macOS note has Linux text: %s", n)
+	}
+}
+
+// An agent in the hidden home must start: only its real file is opened
+// (never its folder) and it starts by that path. Outside home stays as it
+// is; scripts: TestOpenAgentScript.
+func TestOpenAgentBinary(t *testing.T) {
+	home := t.TempDir()
+	outside := t.TempDir()
+	versions := filepath.Join(home, ".local", "share", "claude", "versions")
+	bin := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{versions, bin} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, body string) string {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return realPath(path)
+	}
+	native := write(filepath.Join(versions, "9.9.9"), "\x7fELF")
+	if err := os.Symlink(native, filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	plain := write(filepath.Join(bin, "opencode"), "\x7fELF")
+	write(filepath.Join(bin, "secret-script"), "#!/bin/sh\nTOKEN=x\n")
+	write(filepath.Join(outside, "bash"), "\x7fELF")
+
+	// Planted in a sandbox-writable folder (the workdir) and on PATH: left
+	// alone, so the preset's host checks still see the link.
+	work := filepath.Join(home, "work")
+	if err := os.MkdirAll(filepath.Join(work, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(native, filepath.Join(work, "bin", "claude")); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name, real string // real: the file opened; "" = left alone
+		path       string // PATH
+	}{
+		{"claude", native, bin},                    // link: real file, not ~/.local/bin
+		{"opencode", plain, bin},                   // real file directly in a bin folder
+		{"bash", "", outside},                      // outside home
+		{"missing", "", bin},                       // not found
+		{"claude", "", filepath.Join(work, "bin")}, // found in a writable folder
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("PATH", c.path)
+			p := Policy{Workdir: work}
+			argv := p.openAgentBinary(home, []string{c.name, "-p", "hi"})
+			if !slices.Equal(argv[1:], []string{"-p", "hi"}) {
+				t.Fatalf("argv %q", argv)
+			}
+			if c.real == "" {
+				if argv[0] != c.name || len(p.ReadOnly) != 0 {
+					t.Fatalf("argv %q, grants %q: want left alone", argv, p.ReadOnly)
+				}
+				return
+			}
+			// Started through a link with the agent's own name (process name).
+			link := filepath.Join(agentLinkDir(home, c.real), c.name)
+			if argv[0] != link {
+				t.Fatalf("argv[0] %q, want %s", argv[0], link)
+			}
+			if _, err := os.Lstat(link); err == nil {
+				t.Fatal("link created before MakeAgentLinks (dry run, refused host)")
+			}
+			if err := p.MakeAgentLinks(); err != nil {
+				t.Fatal(err)
+			}
+			if target, err := os.Readlink(link); err != nil || target != c.real {
+				t.Fatalf("link -> %q, %v; want %s", target, err, c.real)
+			}
+			if !slices.Equal(p.ReadOnly, []string{c.real, link}) {
+				t.Fatalf("grants %q, want only %s and its link", p.ReadOnly, c.real)
+			}
+		})
+	}
+}
+
+// A link per target: an update between two starts gets a new link and never
+// repoints the one an earlier run uses; links to removed versions go.
+func TestAgentLinkPerTarget(t *testing.T) {
+	home := t.TempDir()
+	v1, v2 := filepath.Join(home, "v1"), filepath.Join(home, "v2")
+	for _, f := range []string{v1, v2} {
+		if err := os.WriteFile(f, []byte("x"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l1 := filepath.Join(agentLinkDir(home, v1), "claude")
+	l2 := filepath.Join(agentLinkDir(home, v2), "claude")
+	if l1 == l2 {
+		t.Fatal("same link for two targets")
+	}
+	if err := makeSymlink(v1, l1); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeSymlink(v2, l2); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.Readlink(l1); got != v1 {
+		t.Errorf("first link repointed to %q", got)
+	}
+	os.Remove(v1)
+	if err := makeSymlink(v2, l2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(l1); err == nil {
+		t.Error("link to a removed version kept")
+	}
+	if got, _ := os.Readlink(l2); got != v2 {
+		t.Errorf("current link %q", got)
+	}
+	// Temp links of killed runs go once older than a minute; a fresh one may
+	// belong to a run starting now.
+	// (Go cannot age a symlink's mtime, so the limit moves instead.)
+	tmp := l2 + ".tmp-1"
+	if err := os.Symlink(v2, tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeSymlink(v2, l2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); err != nil {
+		t.Error("fresh temp link removed")
+	}
+	defer func(d time.Duration) { tmpLinkAge = d }(tmpLinkAge)
+	tmpLinkAge = -time.Hour
+	if err := makeSymlink(v2, l2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); err == nil {
+		t.Error("stale temp link kept")
+	}
+}
+
+// A script in home (npm, bun install) starts by its real path (a link is a
+// plain file under bwrap: the script could not find its package), with its
+// node_modules folder readable (never a bin folder); its interpreter is found from the
+// shebang, so only one hidden in home (nvm) gets the F38 warning.
+func TestOpenAgentScript(t *testing.T) {
+	home, outside := t.TempDir(), t.TempDir()
+	write := func(path, body string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return realPath(path)
+	}
+	link := func(target, path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sysNode := write(filepath.Join(outside, "node"), "\x7fELF")
+	npm := filepath.Join(home, ".npm-global")
+	pkg := filepath.Join(npm, "lib", "node_modules", "opencode-ai")
+	link(write(filepath.Join(pkg, "bin", "opencode"), "#!/usr/bin/env node\n"), filepath.Join(npm, "bin", "opencode"))
+	scoped := filepath.Join(npm, "lib", "node_modules", "@openai", "codex")
+	link(write(filepath.Join(scoped, "bin", "codex.js"), "#!/usr/bin/env -S node --no-warnings\n"), filepath.Join(npm, "bin", "codex"))
+	plain := write(filepath.Join(npm, "bin", "tool"), "#!/bin/sh\n")
+	// bun: the platform package sits next to the package in node_modules.
+	bunMods := filepath.Join(home, ".bun", "install", "global", "node_modules")
+	write(filepath.Join(bunMods, "opencode-linux-x64", "bin", "opencode"), "\x7fELF")
+	link(write(filepath.Join(bunMods, "opencode-ai", "bin", "opencode"), "#!/usr/bin/env node\n"), filepath.Join(home, ".bun", "bin", "bunagent"))
+
+	npmMods := realPath(filepath.Join(npm, "lib", "node_modules"))
+	t.Setenv("PATH", filepath.Join(npm, "bin")+string(os.PathListSeparator)+filepath.Join(home, ".bun", "bin")+string(os.PathListSeparator)+outside)
+	for _, c := range []struct{ name, real, grant string }{
+		{"opencode", realPath(filepath.Join(pkg, "bin", "opencode")), npmMods},
+		{"codex", realPath(filepath.Join(scoped, "bin", "codex.js")), npmMods},
+		{"bunagent", realPath(filepath.Join(bunMods, "opencode-ai", "bin", "opencode")), realPath(bunMods)},
+		{"tool", plain, plain}, // not in node_modules: the file only, never bin/
+	} {
+		p := Policy{Workdir: filepath.Join(home, "work")}
+		argv := p.openAgentBinary(home, []string{c.name, "x"})
+		// ~/.npm-global/bin is hidden inside: started by the real path.
+		if !slices.Equal(argv, []string{c.real, "x"}) || !slices.Equal(p.ReadOnly, []string{c.grant}) || len(p.AgentLinks) != 0 {
+			t.Errorf("%s: argv %q, grants %q, links %v; want %s, grant %s, no link", c.name, argv, p.ReadOnly, p.AgentLinks, c.real, c.grant)
+		}
+	}
+	shebang := func(path string) string {
+		t.Helper()
+		line, ok := readShebang(path)
+		if !ok {
+			t.Fatalf("%s: no shebang", path)
+		}
+		return line
+	}
+	if _, ok := readShebang(sysNode); ok {
+		t.Error("binary read as a script")
+	}
+	if got := scriptInterpreter(shebang(filepath.Join(pkg, "bin", "opencode"))); got != sysNode {
+		t.Errorf("interpreter %q, want %s (system node: no warning)", got, sysNode)
+	}
+	if got := scriptInterpreter(shebang(plain)); got != realPath("/bin/sh") {
+		t.Errorf("interpreter %q, want /bin/sh", got)
+	}
+	// nvm: node itself in home, the case that still warns.
+	nvmNode := write(filepath.Join(home, ".nvm", "versions", "node", "v22", "bin", "node"), "\x7fELF")
+	t.Setenv("PATH", filepath.Dir(nvmNode))
+	if got := scriptInterpreter(shebang(filepath.Join(pkg, "bin", "opencode"))); got != nvmNode || !within(got, realPath(home)) {
+		t.Errorf("interpreter %q, want %s in home", got, nvmNode)
 	}
 }

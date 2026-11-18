@@ -565,3 +565,55 @@ func TestCopilotPlaceholder(t *testing.T) {
 		t.Errorf("apiEndpoint %q", c.Value.Metadata.APIEndpoint)
 	}
 }
+
+// Through ApplyAgent, with OpenCode installed in home: argv[0] becomes a
+// link that does not exist yet (dry run, first run after an update), and the
+// host checks still use the real binary.
+func TestOpenCodeApplyAgentBeforeLink(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		t.Setenv(k, "")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".opencode", "bin", "opencode")
+	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bin, []byte("\x7fELF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(bin))
+	var asked string
+	old := openCodeStored
+	openCodeStored = func(b string) map[string]bool {
+		asked = b
+		return map[string]bool{"anthropic": true, CopilotRoute: true}
+	}
+	t.Cleanup(func() { openCodeStored = old })
+	p := Default(filepath.Join(home, "work"))
+	argv, ok := p.ApplyAgent([]string{"opencode"})
+	if !ok {
+		t.Fatal("ApplyAgent(opencode) = false")
+	}
+	link := filepath.Join(agentLinkDir(home, realPath(bin)), "opencode")
+	if !slices.Contains(argv, link) {
+		t.Fatalf("argv %q, want the link %s", argv, link)
+	}
+	if _, err := os.Lstat(link); err == nil {
+		t.Fatal("link exists before MakeAgentLinks")
+	}
+	if asked != realPath(bin) {
+		t.Fatalf("host asked with %q, want %s", asked, realPath(bin))
+	}
+	helpers := map[string]string{}
+	for _, r := range p.Network.Routes {
+		helpers[r.Name] = r.Helper
+	}
+	for _, name := range []string{"anthropic", CopilotRoute} {
+		if helpers[name] != realPath(bin) {
+			t.Errorf("route %s helper %q, want %s (routes %+v)", name, helpers[name], realPath(bin), p.Network.Routes)
+		}
+	}
+}

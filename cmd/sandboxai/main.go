@@ -245,17 +245,22 @@ func cmdRun(args []string) int {
 			return fail(err)
 		}
 	}
+	p := platform.Detect()
+	b, err := backend.Select(p)
+	if err != nil {
+		// Fail closed: never run unsandboxed.
+		return fail(fmt.Errorf("cannot sandbox on this host: %w\nrun `sandboxai doctor` for details", err))
+	}
 	// `sandboxai run claude`: a known agent name adds its preset.
 	agent := filepath.Base(argv[0])
 	argv, ok := pol.ApplyAgent(argv)
 	if !ok {
 		agent = ""
 	}
-	p := platform.Detect()
-	b, err := backend.Select(p)
-	if err != nil {
-		// Fail closed: never run unsandboxed.
-		return fail(fmt.Errorf("cannot sandbox on this host: %w\nrun `sandboxai doctor` for details", err))
+	if !*dry {
+		if err := pol.MakeAgentLinks(); err != nil {
+			return fail(err)
+		}
 	}
 	if agent != "" {
 		fmt.Fprintf(os.Stderr, "sandboxai: agent preset %s\n", agent)

@@ -53,6 +53,9 @@ type Policy struct {
 	// on macOS a listener may bind all interfaces, i.e. the local network.
 	// Strict mode turns it off (LocalPorts).
 	AllowLocalPorts bool `json:"allow_local_ports"`
+	// AgentLinks: link -> agent binary, recorded by the agent preset and
+	// created by MakeAgentLinks before a real run. Never from a policy file.
+	AgentLinks map[string]string `json:"-"`
 }
 
 // Network is the egress part of a Policy. Nothing is reachable unless

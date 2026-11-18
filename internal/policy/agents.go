@@ -1,11 +1,18 @@
 package policy
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Agent is a preset for `sandboxai run NAME`.
@@ -41,6 +48,7 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	grants := Grants{Workdir: p.Workdir, Read: slices.Clone(p.ReadOnly), Write: slices.Clone(p.ReadWrite),
 		Strict: p.Strict, WebSearch: p.AllowWebSearch, AllowLocalPorts: p.AllowLocalPorts,
 		Linux: host.OS == "linux", WSL: host.WSL == 2}
+	argv = p.openAgentBinary(home, argv)
 	argv = a.Setup(p, home, argv)
 	grants.HelpInside = helpInside(p) // after Setup: counts the preset's grants and denies
 	if a.Instruct != nil {
@@ -48,6 +56,192 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 		argv = a.Instruct(p, home, argv, SandboxNote(grants))
 	}
 	return argv, true
+}
+
+// openAgentBinary: an agent installed in the hidden home (native Claude:
+// ~/.local/bin/claude -> ~/.local/share/claude/versions/X) cannot start
+// inside. Open only its real file read-only, never its folder (a bin folder
+// holds other scripts), and start it through a link with the agent's own
+// name in a sandboxai folder (agentLinkDir), so the process keeps its name
+// (herdr finds "claude", multi-call binaries and shells see their name).
+// A script (npm install) starts by its real path with its package folder
+// open (scriptModulesDir): not through a link, which bwrap binds as a plain
+// file, so the script's own path (Node: __dirname) would point away from its
+// package. Left alone: a path the sandbox could have
+// written (the preset's host checks must see it) and a binary outside home.
+func (p *Policy) openAgentBinary(home string, argv []string) []string {
+	bin := p.hostBinary(argv[0])
+	if bin == "" {
+		return argv
+	}
+	if _, ok := HostRunnable(bin, SandboxWritable(p.Workdir, p.ReadWrite, home)); !ok {
+		return argv
+	}
+	real := realPath(bin)
+	if !within(real, realPath(home)) {
+		return argv
+	}
+	if shebang, ok := readShebang(real); ok {
+		// Its node_modules folder (npm, e.g. ~/.npm-global/lib/node_modules;
+		// bun ~/.bun/install/global/node_modules) or, outside one, only the
+		// file. Its interpreter must be readable too: under nvm node itself
+		// sits in the hidden home (gaps F38).
+		open := scriptModulesDir(real)
+		p.ReadOnly = append(p.ReadOnly, open)
+		readable := slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)
+		if in := scriptInterpreter(shebang); in != "" && within(in, realPath(home)) &&
+			!slices.ContainsFunc(readable, func(d string) bool { return within(in, realPath(d)) }) {
+			fmt.Fprintf(os.Stderr, "sandboxai: warning: %s runs on %s, which is in your home folder (nvm?) and hidden inside: it may not start; install %s natively or outside home (gaps F38)\n", real, in, filepath.Base(argv[0]))
+		}
+		return append([]string{real}, argv[1:]...)
+	}
+	// Recorded only: MakeAgentLinks creates it right before a real run (not
+	// in a dry run, not when the host is refused).
+	link := filepath.Join(agentLinkDir(home, real), filepath.Base(argv[0]))
+	if p.AgentLinks == nil {
+		p.AgentLinks = map[string]string{}
+	}
+	p.AgentLinks[link] = real
+	p.ReadOnly = append(p.ReadOnly, real, link)
+	return append([]string{link}, argv[1:]...)
+}
+
+// hostBinary is the absolute host path of argv0 for a preset's host checks:
+// the real binary when openAgentBinary swapped in a link (which does not
+// exist yet in a dry run or before MakeAgentLinks), else found on PATH; ""
+// when not found.
+func (p *Policy) hostBinary(argv0 string) string {
+	if real, ok := p.AgentLinks[argv0]; ok {
+		return real
+	}
+	bin, err := exec.LookPath(argv0)
+	if err != nil {
+		return ""
+	}
+	if abs, err := filepath.Abs(bin); err == nil {
+		bin = abs
+	}
+	return bin
+}
+
+// MakeAgentLinks creates the links openAgentBinary recorded. Called by `run`
+// after the backend accepted the host, never for a dry run.
+func (p *Policy) MakeAgentLinks() error {
+	for link, target := range p.AgentLinks {
+		if err := makeSymlink(target, link); err != nil {
+			return fmt.Errorf("cannot create the agent link %s: %w", link, err)
+		}
+	}
+	return nil
+}
+
+// agentLinkDir holds the link to one binary: a folder per target (hash of
+// its path), so a link is never repointed and a run started meanwhile never
+// switches another run's binary (an agent update between two starts). Below
+// home (hidden inside, not writable there), outside every sandbox-writable
+// folder.
+func agentLinkDir(home, target string) string {
+	sum := sha256.Sum256([]byte(target))
+	return filepath.Join(home, ".local", "state", "sandboxai", "bin", hex.EncodeToString(sum[:8]))
+}
+
+// tmpLinkAge: a temp link older than this belongs to a killed run.
+var tmpLinkAge = time.Minute
+
+// makeSymlink creates link -> target unless it is there already (rename of a
+// temp link: never a half-made one), and removes links whose target is gone
+// (old agent versions) and temp links of killed runs.
+func makeSymlink(target, link string) error {
+	dir := filepath.Dir(link)
+	old, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), "*", "*"))
+	for _, l := range old {
+		// A temp link left by a killed run; one younger than a minute may
+		// belong to a run creating its link right now.
+		if strings.Contains(filepath.Base(l), ".tmp-") {
+			if fi, err := os.Lstat(l); err == nil && time.Since(fi.ModTime()) > tmpLinkAge {
+				_ = os.Remove(l)
+			}
+			continue
+		}
+		if _, err := os.Stat(l); errors.Is(err, os.ErrNotExist) { // dangling: target removed
+			_ = os.Remove(l)
+			_ = os.Remove(filepath.Dir(l))
+		}
+	}
+	if cur, err := os.Readlink(link); err == nil && cur == target {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp := link + ".tmp-" + strconv.Itoa(os.Getpid())
+	_ = os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, link); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// readShebang returns a script's first line after "#!" and whether path is
+// a script at all.
+func readShebang(path string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	b := make([]byte, 256)
+	n, _ := io.ReadFull(f, b)
+	line, ok := strings.CutPrefix(string(b[:n]), "#!")
+	line, _, _ = strings.Cut(line, "\n")
+	return line, ok
+}
+
+// scriptModulesDir is the node_modules folder holding script path (the
+// outermost one: bun keeps the platform package, e.g. opencode-linux-x64,
+// next to the package, npm nests it inside), or path itself outside one:
+// never a bin folder, which holds other scripts. A pnpm shim (/bin/sh, in
+// pnpm's bin folder) gets only itself (gaps F38).
+func scriptModulesDir(path string) string {
+	parts := strings.Split(path, string(filepath.Separator))
+	if i := slices.Index(parts, "node_modules"); i > 0 && i < len(parts)-1 {
+		return strings.Join(parts[:i+1], string(filepath.Separator))
+	}
+	return path
+}
+
+// scriptInterpreter is the real path of the interpreter a shebang line
+// names (`#!/usr/bin/env node` looked up on PATH), "" when unknown.
+func scriptInterpreter(shebang string) string {
+	fields := strings.Fields(shebang)
+	if len(fields) == 0 {
+		return ""
+	}
+	name := fields[0]
+	if filepath.Base(name) == "env" {
+		name = ""
+		for _, a := range fields[1:] {
+			if !strings.HasPrefix(a, "-") && !strings.Contains(a, "=") {
+				name = a
+				break
+			}
+		}
+		if name == "" {
+			return ""
+		}
+		var err error
+		if name, err = exec.LookPath(name); err != nil {
+			return ""
+		}
+	}
+	if abs, err := filepath.Abs(name); err == nil {
+		name = abs
+	}
+	return realPath(name)
 }
 
 // Grants is what SandboxNote lists: the user's allow list, without the

@@ -223,10 +223,7 @@ func shellQuote(s string) string {
 func openCodeAgent(p *Policy, home string, argv []string) []string {
 	providers := map[string]any{}
 	dir := OpenCodeDir(home)
-	bin := ""
-	if path, err := exec.LookPath(argv[0]); err == nil {
-		bin, _ = filepath.Abs(path)
-	}
+	bin := p.hostBinary(argv[0])
 	hostBin, hostOK := "", false
 	if bin != "" {
 		hostBin, hostOK = HostRunnable(bin, SandboxWritable(p.Workdir, p.ReadWrite, home))
@@ -323,9 +320,6 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	// password (config: configured, state: running). With it and local ports
 	// allowed the agent could drive the host service.
 	p.Deny = append(p.Deny, filepath.Join(host.Config, "service.json"), host.State, host.Data)
-	if d := binDir(bin, home); d != "" {
-		p.ReadOnly = append(p.ReadOnly, d)
-	}
 
 	if p.SetEnv == nil {
 		p.SetEnv = map[string]string{}
@@ -454,19 +448,6 @@ func writeAtomic(path string, data []byte) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
-}
-
-// binDir returns the folder of the agent's binary (path from LookPath) when
-// it sits in the hidden home, so it can start (e.g. ~/.opencode/bin), else "".
-func binDir(path, home string) string {
-	if path == "" {
-		return ""
-	}
-	dir := filepath.Dir(realPath(path))
-	if !within(dir, realPath(home)) || dir == realPath(home) {
-		return ""
-	}
-	return dir
 }
 
 func fileExists(path string) bool {
