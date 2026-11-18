@@ -12,8 +12,8 @@ One Go CLI, no daemon, fail closed. The OS-level engine is
 SandboxAI adds what srt lacks: env scrubbing, API key injection without TLS
 interception, a credential deny list, agent presets and escape tests.
 
-> **Alpha:** macOS and Linux (WSL2 not yet tested on a real host); agent
-> presets for Claude Code and OpenCode. Native Windows is planned.
+> **Alpha:** macOS, Linux and WSL2; agent presets for Claude Code and
+> OpenCode. Native Windows is planned.
 
 ---
 
@@ -42,7 +42,7 @@ sudo mv sandboxai_0.1.0-alpha.6_darwin_arm64/sandboxai /usr/local/bin/
 #    srt's documented sysctl, on 25.04+ also Ubuntu's bwrap profile off
 #    (machine-wide; trade-off: Known limits).
 
-# 3. Check the host (runs the escape tests: 36 on macOS, 29 on Linux)
+# 3. Check the host (runs the escape tests: 43 on macOS, 35 on Linux)
 sandboxai doctor --test
 
 # 4. Run Claude Code in the sandbox, from your project folder
@@ -95,7 +95,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 ```
 sandboxai run [flags]                    # no command: runs claude
 sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key or host login, never visible inside)
-sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`)
+sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`, GitHub Copilot login)
 sandboxai run [flags] zsh|bash           # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
 sandboxai run [flags] -- CMD [ARGS...]   # any command
 sandboxai allow [list]                   # show saved allowances
@@ -267,9 +267,11 @@ host copy.
 `sandboxai run opencode` (OpenCode 2) routes the `anthropic` and `openai`
 providers: the key comes from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` on the
 host or, without them, from `opencode auth login` (read on the host with
-`opencode auth export` each run). Other providers and OAuth logins (Copilot,
-xAI, …) are not routed yet; a model on your own machine (`127.0.0.1`) is not
-reachable either.
+`opencode auth export` each run). A GitHub Copilot login (github.com accounts)
+works too: the sandbox gets a placeholder login and the proxy adds your real
+token on the host; if the host login is broken, only Copilot is missing. Other
+providers and OAuth logins (xAI, …) are not routed yet; a model on your own
+machine (`127.0.0.1`) is not reachable either.
 
 - Your config (`~/.config/opencode`: agents, commands, plugins, skills) and the
   install in `~/.opencode` are read-only inside; plugins run inside the sandbox.
@@ -297,10 +299,14 @@ reachable either.
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
   (API key or login); warns when your `model` setting is newer than the
-  installed Claude Code knows (inside it then assumes a 200k window); the
-  OpenCode version when installed
-- your saved allowances (on Linux, saved local ports are a FAIL: runs refuse them)
-- ends with `ready` or `not ready` (exit 1)
+  installed Claude Code knows (inside it then assumes a 200k window) and names
+  the update command, when no TUI renderer is chosen on the host, and about
+  secrets in Claude settings; the OpenCode version when installed, and
+  secrets in its config
+- your saved allowances, strict mode and local ports (on Linux, saved local
+  ports are a FAIL: runs refuse them)
+- ends with `ready` or `not ready` (exit 1); run inside a sandbox, it only says
+  that it checks the host
 
 Ubuntu 24.04+ restricts the user namespaces srt needs with AppArmor; the
 `namespaces` row then names srt's documented fix
@@ -319,7 +325,7 @@ hooks for the host.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (working on Linux, 29/29 escape tests on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested on a real host; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
+| Linux / WSL2 | `srt` Linux path (working: 35/35 escape tests on Ubuntu 24.04 and 26.04 in CI, 37/37 on a real WSL2 host (Ubuntu 22.04); Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
@@ -387,7 +393,7 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** `srt` backend on macOS (43/43 escape tests) and Linux (35 on Debian 12, Ubuntu 24.04 and 26.04; WSL2 untested), `claude`, `opencode`, `bash` and
+**Working:** `srt` backend on macOS (43/43 escape tests), Linux (35/35 on Ubuntu 24.04 and 26.04) and WSL2 (37/37 on a real host), `claude`, `opencode`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude and OpenCode, strict mode for the model API's server-side web tools,
@@ -395,7 +401,7 @@ opt-in local ports for dev servers (`sandboxai allow local-ports`, macOS).
 
 **Next:**
 1. codex preset (incl. the sandbox note)
-2. Verify on a real WSL2 host, later native Windows
+2. Native Windows
 3. OS keychain for secrets (Credential Manager, Secret Service)
 4. Interactive approve/deny for unknown hosts; audit log (JSONL)
 5. `microvm` backend via libkrun
