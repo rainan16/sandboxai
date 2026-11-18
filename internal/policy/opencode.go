@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -105,8 +106,9 @@ func HostRunnable(bin string, writable []string) (string, bool) {
 }
 
 // openCodeStored returns the OpenCode integrations with an API key stored on
-// the host (`opencode auth login`) for binary bin. It reads no secret. A
-// variable so tests do not run opencode.
+// the host (`opencode auth login`) for binary bin, plus github-copilot when
+// its OAuth login is stored. It reads no secret. A variable so tests do not
+// run opencode.
 var openCodeStored = func(bin string) map[string]bool {
 	out, err := HostOpenCode(bin, "auth", "list", "--format", "json")
 	if err != nil {
@@ -124,7 +126,7 @@ var openCodeStored = func(bin string) map[string]bool {
 	keys := map[string]bool{}
 	for _, in := range list {
 		for _, c := range in.Connections {
-			if c.Method == "key" {
+			if c.Method == "key" || in.ID == CopilotRoute && c.Method == "oauth" {
 				keys[in.ID] = true
 			}
 		}
@@ -132,12 +134,87 @@ var openCodeStored = func(bin string) map[string]bool {
 	return keys
 }
 
+// CopilotRoute is GitHub Copilot's route and OpenCode integration id.
+// OpenCode sends the stored GitHub OAuth token (gho_, no exchange) as
+// "Authorization: Bearer" to the API. Its Copilot plugin only runs with an
+// OAuth login in OpenCode's own store, so an env key cannot replace it
+// (gaps F31).
+const CopilotRoute = "github-copilot"
+
+// CopilotUpstream is the default Copilot API. At start the route is pointed at
+// the API the host login names (plan or enterprise host), read with its token
+// (session.copilotRoute); if that fails, the run goes on without Copilot.
+const CopilotUpstream = "https://api.githubcopilot.com"
+
+// copilotPlaceholder is the Copilot login put into the sandbox's own OpenCode
+// store: no real token, and the plugin's API base (metadata.apiEndpoint) is
+// the route, where the proxy puts in the host's token. A fixed id, so a
+// later import skips it as already present and a logout can name it.
+func copilotPlaceholder() []byte {
+	b, _ := json.Marshal([]map[string]any{{
+		"id": copilotCredID, "integrationID": CopilotRoute, "label": "sandboxai", "active": true,
+		"value": map[string]any{"type": "oauth", "methodID": "device", "refresh": "sandboxai-injected-by-proxy",
+			"access": "sandboxai-injected-by-proxy", "expires": 0,
+			"metadata": map[string]any{"apiEndpoint": "http://" + CopilotRoute + RouteDomain}},
+	}})
+	return b
+}
+
+const copilotCredID = "cred_01sandboxaicopilot00000000"
+
+// copilotMarker (in the sandbox's data dir) says a placeholder login was
+// imported, so a later run without a host login removes it again. The host
+// only checks that it exists; the agent can fake it, which only costs a
+// logout inside.
+const copilotMarker = ".sandboxai-copilot"
+
+// CopilotReadyEnv is set inside when the Copilot route came up at start
+// (Route.ReadyEnv): only then does copilotWrap import the placeholder.
+const CopilotReadyEnv = "SANDBOXAI_COPILOT"
+
+// copilotWrap runs OpenCode behind a short shell step INSIDE the sandbox that
+// imports or removes the placeholder login in the sandbox's own store.
+// Never on the host: that store and its cache are sandbox-writable, and the
+// host binary would load whatever the agent planted there (plugins, a crafted
+// database). Imported once (marker); output dropped, a failure only leaves
+// Copilot unavailable.
+func copilotWrap(argv []string, seed bool, login string) []string {
+	m := `"$XDG_DATA_HOME/` + copilotMarker + `"`
+	warn := func(what string) string {
+		return `echo "sandboxai: warning: GitHub Copilot ` + what + ` failed inside (OpenCode store); Copilot may not work in this run" >&2`
+	}
+	// Seed: import when the session confirmed the route at start
+	// (CopilotReadyEnv), every time (~0.4 s; OpenCode skips it when
+	// present), so a lost placeholder comes back. A route that failed only
+	// this time leaves the placeholder alone: other runs share the store.
+	// Logout (the host has no login any more): then the store is asked;
+	// the marker goes once the placeholder is gone (also when it was gone
+	// before, so a failing logout cannot repeat forever) and stays only
+	// while it is still there or the store cannot be read. The agent can fake or remove either; that only costs
+	// its own Copilot.
+	step := `if [ -n "$` + CopilotReadyEnv + `" ]; then "$0" --standalone auth import ` + shellQuote(login) + ` </dev/null >/dev/null 2>&1 && : > ` + m + ` || ` + warn("setup") + `; fi`
+	if !seed {
+		step = `"$0" --standalone auth logout ` + CopilotRoute + ` ` + copilotCredID + ` </dev/null >/dev/null 2>&1; ` +
+			`if out=$("$0" --standalone auth list --format json </dev/null 2>/dev/null) && ! printf '%s' "$out" | grep -q ` + copilotCredID + `; then rm -f ` + m + `; else ` + warn("cleanup") + `; fi`
+	}
+	return append([]string{"/bin/sh", "-c", step + `; exec "$0" "$@"`}, argv...)
+}
+
+// shellQuote quotes s for sh.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // openCodeAgent: OpenCode 2.
 //   - API: anthropic and openai, each when its key is set on the host
 //     (ANTHROPIC_API_KEY / OPENAI_API_KEY) or stored with `opencode auth
 //     login` (read on the host per run, session.HostSecret). The provider's
 //     baseURL points at the route; inside, the key env var is a placeholder.
-//     Other providers and OAuth logins are not routed.
+//   - GitHub Copilot: when its OAuth login is stored on the host, a
+//     placeholder login is imported into the sandbox's own store, inside the
+//     sandbox (copilotWrap), and the proxy puts in the real token
+//     (CopilotRoute). Other providers and OAuth logins are
+//     not routed.
 //   - Files: the host config (~/.config/opencode) and install (~/.opencode)
 //     are read-only, so the agent cannot change its own agents, plugins or
 //     commands; data, state and cache are the sandbox's own (OpenCodeDir).
@@ -157,9 +234,16 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	if bin != "" && !hostOK {
 		fmt.Fprintf(os.Stderr, "sandboxai: %s is in a folder the sandbox can write: stored OpenCode keys are not read with it on the host; export ANTHROPIC_API_KEY / OPENAI_API_KEY instead\n", bin)
 	}
-	// Asked at most once, also when it fails (nil), and only without env keys.
+	// Asked at most once, also when it fails (nil).
 	var stored map[string]bool
 	asked := false
+	ask := func() map[string]bool {
+		if !asked && hostOK {
+			stored = openCodeStored(hostBin)
+		}
+		asked = true
+		return stored
+	}
 	for _, name := range openCodeProviders {
 		r := Presets[name]
 		baseURL := map[string]any{"settings": map[string]any{"baseURL": "http://" + name + RouteDomain + "/v1"}}
@@ -171,10 +255,7 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 			continue
 		}
 		if os.Getenv(r.SecretFrom) == "" {
-			if !asked && hostOK {
-				stored = openCodeStored(hostBin)
-			}
-			asked = true
+			ask()
 			// Not stored: skip, unless --secret asked for it; then the run
 			// stops at start with a message naming both ways to add a key.
 			if !stored[name] && !(requested && hostOK) {
@@ -192,6 +273,45 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 		_ = os.MkdirAll(filepath.Join(dir, sub), 0o700)
 	}
 	p.ReadWrite = append(p.ReadWrite, dir)
+	// Copilot: the login file sits with the notes (readable, not writable
+	// inside); the import itself runs inside (copilotWrap).
+	copilot, unseed, login := false, false, filepath.Join(openCodeNoteDir(home), "copilot-login.json")
+	// An own route (--policy) gets the placeholder only when it takes the
+	// token in Authorization, as OpenCode sends it: otherwise the placeholder
+	// would go upstream, and the route may not be meant for OpenCode at all.
+	// No logout either: a placeholder left by an earlier run stays and does
+	// go upstream (not a secret; accepted, ADR 0016, 2026-11-18).
+	own, hasOwn := p.route(CopilotRoute)
+	ownOK := hasOwn && strings.EqualFold(own.Header, "Authorization")
+	if ownOK || !hasOwn && ask()[CopilotRoute] {
+		err := os.MkdirAll(filepath.Dir(login), 0o700)
+		if err == nil {
+			err = writeAtomic(login, copilotPlaceholder())
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "sandboxai: warning: GitHub Copilot is not available inside: "+err.Error())
+		} else {
+			copilot = true
+			p.ReadOnly = append(p.ReadOnly, login)
+			if ownOK {
+				// The user's own route (--policy): the placeholder points
+				// OpenCode at it.
+				own.ReadyEnv = CopilotReadyEnv
+				p.SetRoute(own)
+			} else {
+				// Optional: a host login that cannot be used drops only Copilot.
+				p.SetRoute(Route{Name: CopilotRoute, Upstream: CopilotUpstream, Header: "Authorization", Prefix: "Bearer ",
+					Source: "opencode-auth", Helper: hostBin, Optional: true, ReadyEnv: CopilotReadyEnv})
+			}
+		}
+	} else if !hasOwn && hostOK && stored != nil {
+		// The host answered and has no Copilot login: a placeholder from an
+		// earlier run goes. Not when unknown (no answer, host binary not
+		// usable): other runs share the store and may still use it.
+		if _, err := os.Lstat(filepath.Join(dir, "data", copilotMarker)); err == nil {
+			unseed = true
+		}
+	}
 	host := OpenCodeHostDirs(home)
 	for _, d := range []string{host.Config, filepath.Join(home, ".opencode")} {
 		if _, err := os.Stat(d); err == nil {
@@ -235,10 +355,13 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	// be a prompt word or follow "--". A duplicate makes some commands fail,
 	// which is visible and safe. `debug paths` alone rejects the flag; it
 	// needs no server.
-	if len(argv) > 1 && argv[1] == "--standalone" || len(argv) > 2 && argv[1] == "debug" && argv[2] == "paths" {
-		return argv
+	if !(len(argv) > 1 && argv[1] == "--standalone" || len(argv) > 2 && argv[1] == "debug" && argv[2] == "paths") {
+		argv = slices.Insert(slices.Clone(argv), 1, "--standalone")
 	}
-	return slices.Insert(slices.Clone(argv), 1, "--standalone")
+	if copilot || unseed {
+		argv = copilotWrap(argv, copilot, login)
+	}
+	return argv
 }
 
 // setOpenCodeConfig merges cfg into the inline config (OPENCODE_CONFIG_CONTENT),

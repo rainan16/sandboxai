@@ -303,6 +303,11 @@ func cmdRun(args []string) int {
 			return fail(err)
 		}
 		fmt.Printf("backend: %s\n%s\n", b.Name(), plan)
+		for _, r := range sess.Policy.Network.Routes {
+			if r.Optional {
+				fmt.Printf("note: route %s is optional: its host credential and API are checked at start (a dry run reads no secret)\n", r.Name)
+			}
+		}
 		return 0
 	}
 	sigs.running.Store(true)
@@ -641,7 +646,7 @@ func doctorOpenCode() {
 	default:
 		doctorLine("ok", "opencode", v)
 	}
-	doctorLine("info", "auth", "anthropic and openai keys from the host env or `opencode auth login`; other providers and OAuth logins are not routed")
+	doctorLine("info", "auth", "anthropic and openai keys from the host env or `opencode auth login`, GitHub Copilot login (github.com accounts); other providers and OAuth logins are not routed")
 	doctorLine("info", "sessions", "the sandbox keeps its own in "+policy.OpenCodeDir("~"))
 	warnOpenCodeConfigSecrets()
 }

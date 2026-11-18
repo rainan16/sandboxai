@@ -82,6 +82,11 @@ type Route struct {
 	// Helper: the OpenCode binary for "opencode-auth", set by the preset only.
 	// Never from a policy file: the host runs it.
 	Helper string `json:"-"`
+	// Optional (presets only): a credential that cannot be read at start
+	// drops the route with a warning instead of stopping the run. ReadyEnv
+	// is then set to "1" inside when the route is up.
+	Optional bool   `json:"-"`
+	ReadyEnv string `json:"-"`
 	// AddHeader/AddValue: the proxy makes sure this value is in the
 	// (comma-separated) request header, e.g. anthropic-beta for OAuth.
 	AddHeader  string `json:"add_header"`

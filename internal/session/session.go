@@ -58,7 +58,26 @@ func NoHeaders(policy.Route) (map[string]string, error) { return nil, nil }
 // the proxy variables inside and forwards to us with the per-run token. Routes use a fake host so the
 // request goes through srt's proxy.
 func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Logger, headers func(policy.Route) (map[string]string, error)) (*backend.Session, func(), error) {
-	s := &backend.Session{Policy: pol, Argv: argv, Env: setEnv(pol)}
+	// Optional routes come up only if their credential can be read now;
+	// else the run goes on without them. OpenCode logins also name the API
+	// to use (Copilot plan or enterprise host).
+	routes := pol.Network.Routes[:0:0]
+	var ready []string
+	for _, r := range pol.Network.Routes {
+		if r.Optional {
+			if _, err := headers(r); err != nil {
+				fmt.Fprintf(os.Stderr, "sandboxai: warning: %s is not available in this run: %v\n", r.Name, err)
+				continue
+			}
+		}
+		r = openCodeUpstream(r)
+		if r.ReadyEnv != "" {
+			ready = append(ready, r.ReadyEnv+"=1")
+		}
+		routes = append(routes, r)
+	}
+	pol.Network.Routes = routes
+	s := &backend.Session{Policy: pol, Argv: argv, Env: append(setEnv(pol), ready...)}
 	if !pol.NeedsProxy() {
 		return s, func() {}, nil
 	}

@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -376,5 +377,191 @@ func TestOpenCodeSecretWithoutKey(t *testing.T) {
 	}
 	if _, ok := p.route("anthropic"); ok {
 		t.Error("anthropic routed without a key or --secret")
+	}
+}
+
+// A Copilot login stored on the host: the placeholder login is imported
+// inside the sandbox (never by the host binary: that store is
+// sandbox-writable) and the proxy route carries the real token.
+func TestOpenCodeCopilot(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	home := t.TempDir()
+	stubOpenCodeStored(t, map[string]bool{CopilotRoute: true})
+	p := Default("/work")
+	argv := openCodeAgent(&p, home, []string{"opencode", "run", "hi"})
+	r, ok := p.route(CopilotRoute)
+	if !ok || r.Upstream != CopilotUpstream || r.Header != "Authorization" || r.Prefix != "Bearer " || r.Source != "opencode-auth" || r.Helper == "" {
+		t.Fatalf("copilot route %+v (found %v)", r, ok)
+	}
+	if len(p.Network.Routes) != 1 {
+		t.Errorf("routes %+v", p.Network.Routes)
+	}
+	login := filepath.Join(openCodeNoteDir(home), "copilot-login.json")
+	if b, err := os.ReadFile(login); err != nil || string(b) != string(copilotPlaceholder()) {
+		t.Fatalf("login file: %v", err)
+	}
+	if !slices.Contains(p.ReadOnly, login) || within(login, OpenCodeDir(home)) {
+		t.Error("login file must be read-only inside, outside the sandbox's store")
+	}
+	if r.ReadyEnv != CopilotReadyEnv || !r.Optional {
+		t.Errorf("route must be optional with ReadyEnv: %+v", r)
+	}
+	if len(argv) < 4 || argv[0] != "/bin/sh" || argv[1] != "-c" || !strings.Contains(argv[2], "--standalone auth import '"+login+"'") ||
+		!slices.Equal(argv[3:], []string{"opencode", "--standalone", "run", "hi"}) {
+		t.Fatalf("argv %q", argv)
+	}
+
+	// Logged out on the host after a seeded run: the wrapper (logout branch).
+	marker := filepath.Join(OpenCodeDir(home), "data", copilotMarker)
+	stubOpenCodeStored(t, map[string]bool{"anthropic": true})
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p = Default("/work")
+	argv = openCodeAgent(&p, home, []string{"opencode"})
+	if _, ok := p.route(CopilotRoute); ok || argv[0] != "/bin/sh" {
+		t.Fatalf("unseed: route %v, argv %q", ok, argv)
+	}
+	// Unknown (the host gave no answer): left alone, other runs share it.
+	stubOpenCodeStored(t, nil)
+	p = Default("/work")
+	if argv = openCodeAgent(&p, home, []string{"opencode"}); argv[0] != "opencode" {
+		t.Errorf("no answer from the host: argv %q", argv)
+	}
+	// The user's own github-copilot route: placeholder imported, pointing at it.
+	stubOpenCodeStored(t, map[string]bool{})
+	p = Default("/work")
+	p.SetRoute(Route{Name: CopilotRoute, Upstream: "https://gw.example.com", Header: "Authorization", SecretFrom: "GW_TOKEN"})
+	argv = openCodeAgent(&p, home, []string{"opencode"})
+	if r, _ := p.route(CopilotRoute); argv[0] != "/bin/sh" || !strings.Contains(argv[2], "auth import") || r.Upstream != "https://gw.example.com" || r.ReadyEnv != CopilotReadyEnv || r.Optional {
+		t.Errorf("own route: argv %q, route %+v", argv, r)
+	}
+	// An own route with another header: no placeholder (it would go
+	// upstream), route untouched, an earlier placeholder left alone.
+	p = Default("/work")
+	gw := Route{Name: CopilotRoute, Upstream: "https://gw.example.com", Header: "X-Api-Key", SecretFrom: "GW_TOKEN"}
+	p.SetRoute(gw)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argv = openCodeAgent(&p, home, []string{"opencode"})
+	if r, _ := p.route(CopilotRoute); argv[0] != "opencode" || r != gw {
+		t.Errorf("own route, other header: argv %q, route %+v", argv, r)
+	}
+
+	// Never seeded, no host login: no wrapper.
+	os.Remove(marker)
+	p = Default("/work")
+	if argv = openCodeAgent(&p, home, []string{"opencode"}); argv[0] != "opencode" {
+		t.Errorf("argv %q", argv)
+	}
+}
+
+// The wrapper runs the step, then OpenCode with its own arguments, quoted
+// paths intact: import once when the session confirmed the route, logout
+// (marker kept on failure) when it did not.
+func TestCopilotWrapShell(t *testing.T) {
+	dir := t.TempDir()
+	login := filepath.Join(dir, "it's login.json")
+	fake := filepath.Join(dir, "opencode")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$*\" >> \"$LOG\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, "log")
+	marker := filepath.Join(dir, copilotMarker)
+	argv := copilotWrap([]string{fake, "--standalone", "run", "a b"}, true, login)
+	run := func(ready bool, argv []string) string {
+		t.Helper()
+		os.Remove(log)
+		cmd := cmd2(argv, log, dir)
+		if ready {
+			cmd.Env = append(cmd.Env, CopilotReadyEnv+"=1")
+		}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+		b, _ := os.ReadFile(log)
+		return string(b)
+	}
+	if got, want := run(true, argv), "--standalone auth import "+login+"\n--standalone run a b\n"; got != want {
+		t.Errorf("first start ran:\n%s\nwant:\n%s", got, want)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("marker not written after import")
+	}
+	// Every start with the route up imports (OpenCode skips it when present),
+	// so a placeholder lost inside comes back.
+	if got, want := run(true, argv), "--standalone auth import "+login+"\n--standalone run a b\n"; got != want {
+		t.Errorf("second start ran:\n%s", got)
+	}
+	// Route failed this time: placeholder left alone (other runs share it).
+	if got := run(false, argv); got != "--standalone run a b\n" {
+		t.Errorf("route down, seed mode ran:\n%s", got)
+	}
+	// Logout mode (the host has no login): the placeholder goes, the marker with it.
+	if got := run(false, copilotWrap([]string{fake, "--standalone", "run", "a b"}, false, login)); !strings.HasPrefix(got, "--standalone auth logout "+CopilotRoute+" "+copilotCredID+"\n") {
+		t.Errorf("logout run:\n%s", got)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("marker kept after a logout that worked")
+	}
+	// Placeholder still listed after the logout, or the store unreadable:
+	// the marker stays for the next try.
+	for name, script := range map[string]string{
+		"still-there": "[ \"$3\" = list ] && echo '[{\"id\":\"" + copilotCredID + "\"}]'\nexit 0\n",
+		"unreadable":  "[ \"$2\" = auth ] && exit 1\nexit 0\n",
+	} {
+		os.WriteFile(marker, nil, 0o600)
+		fake := filepath.Join(dir, "opencode-"+name)
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		run(false, copilotWrap([]string{fake}, false, login))
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("%s: marker removed", name)
+		}
+	}
+	// Logout fails because the placeholder was gone already: marker removed,
+	// so the cleanup does not repeat on every start.
+	os.WriteFile(marker, nil, 0o600)
+	gone := filepath.Join(dir, "opencode-gone")
+	if err := os.WriteFile(gone, []byte("#!/bin/sh\n[ \"$3\" = logout ] && exit 1\n[ \"$3\" = list ] && echo '[]'\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(false, copilotWrap([]string{gone}, false, login))
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("marker kept although the placeholder is gone")
+	}
+}
+
+func cmd2(argv []string, log, dataHome string) *exec.Cmd {
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = append(os.Environ(), "LOG="+log, "XDG_DATA_HOME="+dataHome)
+	return cmd
+}
+
+// The placeholder holds no token and points the plugin at the route.
+func TestCopilotPlaceholder(t *testing.T) {
+	var creds []struct {
+		ID, IntegrationID string
+		Active            bool
+		Value             struct {
+			Type, Refresh, Access string
+			Metadata              struct{ APIEndpoint string }
+		}
+	}
+	if err := json.Unmarshal(copilotPlaceholder(), &creds); err != nil || len(creds) != 1 {
+		t.Fatalf("%v %+v", err, creds)
+	}
+	c := creds[0]
+	if c.ID == "" || c.IntegrationID != CopilotRoute || !c.Active || c.Value.Type != "oauth" {
+		t.Errorf("credential %+v", c)
+	}
+	if c.Value.Refresh != "sandboxai-injected-by-proxy" || c.Value.Access != c.Value.Refresh {
+		t.Errorf("token %q / %q, want the placeholder", c.Value.Refresh, c.Value.Access)
+	}
+	if c.Value.Metadata.APIEndpoint != "http://github-copilot"+RouteDomain {
+		t.Errorf("apiEndpoint %q", c.Value.Metadata.APIEndpoint)
 	}
 }
