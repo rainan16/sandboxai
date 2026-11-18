@@ -2,6 +2,10 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-18 — doctor inside the sandbox
+- Inside, doctor ended "not ready": `FAIL allow` (config hidden, EPERM), plus `tui` and OpenCode-version warnings from hidden host files. Now it detects srt (`SANDBOX_RUNTIME`, set by srt) and says it checks the host, points to `sandboxai help`, exit 0. Not a security check (the variable can be set by anyone).
+- Verified: `run -- sandboxai doctor --test` inside prints the notice, exit 0; host doctor unchanged.
+
 ## 2026-11-18 — `run --dry-run --srt`
 - Export of the srt settings: `--srt` with `--dry-run` prints only the settings JSON (info lines on stderr suppressed; warnings and errors still shown), for exactly that run's flags and command. Per-run values stay placeholders (`<per-run token>`, `<per-run runtime dir>`, port of the dry run's proxy). `--srt` alone refused. Placeholders no longer escaped as `\u003c` (also in plain `--dry-run`).
 - Verified: test (valid JSON, placeholders, real token absent); output parses as JSON; `--allow-net` reaches it.

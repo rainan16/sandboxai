@@ -564,6 +564,14 @@ func cmdDoctor(args []string) int {
 	}
 	p := platform.Detect()
 	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
+	// srt sets SANDBOX_RUNTIME inside. Doctor checks the host: inside, its
+	// config and agent settings are hidden on purpose and every check would
+	// report that as a problem.
+	if os.Getenv("SANDBOX_RUNTIME") != "" {
+		fmt.Println("running inside a sandbox: doctor checks the host, run it there")
+		fmt.Println("(sandbox defaults and options: `sandboxai help`)")
+		return 0
+	}
 
 	fmt.Println("requirements")
 	failed := 0
