@@ -102,17 +102,19 @@ func TestShellAgent(t *testing.T) {
 	}
 }
 
-// Sessions get the sandbox note; subcommands are left alone; a user's own
+// Sessions get the sandbox note plus the settings note (not -p runs); subcommands are left alone; a user's own
 // --append-system-prompt is kept and extended.
 func TestAppendClaudePrompt(t *testing.T) {
 	const note = "NOTE"
+	full := note + claudeSettingsNote
 	for _, c := range []struct{ in, want []string }{
-		{[]string{"claude"}, []string{"claude", "--append-system-prompt", note}},
+		{[]string{"claude"}, []string{"claude", "--append-system-prompt", full}},
 		{[]string{"claude", "-p", "hi"}, []string{"claude", "--append-system-prompt", note, "-p", "hi"}},
-		{[]string{"claude", "fix it"}, []string{"claude", "--append-system-prompt", note, "fix it"}},
+		{[]string{"claude", "--print", "hi"}, []string{"claude", "--append-system-prompt", note, "--print", "hi"}},
+		{[]string{"claude", "fix it"}, []string{"claude", "--append-system-prompt", full, "fix it"}},
 		{[]string{"claude", "mcp", "list"}, []string{"claude", "mcp", "list"}},
-		{[]string{"claude", "--append-system-prompt", "mine"}, []string{"claude", "--append-system-prompt", "mine\n\n" + note}},
-		{[]string{"claude", "--append-system-prompt=mine"}, []string{"claude", "--append-system-prompt=mine\n\n" + note}},
+		{[]string{"claude", "--append-system-prompt", "mine"}, []string{"claude", "--append-system-prompt", "mine\n\n" + full}},
+		{[]string{"claude", "--append-system-prompt=mine"}, []string{"claude", "--append-system-prompt=mine\n\n" + full}},
 	} {
 		if got := appendClaudePrompt(nil, "", c.in, note); !slices.Equal(got, c.want) {
 			t.Errorf("%q: got %q, want %q", c.in, got, c.want)
@@ -142,8 +144,12 @@ func TestApplyAgentInstructs(t *testing.T) {
 	if !ok || len(argv) != 3 || argv[1] != "--append-system-prompt" || !strings.Contains(argv[2], "gitlab.com") {
 		t.Errorf("claude argv: %q", argv)
 	}
-	// User grants are listed, the preset's own config dirs are not.
-	if note := argv[2]; !strings.Contains(note, "read-only folders: /docs.") || strings.Contains(note, ".claude") {
+	if !strings.HasSuffix(argv[2], claudeSettingsNote) {
+		t.Errorf("claude note without the settings note: %s", argv[2])
+	}
+	// User grants are listed, the preset's own config dirs are not (the
+	// settings note names ~/.claude on purpose).
+	if note := strings.TrimSuffix(argv[2], claudeSettingsNote); !strings.Contains(note, "read-only folders: /docs.") || strings.Contains(note, ".claude") {
 		t.Errorf("claude note folders: %s", note)
 	}
 	p = Default("/work")

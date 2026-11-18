@@ -463,11 +463,38 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 var claudeSubcommands = []string{"agents", "attach", "auth", "auto-mode", "doctor", "gateway", "import", "install",
 	"logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade"}
 
+// claudeSettingsNote: Claude's settings files are deny-write inside
+// (claudeAgent, projectAgentConfig), and Claude's own EPERM message does not
+// say where to change them. Interactive sessions only: -p has no slash commands.
+// Not /config: some of its options go to the sandbox's own .claude.json, which
+// is writable and kept.
+const claudeSettingsNote = " Your Claude settings files are read-only here on purpose: settings.json and settings.local.json " +
+	"(in ~/.claude and in this project's .claude), and in ~/.claude also CLAUDE.md, hooks, skills, commands, agents, plugins and keybindings.json. " +
+	"Saving to them fails with \"Operation not permitted\" (EPERM), so a /model choice, /permissions rules or memory edits last only for this session; " +
+	"it is not a bug to work around. For a lasting change, tell the user to make it on the host (run `claude` outside the sandbox, or edit the file there); " +
+	"for one run, `sandboxai run claude --model NAME`."
+
+// claudePrint reports a one-shot run (-p, --print) before any "--".
+func claudePrint(argv []string) bool {
+	for _, a := range argv[1:] {
+		if a == "--" {
+			return false
+		}
+		if a == "-p" || a == "--print" {
+			return true
+		}
+	}
+	return false
+}
+
 // appendClaudePrompt is Claude's Instruct: the note goes into the system
 // prompt, merged into the user's own --append-system-prompt if given.
 func appendClaudePrompt(_ *Policy, _ string, argv []string, note string) []string {
 	if len(argv) == 0 || len(argv) > 1 && slices.Contains(claudeSubcommands, argv[1]) {
 		return argv
+	}
+	if !claudePrint(argv) {
+		note += claudeSettingsNote
 	}
 	const flag = "--append-system-prompt"
 	out := slices.Clone(argv)

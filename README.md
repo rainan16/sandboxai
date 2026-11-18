@@ -199,7 +199,7 @@ work around it. So each run, the agent preset hands the agent a short text, the
 
 | Who | Gets the note |
 |---|---|
-| Claude Code | yes, in its system prompt (`--append-system-prompt`, merged with your own; not for `claude` subcommands) |
+| Claude Code | yes, in its system prompt (`--append-system-prompt`, merged with your own; not for `claude` subcommands), plus, in interactive sessions, which of its settings files are read-only inside and that lasting changes go on the host |
 | OpenCode | yes, as an instructions file in its config (`OPENCODE_CONFIG_CONTENT`, added to your own instructions) |
 | codex | with its preset (planned) |
 | shells, `-- CMD` | no; they see the raw errors, and `sandboxai help` explains them |
@@ -363,7 +363,8 @@ hooks for the host.
 
 | Issue | Possible solution |
 |---|---|
-| Agent settings can't be changed inside (e.g. Claude's `/tui fullscreen` or `/config` choices are lost on exit) | Run the agent once on the host and set them there |
+| Agent settings files can't be changed inside (e.g. Claude's `/model`, `/permissions` or memory edits last only for the session; Claude shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
+| A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
 | `mktemp` without `-p` fails on macOS (it ignores `TMPDIR`) | `mktemp -p "$TMPDIR"` |
 | Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be read | `--allow-read` the link target, or `sandboxai allow read PATH` |

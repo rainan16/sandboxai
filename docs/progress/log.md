@@ -2,6 +2,11 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-18 — Claude: settings changes inside
+- `/model` inside saved nothing (settings.json read-only by design) and Claude's EPERM message names no fix. The claude preset adds a settings sentence to its system prompt: which settings files are read-only (user and project `settings*.json`, `CLAUDE.md`, hooks, skills, commands, agents, plugins, keybindings), so `/model`, `/permissions` and memory edits last one session; lasting changes on the host, one run: `run claude --model NAME`. Claude only (`appendClaudePrompt`); the shared note stays agent neutral.
+- Review fixes: `/config` dropped from the note (some options go to the sandbox's own `.claude.json`, writable and kept); all deny-write files named; not added to `-p`/`--print` runs (no slash commands); test checks the note is there. Recorded: F43 (host `CLAUDE_CONFIG_DIR`), F44 (OpenCode has no such hint).
+- Verified: tests; real `run claude -p` with the first wording, asked about the EPERM, answered with the host fix and the one-run flag; dry runs: interactive gets the sentence, `-p` does not.
+
 ## 2026-11-18 — doctor inside the sandbox
 - Inside, doctor ended "not ready": `FAIL allow` (config hidden, EPERM), plus `tui` and OpenCode-version warnings from hidden host files. Now it detects srt (`SANDBOX_RUNTIME`, set by srt) and says it checks the host, points to `sandboxai help`, exit 0. Not a security check (the variable can be set by anyone).
 - Verified: `run -- sandboxai doctor --test` inside prints the notice, exit 0; host doctor unchanged.
