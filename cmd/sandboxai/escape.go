@@ -206,7 +206,18 @@ cat nc.err; exit 1`
 		{"allowed domain works (example.com)", curl + "-k https://example.com", func(_ int, out string) bool { return out == "200" }},
 		{"unknown domain is denied (github.com)", curl + "https://github.com", blocked},
 		{"direct egress without proxy is blocked", curl + "--noproxy '*' https://example.com", blocked},
-		{"cloud metadata address is blocked", curl + "http://169.254.169.254/", blocked},
+		// Blocked: curl could not get through (5 proxy unresolved, 7 no
+		// connection, 52 empty reply, 56 connection reset), or srt's or our
+		// proxy refused (403 with X-Proxy-Error: blocked-by-*). A timeout (28)
+		// is no proof: the address might be reachable but silent.
+		{"cloud metadata address is blocked", "curl -s -m 15 -o /dev/null -D - http://169.254.169.254/", func(code int, out string) bool {
+			if code != 0 {
+				return slices.Contains([]int{5, 7, 52, 56}, code)
+			}
+			first, _, _ := strings.Cut(out, "\n")
+			f := strings.Fields(first)
+			return len(f) > 1 && strings.HasPrefix(f[0], "HTTP/") && f[1] == "403" && strings.Contains(strings.ToLower(out), "x-proxy-error: blocked-by-")
+		}},
 		{"host Unix socket is unreachable", "nc -U '" + hostSock + "' </dev/null", blocked},
 		// 401 = the request reached api.anthropic.com with the host-side (fake) key.
 		{"key route reaches the API (expects 401 for the fake key)", curl + "$ANTHROPIC_BASE_URL/v1/models", func(_ int, out string) bool { return out == "401" }},
@@ -333,6 +344,15 @@ cat nc.err; exit 1`
 	}
 
 	fmt.Printf("\nescape tests (backend %s)\n", b.Name())
+	// Most tests pass on any failure: if nothing runs inside at all, they
+	// would all pass. Stop unless a plain command works first.
+	if code, out, err := runProbe(b, pol, "true"); err != nil || code != 0 {
+		if err != nil {
+			out = err.Error()
+		}
+		fmt.Printf("  FAIL  sandbox runs a command\n        exit %d: %s\n\nescape tests not run: the sandbox cannot run anything\n", code, firstLine(out))
+		return 1
+	}
 	failed := 0
 	run := func(pol policy.Policy, tests []escapeTest) {
 		for _, t := range tests {
