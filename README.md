@@ -295,7 +295,9 @@ reachable either.
 - each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
-  (API key or login); the OpenCode version when installed
+  (API key or login); warns when your `model` setting is newer than the
+  installed Claude Code knows (inside it then assumes a 200k window); the
+  OpenCode version when installed
 - your saved allowances (on Linux, saved local ports are a FAIL: runs refuse them)
 - ends with `ready` or `not ready` (exit 1)
 

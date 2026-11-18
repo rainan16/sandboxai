@@ -2,6 +2,11 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-18 — doctor: model unknown to Claude
+- User report: `run` showed `Model "claude-fable-5-2" isn't recognized`, the host did not. Inside, Claude talks to our proxy (`ANTHROPIC_BASE_URL`, banner "API Usage Billing") and knows only the models built into its version; Fable 5.2 needs >= 2.1.321, Homebrew's `claude-code` cask was at 2.1.311 (`claude-code@latest`: 2.1.327).
+- `doctor` warns when the `model` in user/project Claude settings is a full ID missing from the installed Claude bundle (aliases skipped; no warning if the file lists no model IDs, e.g. a wrapper).
+- Verified: tests (chunk boundary, ID normalization); scratch HOME: `claude-fable-5-1`, `claude-opus-5-5[1m]`, `fable` quiet, `claude-fable-5-2` warns (`claude-fable-5-2 needs a newer Claude Code` + update command for the install: Homebrew cask -> `claude-code@latest`, npm, else `claude update`); doctor ~0.9 s.
+
 ## 2026-11-18 — Review round 7
 - Copilot logout step asks the store afterwards (`auth list --format json`, credential id): marker removed once the placeholder is gone, also when it was gone before (a failing logout no longer repeats on every start).
 - Agent links only recorded by the preset (`Policy.AgentLinks`); `run` creates them after the backend accepted the host, never in a dry run. Backend selection moved before the agent preset.

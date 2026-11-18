@@ -571,6 +571,7 @@ func cmdDoctor(args []string) int {
 			doctorLine("ok", "claude", v)
 		}
 		warnClaudeTUI()
+		warnClaudeModel()
 	} else {
 		doctorLine("warn", "claude", "not found in PATH (needed for `sandboxai run` without a command)")
 	}
@@ -651,7 +652,9 @@ func doctorOpenCode() {
 	default:
 		doctorLine("ok", "opencode", v)
 	}
-	doctorLine("info", "auth", "anthropic and openai keys from the host env or `opencode auth login`, GitHub Copilot login (github.com accounts); other providers and OAuth logins are not routed")
+	doctorLine("info", "auth", "anthropic, openai: host env or `opencode auth login`")
+	doctorLine("", "", "GitHub Copilot: its login (github.com accounts)")
+	doctorLine("", "", "not routed: other providers, other OAuth logins")
 	doctorLine("info", "sessions", "the sandbox keeps its own in "+policy.OpenCodeDir("~"))
 	warnOpenCodeConfigSecrets()
 }
@@ -885,6 +888,115 @@ func warnClaudeTUI() {
 	}
 	doctorLine("warn", "tui", "no renderer chosen on the host: Claude offers fullscreen inside, and \"Yes\" there breaks the session; "+
 		"choose on the host: `\"tui\": \"fullscreen\"` in ~/.claude/settings.json (or answer \"Not now\" inside)")
+}
+
+// warnClaudeModel: inside, Claude talks to our proxy (ANTHROPIC_BASE_URL), so
+// it only knows the models built into its version; on the host the account
+// tells it about newer ones. A newer model set on the host gets "Model ... isn't
+// recognized" inside and a 200k window (1M models compact early). Claude's
+// bundle (native binary or npm cli.js) holds every model ID it knows.
+func warnClaudeModel() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	// Precedence low to high: user, project, project local.
+	var model string
+	for _, path := range []string{filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json")} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var s struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal(b, &s) == nil && s.Model != "" {
+			model = s.Model
+		}
+	}
+	id := claudeModelID(model)
+	if id == "" {
+		return
+	}
+	bin, err := exec.LookPath("claude")
+	if err != nil {
+		return
+	}
+	if bin, err = filepath.EvalSymlinks(bin); err != nil {
+		return
+	}
+	known, err := fileContains(bin, id, "claude-opus-")
+	// No model IDs at all: a wrapper script, not the bundle; nothing to judge.
+	if err != nil || !known["claude-opus-"] || known[id] {
+		return
+	}
+	doctorLine("warn", "model", id+" needs a newer Claude Code")
+	prefix := "update: "
+	for _, c := range claudeUpdateCommands(bin) {
+		doctorLine("", "", prefix+c)
+		prefix = "        "
+	}
+}
+
+// claudeUpdateCommands names the update for the install the binary comes from.
+// Homebrew's claude-code cask lags behind releases; claude-code@latest follows them.
+func claudeUpdateCommands(bin string) []string {
+	switch p := filepath.ToSlash(bin); {
+	case strings.Contains(p, "/Caskroom/claude-code@latest/"):
+		return []string{"brew upgrade --cask claude-code@latest"}
+	case strings.Contains(p, "/Caskroom/claude-code/"):
+		return []string{"brew uninstall --cask claude-code", "brew install --cask claude-code@latest"}
+	case strings.Contains(p, "/node_modules/"):
+		return []string{"npm install -g @anthropic-ai/claude-code@latest"}
+	default:
+		return []string{"claude update"}
+	}
+}
+
+// claudeModelID returns the full model ID to look up, or "" for aliases
+// (opus, fable, best) and custom IDs, which Claude resolves itself.
+func claudeModelID(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	id = strings.TrimSuffix(id, "[1m]")
+	if !strings.HasPrefix(id, "claude-") {
+		return ""
+	}
+	return id
+}
+
+// fileContains reports which needles occur in the file, reading it in chunks
+// (Claude's native binary is ~200 MB).
+func fileContains(path string, needles ...string) (map[string]bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	overlap := 0
+	for _, n := range needles {
+		overlap = max(overlap, len(n)-1)
+	}
+	found := map[string]bool{}
+	buf := make([]byte, overlap+1<<20)
+	keep := 0
+	for {
+		n, err := io.ReadFull(f, buf[keep:])
+		chunk := buf[:keep+n]
+		for _, s := range needles {
+			if !found[s] && bytes.Contains(chunk, []byte(s)) {
+				found[s] = true
+			}
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			return found, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		keep = min(overlap, len(chunk))
+		copy(buf, chunk[len(chunk)-keep:])
+	}
 }
 
 func absPath(p string) string {

@@ -234,6 +234,41 @@ func TestOpenCodeSecrets(t *testing.T) {
 	}
 }
 
+func TestClaudeModelID(t *testing.T) {
+	for in, want := range map[string]string{"claude-fable-5-2": "claude-fable-5-2", " Claude-Opus-5-5[1m] ": "claude-opus-5-5",
+		"opus": "", "fable[1m]": "", "my-gateway-opus": "", "": ""} {
+		if got := claudeModelID(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestClaudeUpdateCommands(t *testing.T) {
+	for in, want := range map[string]string{
+		"/opt/homebrew/Caskroom/claude-code/2.1.311/claude":        "brew uninstall --cask claude-code; brew install --cask claude-code@latest",
+		"/opt/homebrew/Caskroom/claude-code@latest/2.1.327/claude": "brew upgrade --cask claude-code@latest",
+		"/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js":   "npm install -g @anthropic-ai/claude-code@latest",
+		"/home/u/.local/share/claude/versions/2.1.311":             "claude update",
+	} {
+		if got := strings.Join(claudeUpdateCommands(in), "; "); got != want {
+			t.Errorf("%s: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A needle split across two read chunks is still found.
+func TestFileContains(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bin")
+	data := append(make([]byte, 1<<20-5), "xx claude-fable-5-2 claude-opus-5-5"...)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fileContains(path, "claude-fable-5-2", "claude-opus-", "claude-fable-5-3")
+	if err != nil || !got["claude-fable-5-2"] || !got["claude-opus-"] || got["claude-fable-5-3"] {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
 func TestOpenCodeVersion(t *testing.T) {
 	for in, want := range map[string]string{"opencode v2.3.0\n": "2.3.0", "2.4.1": "2.4.1", "OpenCode 2.5.0-beta.1 (darwin)": "2.5.0-beta.1", "dev": ""} {
 		if got := openCodeVersion.FindString(in); got != want {
