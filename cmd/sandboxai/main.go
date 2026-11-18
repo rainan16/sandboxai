@@ -82,19 +82,19 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `sandboxai - run AI agents in a sandbox
 
 Usage:
-  sandboxai run [flags] -- COMMAND [ARGS...]
+  sandboxai run [flags] -- COMMAND [ARGS...] any command
   sandboxai run [flags]                      no command: runs claude
   sandboxai run [flags] claude [ARGS...]     agent preset: API route, login, config dir
   sandboxai run [flags] opencode [ARGS...]   agent preset: anthropic/openai keys (env or opencode auth), own sessions
   sandboxai run [flags] zsh|bash [ARGS...]   shell preset: own rc + history in ~/.local/state/sandboxai/shell/
   sandboxai allow [list]                     show saved allowances
-  sandboxai allow net|read|write|env VALUE...    save, used by every run
-  sandboxai allow rm net|read|write|env VALUE... remove
+  sandboxai allow KIND VALUE...              save, used by every run (KIND: net, read, write, env)
+  sandboxai allow rm KIND VALUE...           remove
   sandboxai allow [rm] web-search            server-side web search in strict mode
   sandboxai allow [rm] local-ports           listen on local ports (dev servers), connect to localhost
   sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts, no local ports
-  sandboxai doctor [--test]     check the host; --test also runs escape tests
-  sandboxai version
+  sandboxai doctor [--test]                  check the host; --test also runs escape tests
+  sandboxai version                          print the version
 
 Run flags (before the command; anything after it goes to the command,
 e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
@@ -112,8 +112,12 @@ e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   -v                    log every proxied request
 
 The agent never sees real API keys or your environment: everything is
-stripped except PATH, HOME, LANG, TERM, USER, SHELL, TMPDIR and --env names. Keys named by
---secret stay on the host; the proxy adds them to requests.
+stripped except PATH, HOME, LANG, TERM, USER, SHELL, TMPDIR and --env names.
+
+--secret anthropic|openai: the command gets the API's base URL and a
+placeholder key; the real key (ANTHROPIC_API_KEY, OPENAI_API_KEY) stays on
+the host and the proxy adds it to each request. Needed for your own
+commands (-- CMD); the claude and opencode presets add it themselves.
 
 Defaults (run from a project folder; ~ and / are refused):
   files    project folder read/write; the rest of your home hidden; credentials
@@ -136,15 +140,12 @@ When something is blocked (deliberate, not a bug):
            directory" (hidden), "Read-only file system"; home writes are discarded
   fix      on the host: sandboxai allow net|read|write VALUE, then restart the run
 
-Signals: in a terminal, Ctrl-C goes to the command, not to sandboxai.
-SIGTERM/SIGHUP stop the run; so does SIGINT when sandboxai is not in the
-terminal's foreground (no terminal, CI, background job, timeout -s INT).
+Signals: Ctrl-C goes to the command; SIGTERM, SIGHUP (and SIGINT outside a
+terminal) stop the run.
 
-Exit codes: run returns the command's code, or 128+N if signal N sent to
-sandboxai stopped it and the command set no code of its own (130 SIGINT,
-143 SIGTERM; a Ctrl-C typed in the terminal goes to the command, and srt
-then reports 0); 1 = sandboxai error or doctor not ready;
-2 = usage error.
+Exit codes: the command's code; 128+N if signal N stopped the run (Ctrl-C
+in a terminal: 0, srt reports no signal); 1 sandboxai error or doctor not
+ready; 2 usage error.
 
 Examples:
   sandboxai run --allow-net github.com claude
