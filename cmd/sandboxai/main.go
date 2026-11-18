@@ -560,6 +560,7 @@ func cmdDoctor(args []string) int {
 		} else {
 			doctorLine("ok", "claude", v)
 		}
+		warnClaudeTUI()
 	} else {
 		doctorLine("warn", "claude", "not found in PATH (needed for `sandboxai run` without a command)")
 	}
@@ -837,6 +838,43 @@ func warnClaudeSettingsSecrets() {
 				name, strings.Join(found, ", ")))
 		}
 	}
+}
+
+// warnClaudeTUI: without a host choice of renderer Claude Code decides by a
+// rollout flag it cannot check inside (nonessential traffic is off), so it
+// offers fullscreen in every sandboxed session; answering yes there needs a
+// settings write (read-only inside) and a restart, and the session breaks
+// (gaps F14).
+func warnClaudeTUI() {
+	if _, ok := os.LookupEnv("CLAUDE_CODE_NO_FLICKER"); ok {
+		return
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	// User, project (this folder) and managed (admin) settings, incl. the
+	// managed drop-in folder: Linux/WSL, macOS. No user-level
+	// settings.local.json: that name is read in projects only.
+	paths := []string{filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(".claude", "settings.json"), filepath.Join(".claude", "settings.local.json")}
+	for _, d := range []string{"/etc/claude-code", "/Library/Application Support/ClaudeCode"} {
+		paths = append(paths, filepath.Join(d, "managed-settings.json"))
+		more, _ := filepath.Glob(filepath.Join(d, "managed-settings.d", "*.json"))
+		paths = append(paths, more...)
+	}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var s map[string]json.RawMessage
+		if json.Unmarshal(b, &s) == nil && s["tui"] != nil && string(s["tui"]) != "null" {
+			return
+		}
+	}
+	doctorLine("warn", "tui", "no renderer chosen on the host: Claude offers fullscreen inside, and \"Yes\" there breaks the session; "+
+		"choose on the host: `\"tui\": \"fullscreen\"` in ~/.claude/settings.json (or answer \"Not now\" inside)")
 }
 
 func absPath(p string) string {

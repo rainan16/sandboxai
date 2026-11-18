@@ -259,7 +259,8 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	// CLAUDE_CONFIG_DIR/settings.json, the same file as without it.
 	p.SetEnv["CLAUDE_CONFIG_DIR"] = dir
 	// With nonessential traffic off the fullscreen rollout gate reads as off, so
-	// the TUI falls back to the classic renderer. Let the host's explicit choice through.
+	// the TUI falls back to the classic renderer and offers fullscreen, which
+	// fails inside (gaps F14; doctor warns). Let the host's explicit choice through.
 	p.Env = append(p.Env, "CLAUDE_CODE_NO_FLICKER")
 	return argv
 }
