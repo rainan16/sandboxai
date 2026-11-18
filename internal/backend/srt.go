@@ -276,7 +276,10 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 		}
 	}
 	if b.seccompHelper != "" {
+		// srt runs the helper inside bubblewrap: it must stay readable when
+		// it lives in a hidden region (npm under nvm installs into home).
 		set.Seccomp = &srtSeccomp{ApplyPath: b.seccompHelper}
+		set.Filesystem.AllowRead = append(set.Filesystem.AllowRead, b.seccompHelper)
 	}
 	if s.ProxyTCP != "" {
 		// srt checks its allow list first, then sends everything to our proxy,
