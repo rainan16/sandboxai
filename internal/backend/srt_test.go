@@ -1,7 +1,9 @@
 package backend
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -68,6 +70,24 @@ func TestSrtSettings(t *testing.T) {
 	pol.Strict = true
 	if set = (srt{}).settings(&Session{Policy: pol}, ""); set.Network.AllowLocalBinding {
 		t.Fatal("allowLocalBinding set in strict mode")
+	}
+}
+
+// The exported settings are plain JSON with readable placeholders and never
+// the run's real proxy token.
+func TestSrtSettingsExport(t *testing.T) {
+	pol := policy.Default("/work")
+	js, err := (srt{}).Settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "real-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var set srtSettings
+	if err := json.Unmarshal(js, &set); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, js)
+	}
+	out := string(js)
+	if strings.Contains(out, "real-token") || !strings.Contains(out, "<per-run token>") || !strings.Contains(out, "<per-run runtime dir>") {
+		t.Fatalf("placeholders: %s", js)
 	}
 }
 

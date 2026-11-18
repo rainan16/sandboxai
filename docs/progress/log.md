@@ -2,6 +2,10 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-18 — `run --dry-run --srt`
+- Export of the srt settings: `--srt` with `--dry-run` prints only the settings JSON (info lines on stderr suppressed; warnings and errors still shown), for exactly that run's flags and command. Per-run values stay placeholders (`<per-run token>`, `<per-run runtime dir>`, port of the dry run's proxy). `--srt` alone refused. Placeholders no longer escaped as `\u003c` (also in plain `--dry-run`).
+- Verified: test (valid JSON, placeholders, real token absent); output parses as JSON; `--allow-net` reaches it.
+
 ## 2026-11-18 — doctor: model unknown to Claude
 - User report: `run` showed `Model "claude-fable-5-2" isn't recognized`, the host did not. Inside, Claude talks to our proxy (`ANTHROPIC_BASE_URL`, banner "API Usage Billing") and knows only the models built into its version; Fable 5.2 needs >= 2.1.321, Homebrew's `claude-code` cask was at 2.1.311 (`claude-code@latest`: 2.1.327).
 - `doctor` warns when the `model` in user/project Claude settings is a full ID missing from the installed Claude bundle (aliases skipped; no warning if the file lists no model IDs, e.g. a wrapper).

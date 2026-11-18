@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -310,15 +311,7 @@ func (b srt) unsupported(s *Session) error {
 }
 
 func (b srt) Plan(s *Session) (string, error) {
-	if err := b.unsupported(s); err != nil {
-		return "", err
-	}
-	if s.ProxyToken != "" {
-		sc := *s
-		sc.ProxyToken = "<per-run token>"
-		s = &sc
-	}
-	js, err := json.MarshalIndent(b.settings(s, "<per-run runtime dir>"), "", "  ")
+	js, err := b.Settings(s)
 	if err != nil {
 		return "", err
 	}
@@ -326,6 +319,25 @@ func (b srt) Plan(s *Session) (string, error) {
 		"\nTMPDIR, XDG_RUNTIME_DIR: private per-run dirs, removed on exit" +
 		"\nenv: " + strings.Join(sandboxEnv(s), " ") +
 		"\n\nsrt settings:\n" + string(js), nil
+}
+
+func (b srt) Settings(s *Session) ([]byte, error) {
+	if err := b.unsupported(s); err != nil {
+		return nil, err
+	}
+	if s.ProxyToken != "" {
+		sc := *s
+		sc.ProxyToken = "<per-run token>"
+		s = &sc
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false) // keep <per-run token> readable
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(b.settings(s, "<per-run runtime dir>")); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 func (b srt) Run(ctx context.Context, s *Session) (int, error) {

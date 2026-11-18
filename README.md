@@ -123,6 +123,7 @@ sandboxai help                           # also -h/--help on any command; works 
 | `--allow-local-ports` | listen on local ports (dev servers) and connect to any localhost port; off in strict mode |
 | `--policy FILE` | JSON policy file; flags add to it |
 | `--dry-run` | print what would run, don't execute |
+| `--srt` | with `--dry-run`: print only the srt settings JSON, e.g. `sandboxai run --dry-run --srt > srt-settings.json` (proxy token and runtime dir as placeholders) |
 | `-v` | log every proxied request |
 
 > Run sandboxai from a project folder: the folder is writable inside, so

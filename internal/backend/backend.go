@@ -22,6 +22,9 @@ type Backend interface {
 	Check(p platform.Info) error
 	// Plan returns a human-readable description of what Run would execute.
 	Plan(s *Session) (string, error)
+	// Settings returns the engine's settings file Run would write, with
+	// per-run values (proxy token, runtime dir) as placeholders.
+	Settings(s *Session) ([]byte, error)
 	// Run executes the session's command inside the sandbox and returns its exit code.
 	Run(ctx context.Context, s *Session) (int, error)
 }

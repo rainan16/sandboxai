@@ -108,6 +108,7 @@ e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   --allow-local-ports   listen on local ports (dev servers) and connect to localhost (off in strict mode)
   --policy FILE         JSON policy file (flags are added on top)
   --dry-run             print what would run, do not execute
+  --srt                 with --dry-run: print only the srt settings JSON (export)
   -v                    log every proxied request
 
 The agent never sees real API keys or your environment: everything is
@@ -191,6 +192,7 @@ func cmdRun(args []string) int {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	polPath := fs.String("policy", "", "JSON policy file")
 	dry := fs.Bool("dry-run", false, "print plan only")
+	srtOut := fs.Bool("srt", false, "with --dry-run: print only the srt settings JSON")
 	verbose := fs.Bool("v", false, "verbose proxy log")
 	strict := fs.Bool("strict", false, "strict mode")
 	webSearch := fs.Bool("allow-web-search", false, "server-side web search in strict mode")
@@ -203,6 +205,9 @@ func cmdRun(args []string) int {
 	fs.Var(&envs, "env", "pass-through env var")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
+	}
+	if *srtOut && !*dry {
+		return fail(errors.New("--srt needs --dry-run"))
 	}
 	argv := fs.Args()
 	if len(argv) == 0 {
@@ -262,20 +267,25 @@ func cmdRun(args []string) int {
 			return fail(err)
 		}
 	}
+	// --srt prints only the settings; warnings and errors still show.
+	info := io.Writer(os.Stderr)
+	if *srtOut {
+		info = io.Discard
+	}
 	if agent != "" {
-		fmt.Fprintf(os.Stderr, "sandboxai: agent preset %s\n", agent)
+		fmt.Fprintf(info, "sandboxai: agent preset %s\n", agent)
 	}
 	if n := cfg.Len(); n > 0 {
-		fmt.Fprintf(os.Stderr, "sandboxai: %d allow entries from %s\n", n, cfgPath)
+		fmt.Fprintf(info, "sandboxai: %d allow entries from %s\n", n, cfgPath)
 	}
 	if pol.Strict {
-		fmt.Fprintf(os.Stderr, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
+		fmt.Fprintf(info, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
 	}
 	switch {
 	case pol.LocalPorts():
-		fmt.Fprintln(os.Stderr, "sandboxai: local ports allowed (agent can listen and reach any localhost service; a server bound to 0.0.0.0 is reachable from your network)")
+		fmt.Fprintln(info, "sandboxai: local ports allowed (agent can listen and reach any localhost service; a server bound to 0.0.0.0 is reachable from your network)")
 	case pol.AllowLocalPorts:
-		fmt.Fprintln(os.Stderr, "sandboxai: local ports allowed but off in strict mode")
+		fmt.Fprintln(info, "sandboxai: local ports allowed but off in strict mode")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -302,6 +312,14 @@ func cmdRun(args []string) int {
 	if *dry {
 		if code, ok := sigs.exitCode(); ok {
 			return code
+		}
+		if *srtOut {
+			js, err := b.Settings(sess)
+			if err != nil {
+				return fail(err)
+			}
+			fmt.Println(string(js))
+			return 0
 		}
 		plan, err := b.Plan(sess)
 		if err != nil {
