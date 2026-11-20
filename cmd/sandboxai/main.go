@@ -127,6 +127,9 @@ Defaults (run from a project folder; ~ and / are refused):
   network  only allowed hosts (HTTPS); private and metadata addresses blocked,
            loopback too unless --allow-local-ports
   env      scrubbed as above; secret-looking --env names (*_TOKEN, *_KEY) refused
+  git      your user.name/email and global ignore come in; the rest of
+           ~/.gitconfig stays hidden (no aliases, unsigned commits).
+           sandboxai allow read ~/.gitconfig opens all of it, tokens too
 
 Saved allowances live in ~/.config/sandboxai/config.json (host only; the
 agent cannot read or change it) and add to the flags; changes apply on the

@@ -37,6 +37,7 @@ cases=(
   "secret-openai|proj|run --dry-run --secret openai -- env"
   "grants|proj|run --dry-run --allow-read $proj/sub --allow-write /tmp --env EDITOR -- true"
   "local-ports|proj|run --dry-run --allow-local-ports -- true"
+  "git-own-global|proj|run --dry-run --env GIT_CONFIG_GLOBAL -- true"
   "strict-run|proj|run --dry-run --strict --allow-web-search -- true"
   "srt-json|proj|run --dry-run --srt -- true"
   "claude|proj|run --dry-run claude -p hi"

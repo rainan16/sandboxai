@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -315,8 +316,12 @@ func (b srt) Plan(s *Session) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	git := ""
+	if len(s.GitConfig) > 0 {
+		git = "\nGIT_CONFIG_GLOBAL: per-run file with the host's git user.name and user.email only, and its global ignore patterns"
+	}
 	return "srt --settings <temp file, 0600> -- " + strings.Join(s.Argv, " ") +
-		"\nTMPDIR, XDG_RUNTIME_DIR: private per-run dirs, removed on exit" +
+		"\nTMPDIR, XDG_RUNTIME_DIR: private per-run dirs, removed on exit" + git +
 		"\nenv: " + strings.Join(sandboxEnv(s), " ") +
 		"\n\nsrt settings:\n" + string(js), nil
 }
@@ -380,6 +385,18 @@ func (b srt) Run(ctx context.Context, s *Session) (int, error) {
 	sc.Policy.ReadWrite = append(slices.Clone(s.Policy.ReadWrite), tmp)
 	// TMPPREFIX: zsh writes here-docs and =(...) there (default /tmp/zsh).
 	sc.Env = append(slices.Clone(s.Env), "CLAUDE_CODE_TMPDIR="+tmp, "TMPPREFIX="+filepath.Join(tmp, "zsh"), "XDG_RUNTIME_DIR="+runtime)
+	if len(s.GitConfig) > 0 {
+		gc, gi := filepath.Join(tmp, ".gitconfig"), filepath.Join(tmp, ".gitignore_global")
+		// strconv.Quote matches git's quoting for \ and " (a temp path).
+		config := append(slices.Clone(s.GitConfig), "[core]\n\texcludesFile = "+strconv.Quote(gi)+"\n"...)
+		if err := os.WriteFile(gi, s.GitIgnore, 0o600); err != nil {
+			return 1, err
+		}
+		if err := os.WriteFile(gc, config, 0o600); err != nil {
+			return 1, err
+		}
+		sc.Env = append(sc.Env, "GIT_CONFIG_GLOBAL="+gc)
+	}
 	s = &sc
 	js, err := json.Marshal(b.settings(s, runtime, dir))
 	if err != nil {

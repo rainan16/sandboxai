@@ -15,3 +15,6 @@ RUN npm i -g @anthropic-ai/sandbox-runtime@${SRT_VERSION}
 RUN mkdir -p /home/node/.ssh && echo secret > /home/node/.ssh/id_test && chown -R node:node /home/node
 USER node
 WORKDIR /home/node
+# A git identity next to a fake credential: only the identity may reach the sandbox.
+RUN git config --global user.name "Sandbox Test" && git config --global user.email test@example.com \
+	&& git config --global credential.helper "store --file /home/node/.fake-credentials"

@@ -78,6 +78,7 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 	}
 	pol.Network.Routes = routes
 	s := &backend.Session{Policy: pol, Argv: argv, Env: append(setEnv(pol), ready...)}
+	s.GitConfig, s.GitIgnore = gitGlobal(pol)
 	if !pol.NeedsProxy() {
 		return s, func() {}, nil
 	}

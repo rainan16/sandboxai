@@ -54,7 +54,9 @@ fi
 npm i -g -s "@anthropic-ai/sandbox-runtime@$SRT_VERSION"
 touch /opt/sbx-provisioned-$SRT_VERSION
 EOF
-sh bash -c 'mkdir -p ~/.ssh && [ -e ~/.ssh/id_test ] || echo secret > ~/.ssh/id_test'
+sh bash -c 'mkdir -p ~/.ssh && [ -e ~/.ssh/id_test ] || echo secret > ~/.ssh/id_test
+	[ -e ~/.gitconfig ] || { git config --global user.name "Sandbox Test" && git config --global user.email test@example.com &&
+		git config --global credential.helper "store --file ~/.fake-credentials"; }'
 
 # Copy the repo in fresh (the host's bin/ is a macOS binary).
 COPYFILE_DISABLE=1 tar --exclude=./bin -cf - . |

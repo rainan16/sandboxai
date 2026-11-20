@@ -41,6 +41,11 @@ type Session struct {
 	// Env is added to the filtered environment: API base URLs and placeholder
 	// keys. Never contains real secrets.
 	Env []string
+	// GitConfig, when set, is the sandbox's global git config (the host's
+	// user.name and user.email only): written into the run's private temp
+	// dir, GIT_CONFIG_GLOBAL points there. GitIgnore (the host's global
+	// ignore patterns, may be empty) goes next to it as core.excludesFile.
+	GitConfig, GitIgnore []byte
 	// Stdout and Stderr replace the terminal when set (used by escape tests).
 	Stdout, Stderr io.Writer
 }

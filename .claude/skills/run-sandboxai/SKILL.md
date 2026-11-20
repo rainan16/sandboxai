@@ -27,7 +27,7 @@ container on that Mac (see "Linux from the Mac"). WSL2 not run from this skill.
 ## Run (agent path): the smoke driver
 
 ```bash
-.claude/skills/run-sandboxai/smoke.sh            # build + 20 checks, ~10 s, no API cost
+.claude/skills/run-sandboxai/smoke.sh            # build + 22 checks, ~10 s, no API cost
 .claude/skills/run-sandboxai/smoke.sh --escape   # + doctor --test (45 escape tests)
 .claude/skills/run-sandboxai/smoke.sh --claude   # + one real `claude -p` through the proxy (uses your login)
 ```
@@ -37,7 +37,8 @@ real key not in sandbox env, unlisted env stripped, proxy key injection (fake
 key -> Anthropic answers 401), unlisted host blocked (the proxy's 403),
 `--allow-net` host reachable, project write ok, a canary file in the real home
 unreadable (with the real and with a scratch HOME), `~/.ssh` unreadable
-(SKIP if missing), `~` refused as workdir, bash preset with piped stdin,
+(SKIP if missing), `~` refused as workdir, git identity from the host with
+`~/.gitconfig` unreadable and no hidden-home warning, bash preset with piped stdin,
 `allow` add/list/rm against a scratch HOME, secret-looking `--env` refused.
 
 Add a check for the change you made: `check NAME EXIT -- CMD`,
@@ -49,7 +50,8 @@ Add a check for the change you made: `check NAME EXIT -- CMD`,
 Any change to `internal/backend`, `platform`, or Linux-only paths (`Grants.Linux`,
 WSL, local ports) needs a Linux run. `linux/linux.sh` builds an image like CI's
 `escape-linux` job (Debian bookworm, Node 24, Go 1.24, srt 0.0.83, bubblewrap,
-socat, ripgrep; non-root user `node` with a fake `~/.ssh`), copies the repo in
+socat, ripgrep; non-root user `node` with a fake `~/.ssh` and a `~/.gitconfig`
+holding an identity and a fake credential entry), copies the repo in
 (read-only mount, without `bin/`, so the host's macOS binary is untouched) and
 builds there.
 

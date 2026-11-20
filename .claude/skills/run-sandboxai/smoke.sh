@@ -98,6 +98,16 @@ check      "~ refused as workdir"            1 -- "$SB" run --dry-run -- true
 popd >/dev/null || exit 1
 unreadable "scratch HOME: real home file unreadable" -- scratch "$SB" run -- cat "$CANARY"
 
+echo "== git (real HOME: identity from the host, ~/.gitconfig itself stays hidden)"
+if email=$(git config --global --get user.email); then
+	contains "git identity inside"           "$email" -- "$SB" run -- git config user.email
+else echo "SKIP  git identity inside (no host user.email)"; fi
+git init -q . # on the host: a repo, so git inside reads its ignore files
+lacks    "git: no hidden-home warning"     'unable to access' -- "$SB" run -- git status
+if [ -f ~/.gitconfig ]; then
+	unreadable "~/.gitconfig unreadable"     -- "$SB" run -- cat ~/.gitconfig
+else echo "SKIP  ~/.gitconfig unreadable (no ~/.gitconfig)"; fi
+
 echo "== shell preset, commands piped on stdin (real HOME)"
 contains "bash preset runs sandboxed"    SANDBOX=1 -- sh -c "printf 'echo SANDBOX=\$SANDBOX_RUNTIME\n' | '$SB' run bash"
 
