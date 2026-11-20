@@ -1,0 +1,17 @@
+# Linux test box for sandboxai: same runtime deps as CI's escape-linux job.
+# Built and run by linux.sh; needs --privileged so bubblewrap can create namespaces.
+FROM docker.io/library/golang:1.24-bookworm AS go
+
+FROM docker.io/library/node:24-bookworm
+COPY --from=go /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH
+RUN apt-get update && apt-get install -y --no-install-recommends \
+	bubblewrap socat ripgrep netcat-openbsd curl make git ca-certificates \
+	&& rm -rf /var/lib/apt/lists/*
+# Keep in step with backend.SrtVersion.
+ARG SRT_VERSION=0.0.83
+RUN npm i -g @anthropic-ai/sandbox-runtime@${SRT_VERSION}
+# Non-root user with a real home, like a developer machine (the node image's uid 1000).
+RUN mkdir -p /home/node/.ssh && echo secret > /home/node/.ssh/id_test && chown -R node:node /home/node
+USER node
+WORKDIR /home/node
