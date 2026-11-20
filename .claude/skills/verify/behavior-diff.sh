@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Behaviour diff: build the binary at a git ref (default HEAD) and from the
+# working tree, run the same CLI cases with both, diff the output.
+# A refactoring should give no diff. Nothing is executed in a sandbox:
+# every case is --dry-run, help, or a refusal.
+#
+#   .claude/skills/verify/behavior-diff.sh [REF]     # REF: HEAD (default), main, HEAD~1, a tag
+#
+# Exit 0 = identical, 1 = differences (printed as a unified diff), 2 = setup error.
+set -uo pipefail
+
+ref=${1:-HEAD}
+repo=$(git rev-parse --show-toplevel) || exit 2
+work=$(mktemp -d "${TMPDIR:-/tmp}/sbx-verify.XXXXXX")
+trap 'git -C "$repo" worktree remove --force "$work/base-src" >/dev/null 2>&1; rm -rf "$work"' EXIT
+
+git -C "$repo" worktree add --detach -q "$work/base-src" "$ref" || { echo "cannot check out $ref"; exit 2; }
+(cd "$work/base-src" && go build -trimpath -o "$work/base" ./cmd/sandboxai) || { echo "build of $ref failed"; exit 2; }
+(cd "$repo" && go build -trimpath -o "$work/new" ./cmd/sandboxai) || { echo "build of working tree failed"; exit 2; }
+
+# Fixed project folder so paths match between the two runs.
+proj="$work/proj"
+mkdir -p "$proj/sub" "$work/home"
+real_home=$HOME
+
+# Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
+# (cwd = real HOME), scratch (HOME = empty scratch dir, cwd = project). Real
+# HOME on purpose for most: presets need it, and both binaries see the same
+# saved allowances.
+cases=(
+  "help|proj|help"
+  "version|proj|version"
+  "allow-list|proj|allow list"
+  "strict-status|proj|strict"
+  "env|proj|run --dry-run -- env"
+  "secret-anthropic|proj|run --dry-run --secret anthropic --allow-net example.com -- env"
+  "secret-openai|proj|run --dry-run --secret openai -- env"
+  "grants|proj|run --dry-run --allow-read $proj/sub --allow-write /tmp --env EDITOR -- true"
+  "local-ports|proj|run --dry-run --allow-local-ports -- true"
+  "strict-run|proj|run --dry-run --strict --allow-web-search -- true"
+  "srt-json|proj|run --dry-run --srt -- true"
+  "claude|proj|run --dry-run claude -p hi"
+  "claude-default|proj|run --dry-run"
+  "claude-strict|proj|run --dry-run --strict claude"
+  "opencode|proj|run --dry-run opencode run hi"
+  "bash|proj|run --dry-run bash"
+  "zsh|proj|run --dry-run zsh"
+  "refuse-home-workdir|home|run --dry-run -- true"
+  "refuse-root-grant|proj|run --dry-run --allow-read / -- true"
+  "refuse-home-grant|proj|run --dry-run --allow-write $HOME -- true"
+  "refuse-deep-wildcard|proj|run --dry-run --allow-net *.*.example.com -- true"
+  "refuse-secret-env|proj|run --dry-run --env GITHUB_TOKEN -- true"
+  "refuse-unknown-secret|proj|run --dry-run --secret nope -- true"
+  "refuse-unknown-flag|proj|run --nope -- true"
+  "unknown-command|proj|nope"
+  "scratch-env|scratch|run --dry-run -- env"
+  "scratch-srt-json|scratch|run --dry-run --srt -- true"
+  "scratch-refuse-account-home|scratch|run --dry-run --allow-read $real_home -- true"
+  "scratch-allow-list|scratch|allow list"
+)
+
+# Per-run values that legitimately differ between runs.
+normalize() {
+  sed -E \
+    -e "s#$work/(base|new)#<BIN>#g" \
+    -e 's#127\.0\.0\.1:[0-9]+#127.0.0.1:<PORT>#g'
+}
+
+run_all() { # $1 = binary name (base|new); one output file per case
+  local out="$work/out/$1" c name where args dir home
+  mkdir -p "$out"
+  for c in "${cases[@]}"; do
+    IFS='|' read -r name where args <<<"$c"
+    dir=$proj home=$real_home
+    case $where in
+      home) dir=$real_home ;;
+      scratch) home=$work/home ;;
+    esac
+    {
+      echo "=== $name ($where): sandboxai $args"
+      # shellcheck disable=SC2086 # word splitting of args is intended
+      (cd "$dir" && set -f && HOME=$home "$work/$1" $args 2>&1)
+      echo "--- exit $?"
+    } | normalize >"$out/$name"
+  done
+}
+
+run_all base
+run_all new
+
+if (cd "$work/out" && diff -ru base new); then
+  echo "behavior-diff: ${#cases[@]} cases identical ($ref vs working tree)"
+  exit 0
+fi
+echo "behavior-diff: differences above (base = $ref, new = working tree); changed cases:"
+(cd "$work/out" && diff -rq base new | sed -E 's#^Files base/([^ ]+) .*#  \1#')
+exit 1
