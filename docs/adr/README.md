@@ -1,5 +1,7 @@
 # Architecture Decision Records
 
+`key-decisions.md` sums up the decisions in force, one line each.
+
 Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Superseded. New decisions get the next number; superseded ADRs stay and link to their replacement.
 
 | # | Decision | Status | Date |
