@@ -84,6 +84,7 @@ jobs:
       - name: The userns fix doctor names
         run: |
           test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          echo "::notice::expected: doctor must FAIL (namespaces) before the fix and name it; then it runs that fix"
           if ./bin/sandboxai doctor > doctor.txt; then cat doctor.txt; echo "::error::doctor passed with the restriction on"; exit 1; fi
           cat doctor.txt
           fix=$(sed -n 's/.*Run: `\([^`]*\)`.*/\1/p' doctor.txt)
