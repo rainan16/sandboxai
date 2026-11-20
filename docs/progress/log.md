@@ -2,6 +2,9 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-20 — LOGNAME passed into the sandbox
+- `LOGNAME` passed like `USER` (was stripped; Claude Code then showed `LOGNAME=root`). Verified: inside `LOGNAME=andiprivat`; behaviour diff changes only the env line and help. Recorded: G24 (srt's proxy username holds the command), F45 (git identity without `~/.gitconfig`).
+
 ## 2026-11-20 — Account home hidden even with another HOME
 - With `HOME=<scratch>` (the documented way to test `allow`) the real home was readable inside: `ls ~/.ssh` listed keys, the G1 canary was readable. Every deny was built from `$HOME` (`os.UserHomeDir`). Now `policy.Default` also hides the account's home from the OS user database (`os/user`; without cgo only `/etc/passwd` on Linux, LDAP accounts not covered, G23) and adds its credential denies when it differs from `$HOME`; workdir and grants may not contain it either. `$HOME` still decides config and agent state, so scratch-HOME tests keep working. Skipped: account home `/` or missing. Trade-off: with a scratch HOME, tools installed under the real home (`~/.local/bin`, nvm) are hidden too (EPERM); a preset's own binary there is still opened (`openAgentBinary` checks both homes), but presets need the real HOME anyway (login, config). `doctor` says so: `info home` when HOME is not the account home, `warn home` naming the first PATH entry under the account home (not a FAIL).
 - Not an escape before: only whoever starts sandboxai sets its HOME, and a nested run stays inside the outer sandbox. Defense in depth for launchers with a wrong HOME and for tests that looked safer than real runs.

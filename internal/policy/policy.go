@@ -226,7 +226,7 @@ func Default(workdir string) Policy {
 		HideRead:  hide,
 		Deny:      defaultDeny(hs...),
 		DenyWrite: projectAgentConfig(workdir),
-		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "SHELL", "TMPDIR"},
+		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "LOGNAME", "SHELL", "TMPDIR"},
 	}
 }
 

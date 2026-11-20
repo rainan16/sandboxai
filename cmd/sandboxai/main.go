@@ -112,7 +112,8 @@ e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   -v                    log every proxied request
 
 The agent never sees real API keys or your environment: everything is
-stripped except PATH, HOME, LANG, TERM, USER, SHELL, TMPDIR and --env names.
+stripped except PATH, HOME, LANG, TERM, USER, LOGNAME, SHELL, TMPDIR and
+--env names.
 
 --secret anthropic|openai: the command gets the API's base URL and a
 placeholder key; the real key (ANTHROPIC_API_KEY, OPENAI_API_KEY) stays on

@@ -99,6 +99,13 @@ func TestLoadPolicyFileChecks(t *testing.T) {
 	}
 }
 
+// LOGNAME passes like USER: unset, tools (and Claude Code) fall back to root.
+func TestDefaultPassesLogname(t *testing.T) {
+	if env := Default(t.TempDir()).Env; !slices.Contains(env, "LOGNAME") || !slices.Contains(env, "USER") {
+		t.Errorf("Default Env = %v, want LOGNAME and USER", env)
+	}
+}
+
 // WSL2: Windows drives (also outside /mnt) and interop are hidden by
 // default, and a policy file cannot drop them; plain Linux is unchanged.
 func TestDefaultHidesWSL(t *testing.T) {
