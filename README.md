@@ -326,7 +326,7 @@ hooks for the host, reading your real home with another `HOME`.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (working: 35/35 escape tests on Ubuntu 24.04 and 26.04 in CI, 37/37 on a real WSL2 host (Ubuntu 22.04); Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
+| Linux / WSL2 | `srt` Linux path (working: 37 escape tests on Ubuntu 24.04 and 26.04 in CI; a real WSL2 host (Ubuntu 22.04) passed 37/37 before the 2 scratch-HOME tests were added; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
@@ -394,7 +394,7 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** `srt` backend on macOS (45/45 escape tests), Linux (35/35 on Ubuntu 24.04 and 26.04) and WSL2 (37/37 on a real host), `claude`, `opencode`, `bash` and
+**Working:** `srt` backend on macOS (45/45 escape tests), Linux (37 escape tests in CI on Ubuntu 24.04 and 26.04) and WSL2 (37/37 on a real host, before the 2 scratch-HOME tests), `claude`, `opencode`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude and OpenCode, strict mode for the model API's server-side web tools,
