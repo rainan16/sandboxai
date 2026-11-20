@@ -17,7 +17,7 @@ You will get a reply within 7 days. Please allow time for a fix before disclosin
 
 In scope:
 - sandbox escapes: reading denied paths, writing outside granted paths, running code on the host
-- secrets reaching the sandbox: host env vars, API keys, OAuth tokens
+- secrets reaching the sandbox: host env vars, API keys, OAuth tokens, anything from your global git config beyond `user.name`, `user.email` and the global ignore patterns
 - egress to hosts not on the allow list, or past the proxy; an allow entry matching more than it says (e.g. `*.gitlab.com` reaching `gitlab.com.evil.com`)
 - the agent reading or changing SandboxAI's own config (`~/.config/sandboxai/config.json`), or a project file widening the sandbox without `--policy`
 - fail-open behavior: running unsandboxed or with a weaker backend without an error

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-17. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports), 0015 (Ubuntu userns: srt's sysctl; supersedes 0014), 0016 (opencode preset).
+Last updated: 2026-11-20. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 0010 (srt), 0012 (strict mode), 0013 (local ports), 0015 (Ubuntu userns: srt's sysctl; supersedes 0014), 0016 (opencode preset).
 
 ## Current goal: srt as the engine, Mac first, then Linux/WSL2
 1. Run Anthropic srt (`@anthropic-ai/sandbox-runtime`) on macOS with sandboxai as a wrapper. **Done.**
@@ -15,7 +15,7 @@ Mac milestone (reached 2026-11-14):
 - Strict mode available (off by default): model API server-side web tools blocked on request (G17, ADR 0012, 2026-11-14).
 
 ## Where things stand
-- Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend. `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` on every push/PR: ubuntu-24.04 and ubuntu-26.04, 29/29 each (2026-11-15). Release builds linux arm64/amd64 tarballs too.
+- Linux backend (2026-11-15): srt bubblewrap path, same `srt` backend. `doctor --test` 29/29 in Docker (Debian 12, Node 24, bwrap 0.8.0, socat 1.7.4, arm64); CI `escape-linux` on every push/PR: ubuntu-24.04 and ubuntu-26.04, 29/29 each (2026-11-15). Release builds linux arm64/amd64 tarballs too. 2026-11-20: 37/37 in CI and locally from the Mac (Debian container, Lima VMs on Ubuntu 24.04 and 26.04 with the AppArmor restriction: `run-sandboxai` skill).
   - Preflight rows: kernel (WSL1 refused), arch (amd64/arm64: srt's seccomp filters), bubblewrap >= 0.5, `namespaces` (probe: bwrap, then bwrap -> shell -> seccomp helper like srt), socat, srt, Node, ripgrep. A missing seccomp helper blocks the run (srt would run without its Unix-socket filter).
   - srt's seccomp helper is pinned in srt's settings (`seccomp.applyPath`): the root-owned copy if installed, else the one in srt's npm package (found through the srt link, else `npm root -g`; must be srt 0.0.83).
   - Ubuntu 24.04+ (most WSL2): AppArmor restricts user namespaces. `doctor` names srt's documented fix (permanent sysctl in `/etc/sysctl.d/99-srt-userns.conf`, link to srt's README, cost stated: machine-wide); 25.04+ also need Ubuntu's `bwrap-userns-restrict` disabled (not in srt's README), same command. Our AppArmor policy (ADR 0014) did not work and is removed: bwrap's no_new_privs blocks any profile switch that would give srt's helper capabilities (ADR 0015). Open issue (not filed): srt helper without a nested userns. P9.
@@ -37,6 +37,7 @@ Mac milestone (reached 2026-11-14):
 - By design: agent settings are changed only on the host (settings.json read-only inside; `/model` etc. last one session, Claude's note says so). Fullscreen TUI: on the host Claude Code turns it on via a rollout flag, which reads as off inside (nonessential traffic disabled), so the classic renderer is used and its last frame stays on screen after exit. Fix: `"tui": "fullscreen"` in host `~/.claude/settings.json`, or `CLAUDE_CODE_NO_FLICKER=1` on the host (passed through by the claude preset). Known limit: inside herdr the last frame still stays on screen (gaps F14).
 - `run opencode` (2026-11-15, ADR 0016, OpenCode >= 2.3.0): routes `anthropic` and `openai`, key from the host env or `opencode auth export` (stored keys read on the host, once per run); provider baseURLs and the sandbox note via `OPENCODE_CONFIG_CONTENT`. Own data/state/cache in `~/.local/state/sandboxai/opencode` (host database holds all credentials: hidden; sessions separate, F32); host config and `~/.opencode` read-only; every command `--standalone` (never the host background service; its password files hidden); host model catalog passed in. Project `opencode.json`/`.opencode/` deny-write for every run. Proxy refuses tunnels to route hosts (OpenAI Responses WebSocket; client falls back to HTTP). Verified: `opencode run` inside reaches both APIs with the injected stored key, escape tests 43/43 macOS, Linux Docker: new tests pass. GitHub Copilot (2026-11-17): host login -> placeholder login in the sandbox store, proxy adds the real token (API from the host login, incl. plan/Enterprise hosts, untested with a real one; a bad login only drops Copilot, F31). Not yet: interactive TUI with a working key (F34); other providers/OAuth/local models (F31); host config readable, doctor warns (G22); XDG redirect hits all tools (F35); nested project config protected on macOS only (F36).
 - `run bash` / `run zsh` (shell presets): rc files and history come from `~/.local/state/sandboxai/shell/` (rc read-only inside, edit on the host); real `~/.zshrc`/`~/.bashrc` stay hidden. Each run gets a private writable `TMPDIR` and a private `XDG_RUNTIME_DIR` for Unix sockets (both removed on exit; sockets only there, F17). `mktemp` without `-p` fails (gaps F16).
+- git (F45, 2026-11-20): commits inside carry the host's `user.name`/`user.email` and its global ignore patterns via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` stays hidden. `LOGNAME` passed like `USER`.
 - No token refresh by sandboxai: expired host login → run `claude` once outside the sandbox.
 - `make check` (gofmt, staticcheck, vet on darwin/linux/windows, tests with -race) passes, locally and in CI (Linux, every push/PR). Escape tests in CI: Linux (ubuntu-24.04, ubuntu-26.04) every push/PR; macOS manual runs only (cost), last 36/36 on `8695df3` (2026-11-15).
 - Code is srt-only: bwrap, wintoken, microvm, Linux socket bridge, `/r/NAME` proxy path, `--isolation`/`--backend` flags removed (backup `misc/removed-non-srt/`).
@@ -46,12 +47,13 @@ Mac milestone (reached 2026-11-14):
 
 ## Next steps (in order)
 0. **When the repo goes public: do gaps P5 first** (version-free README release links, drop the README bump from `make release` and its check from `release.yml`). CI fails on public until done; provenance and free macOS runs start then.
-1. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
-2. Keep CI green: `make check` and the Linux escape tests (`escape-linux` on ubuntu-24.04 and -26.04, userns restriction off as srt documents) per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps. P9 open (not filed): srt helper without a nested userns. srt bump: update `SrtVersion` and the CI npm lines.
-3. Presets: opencode done (2026-11-15); next: a real TUI session with a working key (F34), more providers (F31). Then codex (incl. `Instruct`; check its server-side tools for strict mode, G17).
-4. WSL2: done on a real host (2026-11-17, P2). Left: interactive `run claude` TUI in herdr/Windows Terminal, npm-installed claude under nvm (F38), Ubuntu 24.04 WSL2 (P9 sysctl). Then README Linux Quick Start polish.
-5. Later: native Windows on srt (alpha, P1).
-6. Later: interactive host approval (needs srt to report its host denials, or our proxy as the only gate; F3), full audit log, keychain secrets, microvm.
+1. **Next: `git push` inside via a proxy route with the host's token (gaps F46)**, limited to allowed repos, no force pushes or ref deletion.
+2. Longer real session with `run claude` (first findings: state saves fixed, settings host-only; resume hint prints on exit).
+3. Keep CI green: `make check` and the Linux escape tests (`escape-linux` on ubuntu-24.04 and -26.04, userns restriction off as srt documents) per push/PR; run the macOS escape tests by hand (`gh workflow run ci`) after srt or Claude bumps. P9 open (not filed): srt helper without a nested userns. srt bump: update `SrtVersion` and the CI npm lines.
+4. Presets: opencode done (2026-11-15); next: a real TUI session with a working key (F34), more providers (F31). Then codex (incl. `Instruct`; check its server-side tools for strict mode, G17).
+5. WSL2: done on a real host (2026-11-17, P2). Left: interactive `run claude` TUI in herdr/Windows Terminal, npm-installed claude under nvm (F38), Ubuntu 24.04 WSL2 (P9 sysctl). Then README Linux Quick Start polish.
+6. Later: native Windows on srt (alpha, P1).
+7. Later: interactive host approval (needs srt to report its host denials, or our proxy as the only gate; F3), full audit log, keychain secrets, microvm.
 
 ## Packaging (decided 2026-11-14)
 - Step 1: srt unbundled (npm + Node), to get everything working and learn how srt works.

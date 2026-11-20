@@ -2,6 +2,10 @@
 
 Short entries: decision, result, what was verified. Details live in ADRs, `gaps.md` and git history.
 
+## 2026-11-20 — git identity inside without ~/.gitconfig (F45)
+- git inside had no name/email (home hidden) and warned about `~/.config/git/ignore` on every add/status. `~/.gitconfig` stays hidden (it can hold tokens); the host reads `user.name`/`user.email` with `git -C <workdir> config --global --includes` (includeIf per folder) and the global ignore file, srt writes both into the run's temp dir, `GIT_CONFIG_GLOBAL` points there. Not env `GIT_AUTHOR_*`: those would beat a repo's own `user.email`. Skipped with an own `GIT_CONFIG_GLOBAL` or a grant on the global config; macOS without developer tools: skipped (the `/usr/bin/git` stub opens a dialog).
+- Verified: unit tests (identity only, no credential/token/insteadOf/extraHeader; includeIf; ignore file; skips); real run: commit inside as the host identity, no warning, `~/.gitconfig` still EPERM; smoke has 3 git checks (the warning check fails on the old code).
+
 ## 2026-11-20 — LOGNAME passed into the sandbox
 - `LOGNAME` passed like `USER` (was stripped; Claude Code then showed `LOGNAME=root`). Verified: inside `LOGNAME=andiprivat`; behaviour diff changes only the env line and help. Recorded: G24 (srt's proxy username holds the command), F45 (git identity without `~/.gitconfig`).
 

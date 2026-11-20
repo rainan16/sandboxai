@@ -4,7 +4,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 
 - Single Go binary, no daemon (0002); srt (Node) + ripgrep are runtime dependencies for now.
 - Fail closed, reject WSL1 (0004). Never run unsandboxed.
-- Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Under srt our proxy is srt's `parentProxy`, with a per-run token (only in srt's settings file) so no other local process can use it.
+- Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Under srt our proxy is srt's `parentProxy`, with a per-run token (only in srt's settings file) so no other local process can use it. git: `~/.gitconfig` stays hidden (tokens); the host hands over only `user.name`/`user.email` and the global ignore patterns via a per-run `GIT_CONFIG_GLOBAL` (gaps F45).
 - No TLS interception (0007).
 - srt is the OS-level engine, unbundled for now (0010).
 - The engine is Anthropic srt on macOS and Linux/WSL2 (Node + ripgrep at runtime; Linux also bubblewrap + socat). WSL1 refused; WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden` in `Default`) and refuses drives/Windows profiles as paths; local ports refused on Linux (srt ignores them there, gaps P6); the sandbox note has a Linux variant (`Grants.Linux`).

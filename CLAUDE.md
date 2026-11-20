@@ -21,7 +21,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - `cmd/sandboxai` — CLI (run, allow, strict, doctor, version); `run` without a command runs claude; `escape.go` = `doctor --test`
 - `internal/policy` — policy model, route presets (anthropic, openai), agent presets + sandbox note (`agents.go`), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check
-- `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, Claude login, `opencode auth export`)
+- `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, Claude login, `opencode auth export`), git identity + global ignore (`git.go`)
 - `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. Other engines removed until needed; backup in `misc/removed-non-srt/`
 - `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
 - `docs/` — ADRs, `progress/` (status, log, gaps), `research/` (landscape, srt gap analysis)

@@ -78,7 +78,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 | | SandboxAI | srt alone |
 |---|---|---|
 | **Secrets stay on the host** | The agent gets a placeholder key; the SandboxAI proxy adds the real one on the way out, without TLS interception. | Key masking needs a MITM CA, and masked keys are also replaced in request bodies, so a service that stores input can echo the real key back ([#714](https://github.com/anthropics/sandbox-runtime/issues/714)). |
-| **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). | Inherits the host env and withholds only the vars you list, so shell tokens (e.g. a Claude Code session token) are visible inside. |
+| **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). git gets your `user.name`/`user.email` and global ignore patterns; `~/.gitconfig` itself (credentials, token URLs) stays hidden. | Inherits the host env and withholds only the vars you list, so shell tokens (e.g. a Claude Code session token) are visible inside. |
 | **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. | Reads allowed by default; `~/.ssh`, `~/.aws`, Keychains and `.env` are readable unless you list them. |
 | **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. | Same domain filter; no defaults for agents. |
 | **Easy, trusted grants** | Per-run flags and host-only saved allowances (`sandboxai allow`); one validation rejects `/`, `~` and broad wildcards. | JSON settings only, read from whatever path it is given. |
@@ -238,7 +238,7 @@ sandbox blocks either way.
 | | |
 |---|---|
 | **Read/write** | the project folder, plus `--allow-write PATH` / `sandboxai allow write PATH` |
-| **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.gitconfig`); the rest of your home is hidden; on WSL2 also `/mnt`, every Windows drive (wherever `wsl.conf` mounts it) and WSL interop, so Windows `.exe` files cannot start |
+| **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.config/nvim`); the rest of your home is hidden; on WSL2 also `/mnt`, every Windows drive (wherever `wsl.conf` mounts it) and WSL interop, so Windows `.exe` files cannot start |
 | **Never readable** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, OpenCode's database (stored keys) and service password, SandboxAI's own config, every `.env`, `.env.*`, `.envrc` |
 | **Never writable** | shell rc files, `.gitconfig`, `.git/hooks`, `.git/config`, `.vscode`, `.idea`, `.mcp.json`, the project's `.claude/settings*.json`, `.claude/hooks`, `.claude/skills`, `opencode.json`, `.opencode/` (in subfolders too on macOS; on Linux only in the project root), the agent's own settings, hooks, skills and plugins (anything that would run later on the host) |
 
@@ -373,6 +373,8 @@ hooks for the host, reading your real home with another `HOME`.
 | Agent settings files can't be changed inside (e.g. Claude's `/model`, `/permissions` or memory edits last only for the session; Claude shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
 | A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
+| git inside gets only your `user.name`, `user.email` and global ignore patterns, not aliases, signing or other settings from `~/.gitconfig` (commits inside are unsigned) | `sandboxai allow read ~/.gitconfig` opens the whole file, including credential settings and token URLs in it |
+| `git push` (and fetching private repos) fails inside: your git credentials, SSH keys and ssh-agent stay on the host | Commit inside, review and push on the host; push through the proxy with the host's token is planned (gaps F46) |
 | `mktemp` without `-p` fails on macOS (it ignores `TMPDIR`) | `mktemp -p "$TMPDIR"` |
 | Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be read | `--allow-read` the link target, or `sandboxai allow read PATH` |
 | `ps` and `pgrep` don't work. This is on purpose: host command lines often hold tokens, paths and hostnames, so the sandbox only sees its own processes (and macOS won't start the setuid `/bin/ps` from a sandbox) | Run `ps` on the host; inside, use `jobs` / `$!` for your own processes |
