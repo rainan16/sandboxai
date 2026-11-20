@@ -636,6 +636,7 @@ func cmdDoctor(args []string) int {
 			}
 		}
 	}
+	doctorHome()
 
 	if failed > 0 {
 		fmt.Printf("\nnot ready: %d problem(s); sandboxai refuses to run until fixed\n", failed)
@@ -836,6 +837,34 @@ func jsoncToJSON(b []byte) []byte {
 		}
 		return 0
 	})
+}
+
+// doctorHome reports a HOME other than the account's own (a test, a
+// launcher): both stay hidden, so tools installed under the account home
+// cannot start inside, and saved allowances come from $HOME.
+func doctorHome() {
+	acct := policy.AccountHome()
+	if acct == "" {
+		return
+	}
+	if home, err := os.UserHomeDir(); err != nil || home == "" {
+		doctorLine("info", "home", fmt.Sprintf("HOME is unset; your account home %s stays hidden inside", acct))
+	} else {
+		doctorLine("info", "home", fmt.Sprintf("HOME=%s is not your account home %s: both hidden inside; saved allowances and agent state follow HOME", home, acct))
+	}
+	if dir := pathUnder(acct, os.Getenv("PATH")); dir != "" {
+		doctorLine("warn", "home", fmt.Sprintf("PATH has %s (account home): tools there fail inside with \"Operation not permitted\" (an agent preset's own binary still starts); run with your real HOME", dir))
+	}
+}
+
+// pathUnder returns the first absolute PATH entry inside dir, or "".
+func pathUnder(dir, pathEnv string) string {
+	for _, p := range filepath.SplitList(pathEnv) {
+		if filepath.IsAbs(p) && policy.Within(p, dir) {
+			return p
+		}
+	}
+	return ""
 }
 
 func doctorLine(status, name, detail string) {

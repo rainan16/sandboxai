@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
 
@@ -151,7 +152,7 @@ func (p Policy) NeedsProxy() bool {
 func WSLHidden(h platform.Info) []string {
 	hide := []string{"/mnt", "/run/WSL"}
 	for _, d := range h.WinDrives {
-		if !within(d, "/mnt") {
+		if !Within(d, "/mnt") {
 			hide = append(hide, d)
 		}
 	}
@@ -161,17 +162,69 @@ func WSLHidden(h platform.Info) []string {
 // detect is the host probe; a variable so tests can fake WSL.
 var detect = platform.Detect
 
+// accountHome is the home of the account running sandboxai, from the OS user
+// database, not $HOME; a variable so tests can fake it.
+var accountHome = func() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.HomeDir
+}
+
+// AccountHome returns the account's own home when $HOME points elsewhere,
+// else "". It is hidden like $HOME and its credentials denied, so a scratch
+// or wrong HOME (a test, a launcher) never opens the real ~/.ssh. An account
+// home of / (system users) or one that does not exist holds nothing to hide.
+//
+// Linux builds without cgo read only /etc/passwd: for an LDAP/sssd account
+// Go falls back to $HOME, so this returns "" there (gaps G23).
+func AccountHome() string {
+	acct := accountHome()
+	if !filepath.IsAbs(acct) {
+		return ""
+	}
+	acct = filepath.Clean(acct)
+	if acct == filepath.Dir(acct) {
+		return ""
+	}
+	fi, err := os.Stat(acct)
+	if err != nil || !fi.IsDir() {
+		return ""
+	}
+	// The same folder on disk is one home: symlinked (/home -> /var/home) or
+	// spelled in another case (macOS, Windows).
+	if home, _ := os.UserHomeDir(); home != "" {
+		if hi, err := os.Stat(home); err == nil && os.SameFile(fi, hi) {
+			return ""
+		}
+	}
+	return acct
+}
+
+// homes returns $HOME and, when it differs, the account's own home.
+func homes() []string {
+	var out []string
+	if home, _ := os.UserHomeDir(); home != "" {
+		out = append(out, home)
+	}
+	if acct := AccountHome(); acct != "" {
+		out = append(out, acct)
+	}
+	return out
+}
+
 // Default returns a deny-by-default policy rooted at workdir.
 func Default(workdir string) Policy {
-	home, _ := os.UserHomeDir()
-	hide := []string{home}
+	hs := homes()
+	hide := slices.Clone(hs)
 	if h := detect(); h.WSL == 2 {
 		hide = append(hide, WSLHidden(h)...)
 	}
 	return Policy{
 		Workdir:   workdir,
 		HideRead:  hide,
-		Deny:      defaultDeny(home),
+		Deny:      defaultDeny(hs...),
 		DenyWrite: projectAgentConfig(workdir),
 		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "SHELL", "TMPDIR"},
 	}
@@ -207,9 +260,18 @@ func projectAgentConfig(workdir string) []string {
 	return out
 }
 
-// defaultDeny is the built-in credential deny list (gap W3).
-func defaultDeny(home string) []string {
+// defaultDeny is the built-in credential deny list (gap W3), for each home.
+func defaultDeny(homes ...string) []string {
 	deny := []string{"**/.env", "**/.env.*", "**/.envrc"}
+	for _, home := range homes {
+		deny = append(deny, homeDeny(home)...)
+	}
+	return deny
+}
+
+// homeDeny: credentials, histories and browser data in one home.
+func homeDeny(home string) []string {
+	var deny []string
 	for _, p := range []string{
 		".ssh", ".gnupg", ".aws", ".kube", ".azure", ".config/gcloud", ".config/gh",
 		".docker/config.json", ".npmrc", ".netrc", ".git-credentials", ".pypirc",

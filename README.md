@@ -42,7 +42,7 @@ sudo mv sandboxai_0.1.0-alpha.6_darwin_arm64/sandboxai /usr/local/bin/
 #    srt's documented sysctl, on 25.04+ also Ubuntu's bwrap profile off
 #    (machine-wide; trade-off: Known limits).
 
-# 3. Check the host (runs the escape tests: 43 on macOS, 35 on Linux)
+# 3. Check the host (runs the escape tests: 45 on macOS, 37 on Linux)
 sandboxai doctor --test
 
 # 4. Run Claude Code in the sandbox, from your project folder
@@ -85,7 +85,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 | **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
 | **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. | Those tools run on the provider's servers, outside any allow list. |
 | **Agents know their sandbox** | The sandbox note tells Claude which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. | Blocks look like outages (`fetch failed`, `EPERM`). |
-| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs the escape tests (43 on macOS, 35 on Linux) against the real sandbox. | No agent presets, no escape tests. |
+| **Presets and proof** | `sandboxai run` starts Claude Code ready to go; `doctor --test` runs the escape tests (45 on macOS, 37 on Linux) against the real sandbox. | No agent presets, no escape tests. |
 | **Fail closed** | Pinned srt version and preflight checks; if srt can't enforce the policy, SandboxAI refuses to run. Never unsandboxed. | Callers can fall back to running unsandboxed. |
 
 ---
@@ -304,7 +304,8 @@ machine (`127.0.0.1`) is not reachable either.
   secrets in Claude settings; the OpenCode version when installed, and
   secrets in its config
 - your saved allowances, strict mode and local ports (on Linux, saved local
-  ports are a FAIL: runs refuse them)
+  ports are a FAIL: runs refuse them); a `HOME` other than your account's
+  home (both stay hidden, so tools on `PATH` under your real home fail inside)
 - ends with `ready` or `not ready` (exit 1); run inside a sandbox, it only says
   that it checks the host
 
@@ -320,7 +321,7 @@ no_new_privs, ADR 0015).
 
 `--test` also runs the escape tests: reading secrets, writing outside the
 project, leaking env or keys, reaching unknown or internal hosts, planting
-hooks for the host.
+hooks for the host, reading your real home with another `HOME`.
 
 | Platform | Backend |
 |---|---|
@@ -393,7 +394,7 @@ Full list: [`docs/progress/gaps.md`](docs/progress/gaps.md).
 
 ## 🗺️ Status and roadmap
 
-**Working:** `srt` backend on macOS (43/43 escape tests), Linux (35/35 on Ubuntu 24.04 and 26.04) and WSL2 (37/37 on a real host), `claude`, `opencode`, `bash` and
+**Working:** `srt` backend on macOS (45/45 escape tests), Linux (35/35 on Ubuntu 24.04 and 26.04) and WSL2 (37/37 on a real host), `claude`, `opencode`, `bash` and
 `zsh` presets, proxy with key injection and allow list, saved allowances
 for hosts and folders (`sandboxai allow`), `doctor` checklist, blocked hosts and
 folders explained to Claude and OpenCode, strict mode for the model API's server-side web tools,

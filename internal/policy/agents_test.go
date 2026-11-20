@@ -200,8 +200,8 @@ func TestSandboxNoteHelp(t *testing.T) {
 		{"/usr/local/bin/sandboxai", "/home/u", false},
 		{"/home/user2/bin/sandboxai", "/home/u", false},
 	} {
-		if got := within(tc.path, tc.dir); got != tc.want {
-			t.Errorf("within(%q, %q) = %v, want %v", tc.path, tc.dir, got, tc.want)
+		if got := Within(tc.path, tc.dir); got != tc.want {
+			t.Errorf("Within(%q, %q) = %v, want %v", tc.path, tc.dir, got, tc.want)
 		}
 	}
 }
@@ -218,8 +218,8 @@ func TestRealPathSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	exe := realPath(filepath.Join(link, "bin"))
-	if !within(exe, realPath(link)) {
-		t.Errorf("within(%q, realPath(%q)) = false, want true", exe, link)
+	if !Within(exe, realPath(link)) {
+		t.Errorf("Within(%q, realPath(%q)) = false, want true", exe, link)
 	}
 }
 
@@ -485,7 +485,31 @@ func TestOpenAgentScript(t *testing.T) {
 	// nvm: node itself in home, the case that still warns.
 	nvmNode := write(filepath.Join(home, ".nvm", "versions", "node", "v22", "bin", "node"), "\x7fELF")
 	t.Setenv("PATH", filepath.Dir(nvmNode))
-	if got := scriptInterpreter(shebang(filepath.Join(pkg, "bin", "opencode"))); got != nvmNode || !within(got, realPath(home)) {
+	if got := scriptInterpreter(shebang(filepath.Join(pkg, "bin", "opencode"))); got != nvmNode || !Within(got, realPath(home)) {
 		t.Errorf("interpreter %q, want %s in home", got, nvmNode)
+	}
+}
+
+// HOME points elsewhere (a scratch HOME): an agent installed in the account
+// home is hidden too and must be opened like one in $HOME.
+func TestOpenAgentBinaryAccountHome(t *testing.T) {
+	defer func(f func() string) { accountHome = f }(accountHome)
+	scratch, acct := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", scratch)
+	accountHome = func() string { return acct }
+	bin := filepath.Join(acct, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("\x7fELF"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	work := filepath.Join(scratch, "work")
+	p := Policy{Workdir: work}
+	argv := p.openAgentBinary(scratch, []string{"claude"})
+	real := realPath(filepath.Join(bin, "claude"))
+	if link := filepath.Join(agentLinkDir(scratch, real), "claude"); argv[0] != link || !slices.Contains(p.ReadOnly, real) {
+		t.Fatalf("argv %q, grants %q: want %s opened via %s", argv, p.ReadOnly, real, link)
 	}
 }

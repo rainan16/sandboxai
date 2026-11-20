@@ -8,7 +8,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 - No TLS interception (0007).
 - srt is the OS-level engine, unbundled for now (0010).
 - The engine is Anthropic srt on macOS and Linux/WSL2 (Node + ripgrep at runtime; Linux also bubblewrap + socat). WSL1 refused; WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden` in `Default`) and refuses drives/Windows profiles as paths; local ports refused on Linux (srt ignores them there, gaps P6); the sandbox note has a Linux variant (`Grants.Linux`).
-- One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants (WSL2: no drive, `/mnt` or Windows profile), `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
+- One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants (the account's home too, hidden even when `HOME` points elsewhere) (WSL2: no drive, `/mnt` or Windows profile), `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
 - Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
 - Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
 - Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`). Linux: refused (srt's own localhost per sandbox).

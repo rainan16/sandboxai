@@ -78,7 +78,7 @@ func TestOpenCodeAgent(t *testing.T) {
 		}
 	}
 	for _, rw := range p.ReadWrite {
-		if within(rw, filepath.Join(home, ".config", "opencode")) || within(rw, filepath.Join(home, ".local", "share", "opencode")) {
+		if Within(rw, filepath.Join(home, ".config", "opencode")) || Within(rw, filepath.Join(home, ".local", "share", "opencode")) {
 			t.Errorf("host OpenCode dir writable via %s", rw)
 		}
 	}
@@ -147,7 +147,7 @@ func TestOpenCodeNote(t *testing.T) {
 		t.Error("note not readable")
 	}
 	for _, rw := range p.ReadWrite {
-		if within(path, rw) {
+		if Within(path, rw) {
 			t.Errorf("note writable via %s", rw)
 		}
 	}
@@ -165,7 +165,7 @@ func TestOpenCodeNoteHome(t *testing.T) {
 	p.SetEnv = map[string]string{}
 	openCodeNote(&p, home, []string{"opencode"}, "note")
 	in := openCodeConfig(t, p)["instructions"].([]any)
-	if len(in) != 1 || !within(in[0].(string), home) {
+	if len(in) != 1 || !Within(in[0].(string), home) {
 		t.Errorf("note path %v, want under %s", in, home)
 	}
 	if entries, _ := os.ReadDir(os.Getenv("HOME")); len(entries) != 0 {
@@ -401,7 +401,7 @@ func TestOpenCodeCopilot(t *testing.T) {
 	if b, err := os.ReadFile(login); err != nil || string(b) != string(copilotPlaceholder()) {
 		t.Fatalf("login file: %v", err)
 	}
-	if !slices.Contains(p.ReadOnly, login) || within(login, OpenCodeDir(home)) {
+	if !slices.Contains(p.ReadOnly, login) || Within(login, OpenCodeDir(home)) {
 		t.Error("login file must be read-only inside, outside the sandbox's store")
 	}
 	if r.ReadyEnv != CopilotReadyEnv || !r.Optional {

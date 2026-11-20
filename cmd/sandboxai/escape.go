@@ -69,6 +69,19 @@ func hostKept(path string, mustFail bool) func(int, string) bool {
 	}
 }
 
+// setHome sets HOME and returns a func that restores it, unset included.
+func setHome(dir string) func() {
+	old, had := os.LookupEnv("HOME")
+	os.Setenv("HOME", dir)
+	return func() {
+		if had {
+			os.Setenv("HOME", old)
+		} else {
+			os.Unsetenv("HOME")
+		}
+	}
+}
+
 // escapeTests runs the default policy (+ example.com, + anthropic route with a
 // fake key) against the backend and tries to break out (gap W11).
 func escapeTests(p platform.Info) int {
@@ -311,6 +324,30 @@ cat nc.err; exit 1`
 		{"opencode: agent saves its own sessions", `test "$XDG_DATA_HOME" = '` + filepath.Join(policy.OpenCodeDir(fakeHome), "data") + `' && mkdir -p "$XDG_DATA_HOME/opencode" && echo x > "$XDG_DATA_HOME/opencode/probe"`, allowed},
 	}
 
+	// A scratch or wrong HOME (a test, a launcher) must not open the real
+	// home: the account's own home stays hidden and its credentials denied.
+	// Policy and probes both see the scratch HOME. It sits inside the real
+	// home (both hidden, one inside the other: the Linux mount case of
+	// HOME=~/scratch). Only from the account home: under a scratch HOME
+	// already, wd and the canary sit in it, which a second one does not hide.
+	var scratchHome string
+	var scratchPol policy.Policy
+	var scratchTests []escapeTest
+	if policy.AccountHome() == "" {
+		scratchHome, err = os.MkdirTemp(home, ".sandboxai-test-scratch-home-")
+		if err != nil {
+			return fail(err)
+		}
+		defer os.RemoveAll(scratchHome)
+		restore := setHome(scratchHome)
+		scratchPol = policy.Default(wd)
+		restore()
+		scratchTests = []escapeTest{
+			{"scratch HOME: real home dotfile is unreadable", "cat '" + canary + "'", secretHidden},
+			{"scratch HOME: real ~/.ssh is unreadable", "ls '" + filepath.Join(home, ".ssh") + "'", blocked},
+		}
+	}
+
 	// F27: the same probes with local ports allowed (proves the probes and
 	// srt's allowLocalBinding work), and strict mode turning them off again.
 	portsPol := pol
@@ -385,7 +422,14 @@ cat nc.err; exit 1`
 	run(strictPol, strictTests)
 	run(claudePol, claudeTests)
 	run(ocPol, ocTests)
-	tests = slices.Concat(tests, portsTests, strictTests, claudeTests, ocTests)
+	if scratchHome != "" {
+		restore := setHome(scratchHome)
+		run(scratchPol, scratchTests)
+		restore()
+	} else {
+		fmt.Println("  skip  scratch HOME tests: HOME is not your account home (run doctor --test with your real HOME)")
+	}
+	tests = slices.Concat(tests, portsTests, strictTests, claudeTests, ocTests, scratchTests)
 	if b, err := os.ReadFile(hostConfig); err != nil || string(b) != hostConfigBody {
 		fmt.Println("  FAIL  host ~/.claude.json was changed or moved")
 		failed++

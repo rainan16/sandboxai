@@ -78,7 +78,15 @@ func (p *Policy) openAgentBinary(home string, argv []string) []string {
 		return argv
 	}
 	real := realPath(bin)
-	if !within(real, realPath(home)) {
+	// The account home is hidden too when HOME points elsewhere (AccountHome).
+	hidden := []string{realPath(home)}
+	if acct := AccountHome(); acct != "" {
+		hidden = append(hidden, realPath(acct))
+	}
+	inHome := func(path string) bool {
+		return slices.ContainsFunc(hidden, func(d string) bool { return Within(path, d) })
+	}
+	if !inHome(real) {
 		return argv
 	}
 	if shebang, ok := readShebang(real); ok {
@@ -89,8 +97,8 @@ func (p *Policy) openAgentBinary(home string, argv []string) []string {
 		open := scriptModulesDir(real)
 		p.ReadOnly = append(p.ReadOnly, open)
 		readable := slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)
-		if in := scriptInterpreter(shebang); in != "" && within(in, realPath(home)) &&
-			!slices.ContainsFunc(readable, func(d string) bool { return within(in, realPath(d)) }) {
+		if in := scriptInterpreter(shebang); in != "" && inHome(in) &&
+			!slices.ContainsFunc(readable, func(d string) bool { return Within(in, realPath(d)) }) {
 			fmt.Fprintf(os.Stderr, "sandboxai: warning: %s runs on %s, which is in your home folder (nvm?) and hidden inside: it may not start; install %s natively or outside home (gaps F38)\n", real, in, filepath.Base(argv[0]))
 		}
 		return append([]string{real}, argv[1:]...)
@@ -279,11 +287,11 @@ func helpInside(p *Policy) bool {
 		return false
 	}
 	in := func(dirs []string) bool {
-		return slices.ContainsFunc(dirs, func(d string) bool { return within(exe, realPath(d)) })
+		return slices.ContainsFunc(dirs, func(d string) bool { return Within(exe, realPath(d)) })
 	}
 	// Deny wins even inside grants. Glob entries (**/.env) never name the binary.
 	denied := slices.ContainsFunc(p.Deny, func(d string) bool {
-		return !strings.ContainsAny(d, "*?[") && within(exe, realPath(d))
+		return !strings.ContainsAny(d, "*?[") && Within(exe, realPath(d))
 	})
 	return !denied && (!in(p.HideRead) || in(slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)))
 }
@@ -296,8 +304,8 @@ func realPath(path string) string {
 	return filepath.Clean(path)
 }
 
-// within reports whether path is dir or below it.
-func within(path, dir string) bool {
+// Within reports whether path is dir or below it.
+func Within(path, dir string) bool {
 	rel, err := filepath.Rel(dir, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

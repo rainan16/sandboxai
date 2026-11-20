@@ -97,7 +97,7 @@ func HostRunnable(bin string, writable []string) (string, bool) {
 	paths := []string{filepath.Clean(bin), filepath.Join(realPath(filepath.Dir(bin)), filepath.Base(bin)), real}
 	for _, d := range writable {
 		for _, dir := range []string{filepath.Clean(d), realPath(d)} {
-			if slices.ContainsFunc(paths, func(p string) bool { return within(p, dir) }) {
+			if slices.ContainsFunc(paths, func(p string) bool { return Within(p, dir) }) {
 				return "", false
 			}
 		}

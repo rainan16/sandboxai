@@ -10,7 +10,7 @@ Last updated: 2026-11-17. History: `log.md`. Gaps: `gaps.md`. Decisions: ADR 001
 Mac milestone (reached 2026-11-14):
 - `sandboxai doctor` passes;
 - `sandboxai run claude` starts Claude Code under srt: workdir writable, ~/.ssh unreadable, no secrets in env, real API key never in the sandbox, unknown domain denied;
-- `sandboxai doctor --test`: 43/43 escape tests pass on the host (verified 2026-11-15, incl. opencode preset).
+- `sandboxai doctor --test`: 45/45 escape tests pass on the host (verified 2026-11-20, incl. opencode preset and a scratch HOME).
 - Home directory hidden from reads except workdir + granted paths (G1, 2026-11-14).
 - Strict mode available (off by default): model API server-side web tools blocked on request (G17, ADR 0012, 2026-11-14).
 

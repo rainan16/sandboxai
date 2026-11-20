@@ -276,3 +276,23 @@ func TestOpenCodeVersion(t *testing.T) {
 		}
 	}
 }
+
+// PATH entries in the account home are found; relative ones and look-alike
+// siblings (/home/andi2) are not.
+func TestPathUnder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix paths")
+	}
+	sep := string(os.PathListSeparator)
+	for in, want := range map[string]string{
+		"/usr/bin" + sep + "/home/andi/.local/bin" + sep + "/home/andi/.bun/bin": "/home/andi/.local/bin",
+		"/home/andi":                         "/home/andi",
+		"~/.dotnet/tools" + sep + "/usr/bin": "",
+		"/home/andi2/bin":                    "",
+		"":                                   "",
+	} {
+		if got := pathUnder("/home/andi", in); got != want {
+			t.Errorf("pathUnder(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

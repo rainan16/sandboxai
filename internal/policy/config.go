@@ -183,12 +183,12 @@ func ValidatePath(p string) error {
 // .ssh, AppData, browser profiles). drvfs is case-insensitive.
 func windowsTooBroad(dir string, h platform.Info) bool {
 	for _, root := range append(WSLHidden(h), h.WinDrives...) {
-		if within(root, dir) {
+		if Within(root, dir) {
 			return true
 		}
 	}
 	for _, d := range h.WinDrives {
-		if !within(dir, d) {
+		if !Within(dir, d) {
 			continue
 		}
 		rel, _ := filepath.Rel(d, dir)
@@ -200,14 +200,10 @@ func windowsTooBroad(dir string, h platform.Info) bool {
 	return false
 }
 
-// containsHome reports whether dir is the home directory or one of its parents.
+// containsHome reports whether dir is a home directory ($HOME or the
+// account's own, see homes) or one of its parents.
 func containsHome(dir string) bool {
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return false
-	}
-	rel, err := filepath.Rel(dir, filepath.Clean(home))
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return slices.ContainsFunc(homes(), func(home string) bool { return Within(filepath.Clean(home), dir) })
 }
 
 // secretWords mark a variable name as a credential. Matched on the

@@ -154,3 +154,56 @@ func TestValidatePathWSL(t *testing.T) {
 		t.Errorf("linux: /mnt/c refused: %v", err)
 	}
 }
+
+// A scratch or wrong HOME must not open the account's real home: both are
+// hidden, both get the credential denies, neither may be a workdir.
+func TestDefaultHidesAccountHome(t *testing.T) {
+	defer func(f func() string) { accountHome = f }(accountHome)
+	defer func(d func() platform.Info) { detect = d }(detect)
+	detect = func() platform.Info { return platform.Info{OS: "linux"} } // no WSL hides
+	base := t.TempDir()
+	scratch, acct := filepath.Join(base, "scratch"), filepath.Join(base, "users", "andi")
+	for _, d := range []string{scratch, acct} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", scratch)
+	accountHome = func() string { return acct }
+	if got := AccountHome(); got != acct {
+		t.Errorf("AccountHome() = %q, want %q", got, acct)
+	}
+	p := Default(filepath.Join(acct, "src", "app"))
+	for _, h := range []string{scratch, acct} {
+		if !slices.Contains(p.HideRead, h) {
+			t.Errorf("%s not hidden: %v", h, p.HideRead)
+		}
+		if !slices.Contains(p.Deny, filepath.Join(h, ".ssh")) {
+			t.Errorf("%s/.ssh not denied", h)
+		}
+	}
+	if err := p.Validate(); err != nil {
+		t.Errorf("project below the account home refused: %v", err)
+	}
+	if err := ValidatePath(filepath.Join(base, "users")); err == nil {
+		t.Error("parent of the account home accepted")
+	}
+	// A link to $HOME (/home -> /var/home) is the same home.
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(scratch, link); err != nil {
+		t.Fatal(err)
+	}
+	same := []string{scratch, link, "/", filepath.Join(base, "missing"), ""}
+	// Another case spelling, where the disk ignores case (macOS default).
+	if upper := filepath.Join(base, "SCRATCH"); func() bool { _, err := os.Stat(upper); return err == nil }() {
+		same = append(same, upper)
+	}
+	// Same home, linked or in another case, / (system users), missing or
+	// unknown: only $HOME.
+	for _, a := range same {
+		accountHome = func() string { return a }
+		if got := Default("/work").HideRead; !slices.Equal(got, []string{scratch}) || AccountHome() != "" {
+			t.Errorf("account home %q: hidden %v, want only $HOME", a, got)
+		}
+	}
+}
