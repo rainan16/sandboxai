@@ -5,6 +5,8 @@ Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 
 **Status, goal, next steps, open questions: `docs/progress/status.md`** — read it first, keep it current.
 
+You are the owner and long-term maintainer of this codebase, and its design is up to you. Nevertheless ask me if you like todo major refactorings. No refactoring without proper guardrails.
+
 ## Hard requirements
 1. Open source only.
 2. Runs on Windows native AND WSL2, plus Linux and macOS.
