@@ -2,7 +2,7 @@
 
 **Run any AI agent in a sandbox: it sees your project, not your secrets.**
 
-[![release: v0.1.0-alpha.6](https://img.shields.io/static/v1?label=release&message=v0.1.0-alpha.6&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.6)
+[![release: v0.1.0-alpha.7](https://img.shields.io/static/v1?label=release&message=v0.1.0-alpha.7&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.7)
 ![platform: macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![Go 1.24](https://img.shields.io/badge/go-1.24-00ADD8)
 ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
@@ -24,15 +24,15 @@ interception, a credential deny list, agent presets and escape tests.
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# 2. Install the latest release, v0.1.0-alpha.6: download
-#    sandboxai_0.1.0-alpha.6_darwin_arm64.tar.gz from
-#    https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.6
+# 2. Install the latest release, v0.1.0-alpha.7: download
+#    sandboxai_0.1.0-alpha.7_darwin_arm64.tar.gz from
+#    https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.7
 #    (Intel Mac: darwin_amd64 here and below)
 cd ~/Downloads
-tar xzf sandboxai_0.1.0-alpha.6_darwin_arm64.tar.gz
-xattr -c sandboxai_0.1.0-alpha.6_darwin_arm64/sandboxai   # unsigned: clear the download quarantine
+tar xzf sandboxai_0.1.0-alpha.7_darwin_arm64.tar.gz
+xattr -c sandboxai_0.1.0-alpha.7_darwin_arm64/sandboxai   # unsigned: clear the download quarantine
 sudo mkdir -p /usr/local/bin
-sudo mv sandboxai_0.1.0-alpha.6_darwin_arm64/sandboxai /usr/local/bin/
+sudo mv sandboxai_0.1.0-alpha.7_darwin_arm64/sandboxai /usr/local/bin/
 
 #    Linux / WSL2: Node >= 22.12 (nodesource.com or your distro), then
 #    sudo apt install bubblewrap socat ripgrep; the npm line above;
