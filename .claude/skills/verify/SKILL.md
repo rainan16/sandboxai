@@ -65,7 +65,17 @@ justify. For a refactoring, tests should change only in names/signatures.
 ```bash
 .claude/skills/run-sandboxai/smoke.sh             # always; ~10 s, no API cost
 .claude/skills/run-sandboxai/smoke.sh --escape    # boundary touched (step 1): + doctor --test
+.claude/skills/run-sandboxai/linux/linux.sh --escape   # boundary touched: the same on Linux, locally (podman/docker, ~1 min)
+.claude/skills/run-sandboxai/linux/ubuntu.sh --escape  # boundary or Linux backend/doctor touched: real Ubuntu 24.04 (Lima VM)
+REL=26.04 .claude/skills/run-sandboxai/linux/ubuntu.sh --escape
 ```
+
+On a Mac, run the Linux lines whenever the boundary was touched; don't defer
+them to CI. Shared policy code runs on Linux too. If podman isn't running,
+`podman machine start` first. A fresh Ubuntu VM needs `ubuntu.sh userns-off`
+once (see the run-sandboxai skill). When the Linux runs are done (passed or
+not), stop the VMs: `.claude/skills/run-sandboxai/linux/ubuntu.sh stop`
+(~4 GB RAM each); the next run starts them again.
 
 `--claude` (one real `claude -p`, uses the login) only when the claude preset,
 the proxy routes or the session env changed. See the `run-sandboxai` skill
@@ -74,7 +84,9 @@ for gotchas (scratch HOME, saved allowances).
 ## 6. Platforms
 
 `make check` already vets and lints for linux and windows. Linux escape tests
-run in CI on every push (`escape-linux`). Do **not** run `gh workflow run ci`
+run locally in step 5 (Debian container; Ubuntu 24.04/26.04 VMs with the
+AppArmor restriction, ADR 0015) and in CI on every push (`escape-linux`).
+WSL2 is not covered by either. Do **not** run `gh workflow run ci`
 (macOS minutes cost 10x) without asking; say it is pending if the boundary
 or macOS backend code changed.
 
@@ -100,6 +112,7 @@ Lead with the verdict, then a short table:
 | tests | unchanged / weakened: where |
 | smoke (+ escape) | N PASS, M FAIL (names) |
 | docs | clean / stale references: file:line |
-| not run | e.g. Linux escape (CI), `--claude` |
+| smoke + escape on Linux (container, Ubuntu 24.04/26.04) | N PASS, M FAIL |
+| not run | e.g. WSL2, `--claude` |
 
 Never call a step passed that was skipped or failed; quote failing output.

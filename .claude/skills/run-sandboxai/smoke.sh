@@ -71,18 +71,32 @@ contains "proxy injects key (401 = real API saw fake host key)" '^401$' -- scrat
 unset ANTHROPIC_API_KEY FAKE_SECRET_TOKEN
 
 echo "== network (scratch HOME)"
-check  "unlisted host blocked"           56 -- scratch "$SB" run -- curl -sS -o /dev/null https://example.com
+# The proxy's 403, not curl's exit code: 56 on older curl, 7 on newer (Ubuntu 26.04).
+contains "unlisted host blocked"         'response 403' -- scratch "$SB" run -- curl -sS -o /dev/null https://example.com
 check  "--allow-net host reachable"      0  -- scratch "$SB" run --allow-net example.com -- curl -sS -o /dev/null https://example.com
 
-# A hidden path: macOS denies it (ls exit 1), Linux hides it (GNU ls exit 2, "No such file").
-HID=1; [ "$(uname -s)" = Linux ] && HID=2
+# A canary in the real home: a hidden folder and a missing one look alike to
+# ls (exit 1 on macOS, 2 on Linux), a canary file the sandbox can't read does not.
+CANARY=$(mktemp "$HOME/.sbx-smoke-canary.XXXXXX") || exit 1
+trap 'rm -rf "$WORK" "$CANARY"' EXIT
+echo "smoke-canary-$$" > "$CANARY"
+unreadable() { # unreadable NAME -- CMD...  (must fail without printing the canary)
+	local name=$1; shift 2
+	local out rc
+	out=$("$@" 2>&1); rc=$?
+	if [ "$rc" != 0 ] && ! echo "$out" | grep -q "smoke-canary-$$"; then echo "PASS  $name"; else
+		echo "FAIL  $name (exit $rc)"; echo "$out" | tail -5 | sed 's/^/      /'; fails=$((fails + 1)); fi
+}
 echo "== files (real HOME: the sandbox protects \$HOME of the run)"
-check  "project folder writable"         0 -- "$SB" run -- sh -c 'echo hi > ok.txt && cat ok.txt'
-check  "~/.ssh unreadable"               $HID -- "$SB" run -- sh -c 'ls ~/.ssh'
-check  "rest of home hidden"             $HID -- "$SB" run -- sh -c 'ls ~/Documents || ls ~/.config'
-(cd ~ && check "~ refused as workdir"    1 -- "$SB" run --dry-run -- true)
-REAL_HOME=$HOME
-check  "scratch HOME: real ~/.ssh unreadable" $HID -- scratch "$SB" run -- ls "$REAL_HOME/.ssh"
+check      "project folder writable"         0 -- "$SB" run -- sh -c 'echo hi > ok.txt && cat ok.txt'
+unreadable "home file unreadable"              -- "$SB" run -- cat "$CANARY"
+if [ -d ~/.ssh ]; then
+	unreadable "~/.ssh unreadable"             -- "$SB" run -- ls ~/.ssh
+else echo "SKIP  ~/.ssh unreadable (no ~/.ssh)"; fi
+pushd ~ >/dev/null || exit 1
+check      "~ refused as workdir"            1 -- "$SB" run --dry-run -- true
+popd >/dev/null || exit 1
+unreadable "scratch HOME: real home file unreadable" -- scratch "$SB" run -- cat "$CANARY"
 
 echo "== shell preset, commands piped on stdin (real HOME)"
 contains "bash preset runs sandboxed"    SANDBOX=1 -- sh -c "printf 'echo SANDBOX=\$SANDBOX_RUNTIME\n' | '$SB' run bash"

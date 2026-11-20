@@ -34,11 +34,11 @@ container on that Mac (see "Linux from the Mac"). WSL2 not run from this skill.
 
 Output is `PASS/FAIL  name` lines; exit code = number of failures. It covers:
 real key not in sandbox env, unlisted env stripped, proxy key injection (fake
-key -> Anthropic answers 401), unlisted host blocked (curl exit 56, 403 from
-the proxy), `--allow-net` host reachable, project write ok, `~/.ssh` and the
-rest of home unreadable, `~` refused as workdir, bash preset with piped stdin,
-`allow` add/list/rm against a scratch HOME, real `~/.ssh` hidden with a scratch HOME,
-secret-looking `--env` refused.
+key -> Anthropic answers 401), unlisted host blocked (the proxy's 403),
+`--allow-net` host reachable, project write ok, a canary file in the real home
+unreadable (with the real and with a scratch HOME), `~/.ssh` unreadable
+(SKIP if missing), `~` refused as workdir, bash preset with piped stdin,
+`allow` add/list/rm against a scratch HOME, secret-looking `--env` refused.
 
 Add a check for the change you made: `check NAME EXIT -- CMD`,
 `contains NAME REGEX -- CMD` or `lacks NAME REGEX -- CMD`; prefix with
@@ -64,10 +64,32 @@ podman machine start                                   # if not running (Rancher
 - `--privileged` is required: bwrap needs user/mount/net namespaces.
 - The podman VM's kernel is Fedora, not Ubuntu: **no AppArmor userns
   restriction**, so the Ubuntu 24.04+ `doctor` path (ADR 0015) is not
-  exercised here; CI's `escape-linux` (ubuntu-24.04/26.04) covers it.
+  exercised here; use the Ubuntu VM below.
 - Not covered: WSL2 (`/mnt` hiding, drive refusal), the claude/opencode
   presets (no login in the container). arm64 only on this Mac.
 - Bump `SRT_VERSION` in `linux/Containerfile` with `backend.SrtVersion`.
+
+## Real Ubuntu from the Mac (Lima VM)
+
+`linux/ubuntu.sh` runs a Lima VM on the real Ubuntu kernel, with the AppArmor
+restriction on, as on CI's runners. It mounts no host folders and copies the
+repo in on every call. The VM is kept between calls (first run ~3 min).
+`REL` picks the release (default 24.04; CI runs 24.04 and 26.04).
+
+```bash
+brew install lima                                       # once
+.claude/skills/run-sandboxai/linux/ubuntu.sh exec ./bin/sandboxai doctor   # fresh VM: FAILs with srt's fix (ADR 0015)
+.claude/skills/run-sandboxai/linux/ubuntu.sh userns-off # apply that fix (25.04+: also bwrap profile)
+.claude/skills/run-sandboxai/linux/ubuntu.sh --escape   # smoke.sh + doctor --test (37)
+REL=26.04 .claude/skills/run-sandboxai/linux/ubuntu.sh --escape
+.claude/skills/run-sandboxai/linux/ubuntu.sh stop       # when done: stop all sbx-ubuntu-* VMs (~4 GB RAM each)
+.claude/skills/run-sandboxai/linux/ubuntu.sh delete     # remove the VM (REL=... for others)
+```
+
+- To test the doctor message itself, `delete` and start fresh: once
+  `userns-off` has run, the VM keeps the fix.
+- Provisioning is keyed to `backend.SrtVersion`: a bump installs the new srt
+  on the next call.
 
 ## Ad-hoc runs
 
@@ -78,7 +100,7 @@ make build
 SB=$PWD/bin/sandboxai
 mkdir -p /tmp/sbx-proj && cd /tmp/sbx-proj
 $SB run --dry-run --secret anthropic --allow-net example.com -- env   # env, srt settings JSON
-$SB run -- curl -sS -o /dev/null https://example.com                 # exit 56: CONNECT tunnel failed, 403
+$SB run -- curl -sS -o /dev/null https://example.com                 # CONNECT tunnel failed, response 403
 $SB run --allow-net example.com -- curl -sS -o /dev/null -w '%{http_code}\n' https://example.com   # 200
 $SB run -- sh -c 'ls ~/.ssh'                                          # Operation not permitted
 printf 'echo SANDBOX=$SANDBOX_RUNTIME\n' | $SB run bash               # interactive presets accept piped stdin
@@ -121,10 +143,11 @@ sandbox. Needs a TTY.
 - **The `--dry-run` env line is not the full env.** srt adds its own proxy
   vars (`HTTPS_PROXY`, `GIT_SSH_COMMAND`, `JAVA_TOOL_OPTIONS`, `SANDBOX_RUNTIME=1`, ...)
   at runtime; run `-- env` to see the real one.
-- **Blocked host = curl exit 56** (`CONNECT tunnel failed, response 403`), not
-  a DNS error. Blocked file on macOS = exit 1 with `Operation not permitted`;
-  Linux says `No such file or directory` for hidden paths (GNU `ls` exit 2;
-  the driver picks the code per OS), so check exit codes.
+- **Blocked host = `CONNECT tunnel failed, response 403`**, not a DNS error;
+  check the 403, not curl's exit code (56 on older curl, 7 on newer, e.g.
+  Ubuntu 26.04). Blocked file on macOS = `Operation not permitted`; Linux says
+  `No such file or directory` for hidden paths, the same as a missing one, so
+  check with a canary file that exists (as the driver does), not with `ls`.
 - **No tmux on this Mac.** Interactive presets (`bash`, `zsh`) still run fine
   with commands piped on stdin; that is how the driver tests them.
 - **Flags after the command go to the command:** `sandboxai run claude --dry-run`
