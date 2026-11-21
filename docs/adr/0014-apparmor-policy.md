@@ -21,7 +21,7 @@ Ubuntu 24.04+ (and most WSL2 installs) set `kernel.apparmor_restrict_unprivilege
 - Landlock + seccomp (no namespaces, no root step): a second engine, against hard requirement 5 (srt only). Revisit if that changes.
 
 ## Open: Ubuntu 25.04+ ship a bwrap profile
-25.04 ships `/etc/apparmor.d/bwrap-userns-restrict` in the `apparmor` package (24.04: only in `apparmor-profiles`, not loaded). The install refuses next to another bwrap profile, so on a stock 25.04+ host it stops. Confirmed in CI 2026-11-15 on 25.04 (VM) and 26.04 (hosted runner, now `ubuntu-latest`): bwrap runs under Ubuntu's profile, srt's helper inside it fails (`write /proc/self/setgroups: Permission denied`), the install refuses. Candidate fixes: Ubuntu's `local/` include hooks (exec rules for our helper in both bwrap profiles), or AppArmor 4.1's `priority=` flag so our profile wins; unverified. CI 26.04 and 25.04 jobs are `continue-on-error` until the fix lands.
+Resolved by ADR 0015: 25.04+ ship Ubuntu's `bwrap-userns-restrict`, which blocked this policy for the same no_new_privs reason; neither `local/` hooks nor a `priority=` flag helped.
 
 ## Consequences
 - After an srt upgrade the versioned copy is missing; `doctor` asks to run the script again. A srt bump updates `SrtVersion`, `SeccompHelperSHA256` and the CI npm lines (a test fails on a stale hash).
