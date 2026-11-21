@@ -24,15 +24,24 @@ func Yellow(f *os.File, s string) string { return paint(f, "1;93", s) }
 // Red returns s in bold bright red on a terminal (see paint).
 func Red(f *os.File, s string) string { return paint(f, "1;91", s) }
 
-// paint wraps s in the SGR code when f is a terminal and NO_COLOR is unset,
-// so logs and pipes stay plain. Not on Windows, where older consoles print
-// the escape codes.
+// paint wraps s in the SGR code when Colors(f), so logs and pipes stay plain.
 func paint(f *os.File, code, s string) string {
-	if os.Getenv("NO_COLOR") != "" || runtime.GOOS == "windows" {
+	if !Colors(f) {
 		return s
 	}
-	if fi, err := f.Stat(); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
-		return s
-	}
-	return "\033[" + code + "m" + s + "\033[0m"
+	return SGR(code, s)
 }
+
+// Colors reports whether output to f may be coloured: f is a terminal and
+// NO_COLOR is unset. Not on Windows, where older consoles print the escape
+// codes.
+func Colors(f *os.File) bool {
+	if os.Getenv("NO_COLOR") != "" || runtime.GOOS == "windows" {
+		return false
+	}
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// SGR wraps s in a terminal colour code; callers check Colors first.
+func SGR(code, s string) string { return "\033[" + code + "m" + s + "\033[0m" }

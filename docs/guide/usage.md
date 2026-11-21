@@ -72,6 +72,21 @@ sandboxai allow net gitlab.com '*.gitlab.com'  # every run from now on
 sandboxai allow read ~/datasets                # folders work the same way (read|write)
 ```
 
+### git push
+
+```bash
+sandboxai allow git github.com/me/project      # or --allow-git for one run
+```
+
+git inside can then push to and fetch that repo (HTTPS or SSH remote URL)
+without seeing a credential: the proxy adds your host's git login (`git
+credential fill`: gh, glab, Git Credential Manager, Keychain) to requests for
+that repo only. Deleting branches or tags and force pushes are refused
+(`! [remote rejected] … blocked by sandbox policy`); other repos on the host
+are fetch-only, and only if the host is allowed. **A push runs that repo's
+CI**, so allow only repos whose CI secrets you would hand the agent
+(ADR 0018).
+
 ### Saved allowances
 
 Access you always want goes into `~/.config/sandboxai/config.json`, loaded on

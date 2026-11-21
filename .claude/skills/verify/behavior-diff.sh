@@ -53,6 +53,8 @@ cases=(
   "refuse-home-grant|proj|run --dry-run --allow-write $HOME -- true"
   "refuse-deep-wildcard|proj|run --dry-run --allow-net *.*.example.com -- true"
   "refuse-secret-env|proj|run --dry-run --env GITHUB_TOKEN -- true"
+  "allow-git|proj|run --dry-run --allow-git github.com/me/proj -- true"
+  "refuse-git-wildcard|proj|run --dry-run --allow-git github.com/me/* -- true"
   "refuse-unknown-secret|proj|run --dry-run --secret nope -- true"
   "refuse-unknown-flag|proj|run --nope -- true"
   "unknown-command|proj|nope"

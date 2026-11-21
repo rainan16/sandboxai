@@ -31,6 +31,8 @@ func HostSecret(r policy.Route) (string, error) {
 		return claudeSetupToken()
 	case "claude-saved-token":
 		return claudeSavedToken()
+	case "git-credential":
+		return gitCredential(r.GitHost)
 	}
 	if v := os.Getenv(r.SecretFrom); v != "" {
 		return v, nil // also for opencode-auth: the host env var wins
@@ -85,7 +87,10 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 		routes = append(routes, r)
 	}
 	pol.Network.Routes = routes
-	s := &backend.Session{Policy: pol, Argv: argv, Env: append(setEnv(pol), ready...)}
+	env := append(setEnv(pol), ready...)
+	// git URLs of the hosts whose git route came up go to the route (F46).
+	env = append(env, policy.GitInsteadOf(routes)...)
+	s := &backend.Session{Policy: pol, Argv: argv, Env: env}
 	s.GitConfig, s.GitIgnore = gitGlobal(pol)
 	if !pol.NeedsProxy() {
 		return s, func() {}, nil

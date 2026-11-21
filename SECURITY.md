@@ -23,11 +23,13 @@ In scope:
 - fail-open behavior: running unsandboxed or with a weaker backend without an error
 - in strict mode: a model API request that gets a server-side web tool past the proxy, or local ports open
 - using the SandboxAI proxy of another run (its allow list or key routes), also with `allow local-ports`
+- with `allow git`: the host git credential reaching another repo or host, a force push or ref deletion getting through, or a request other than git fetch/push passing the git route
 - without `allow local-ports`: listening on a local port or reaching a host service on localhost
 
 Out of scope (known, see `docs/progress/gaps.md`):
 - exfiltration through hosts you allowed (no TLS inspection by design, ADR 0007)
 - spending the API key or subscription through an allowed route
+- with `allow git`: pushing new branches or tags to an allowed repo, and what that repo's CI then runs with its secrets (ADR 0018, gaps F51)
 - server-side web tools (web search, web fetch) while strict mode is off (ADR 0012)
 - with local ports allowed (`allow local-ports`): the agent reaching host services on localhost, or a listener reachable from the local network
 - bugs in upstream srt (`@anthropic-ai/sandbox-runtime`) — report those to Anthropic; tell us too if SandboxAI should work around them

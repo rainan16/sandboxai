@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -254,7 +255,7 @@ func TestOpenCodeKeepsCustomRoute(t *testing.T) {
 	gw.Upstream = "https://gateway.example.com"
 	p.SetRoute(gw)
 	openCodeAgent(&p, t.TempDir(), []string{"opencode"})
-	if r, _ := p.route("openai"); r != gw {
+	if r, _ := p.route("openai"); !reflect.DeepEqual(r, gw) {
 		t.Errorf("route replaced: %+v", r)
 	}
 	if got := openCodeConfig(t, p)["providers"].(map[string]any)["openai"].(map[string]any)["settings"].(map[string]any)["baseURL"]; got != "http://openai.sandboxai.internal/v1" {
@@ -446,7 +447,7 @@ func TestOpenCodeCopilot(t *testing.T) {
 		t.Fatal(err)
 	}
 	argv = openCodeAgent(&p, home, []string{"opencode"})
-	if r, _ := p.route(CopilotRoute); argv[0] != "opencode" || r != gw {
+	if r, _ := p.route(CopilotRoute); argv[0] != "opencode" || !reflect.DeepEqual(r, gw) {
 		t.Errorf("own route, other header: argv %q, route %+v", argv, r)
 	}
 
