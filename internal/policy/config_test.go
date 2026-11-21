@@ -1,8 +1,10 @@
 package policy
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -27,9 +29,52 @@ func TestValidatePath(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
-	for _, p := range []string{"/", "//", home, home + "/", home + "/src/..", filepath.Dir(home), "rel/dir", "~/src"} {
+	// Wildcards: srt would expand them (home + "/*" is all of home, G26).
+	for _, p := range []string{"/", "//", home, home + "/", home + "/src/..", filepath.Dir(home), "rel/dir", "~/src",
+		home + "/*", home + "/**", home + "*", "/*", "/*/**", home + "/s?c", home + "/[a-z]*", home + "/x]"} {
 		if ValidatePath(p) == nil {
 			t.Errorf("%s: accepted, want error", p)
+		}
+	}
+}
+
+// A symlink to ~, to a parent of ~ or to / is as broad as its target (G25);
+// a link to a folder below ~ is fine.
+func TestValidatePathSymlink(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	src := filepath.Join(home, "src")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	links := filepath.Join(t.TempDir(), "links")
+	if err := os.Mkdir(links, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := func(name, target string) string {
+		p := filepath.Join(links, name)
+		if err := os.Symlink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	for _, p := range []string{link("home", home), link("parent", base), link("root", "/")} {
+		if err := (Policy{Workdir: p}).Validate(); err == nil {
+			t.Errorf("workdir %s accepted", p)
+		}
+		if ValidatePath(p) == nil {
+			t.Errorf("grant %s accepted", p)
+		}
+	}
+	// HOME itself given through a link: the resolved home counts too.
+	t.Setenv("HOME", link("homelink", home))
+	if ValidatePath(home) == nil {
+		t.Errorf("%s (HOME's target) accepted", home)
+	}
+	for _, p := range []string{link("src", src), filepath.Join(links, "missing")} {
+		if err := ValidatePath(p); err != nil {
+			t.Errorf("%s refused: %v", p, err)
 		}
 	}
 }
@@ -110,5 +155,16 @@ func TestConfigApplyStrict(t *testing.T) {
 	Config{}.Apply(&p)
 	if !p.Strict {
 		t.Error("empty config turned strict off")
+	}
+}
+
+// A workdir with a wildcard names that reason, not "contains your home".
+func TestValidateWorkdirWildcard(t *testing.T) {
+	err := (Policy{Workdir: "/data/proj [old]"}).Validate()
+	if err == nil || !strings.Contains(err.Error(), "wildcard") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := (Policy{Workdir: "/"}).Validate(); err == nil || !strings.Contains(err.Error(), "contains your home") {
+		t.Fatalf("too broad: err = %v", err)
 	}
 }

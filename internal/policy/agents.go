@@ -423,17 +423,52 @@ func shellAgent(p *Policy, home string, argv []string) []string {
 // or CLAUDE_CONFIG_DIR handling; `sandboxai doctor` warns, it does not block.
 const ClaudeTestedVersion = "2.1.311"
 
+// Claude credentials on the host, in Claude Code's own order.
+const (
+	ClaudeAPIKey     = "ANTHROPIC_API_KEY"
+	ClaudeSetupToken = "CLAUDE_CODE_OAUTH_TOKEN" // `claude setup-token`, about a year
+	ClaudeSavedToken = "saved"                   // the same kind of token, saved by `sandboxai login claude`
+	ClaudeHostLogin  = ""                        // subscription login, renewed only by Claude Code on the host
+)
+
+// ClaudeCredential says which host credential the claude preset injects:
+// ANTHROPIC_API_KEY, else CLAUDE_CODE_OAUTH_TOKEN, else the saved token
+// (ClaudeTokenPath), else the login. A host ANTHROPIC_AUTH_TOKEN (Claude Code
+// ranks it first) is not used: it goes with the user's own gateway URL, and
+// the preset always talks to api.anthropic.com.
+func ClaudeCredential() string {
+	for _, k := range []string{ClaudeAPIKey, ClaudeSetupToken} {
+		if os.Getenv(k) != "" {
+			return k
+		}
+	}
+	if path, err := ClaudeTokenPath(); err == nil {
+		if _, err := os.Stat(path); err == nil {
+			return ClaudeSavedToken
+		}
+	}
+	return ClaudeHostLogin
+}
+
 // claudeAgent: Claude Code.
-//   - API: all calls go to the anthropic route. With ANTHROPIC_API_KEY on the
-//     host the key is injected; otherwise the subscription (OAuth) token from
-//     the host login is injected. Neither is visible inside.
+//   - API: all calls go to the anthropic route with the credential
+//     ClaudeCredential picks; none is visible inside. The tokens go as Bearer
+//     with the OAuth beta flag, the placeholder inside stays in
+//     ANTHROPIC_AUTH_TOKEN: a placeholder CLAUDE_CODE_OAUTH_TOKEN would make
+//     Claude Code inside act on a login it does not have.
 //   - Files: ~/.claude is writable (sessions, history), but the agent cannot
 //     change its own settings, hooks, skills or plugins, and cannot read the
 //     stored login. The host's ~/.claude.json stays hidden; see syncClaudeConfig.
 func claudeAgent(p *Policy, home string, argv []string) []string {
 	r := Presets["anthropic"]
-	if os.Getenv("ANTHROPIC_API_KEY") == "" {
+	if c := ClaudeCredential(); c != ClaudeAPIKey {
 		r.Source = "claude-oauth"
+		switch c {
+		case ClaudeSetupToken:
+			r.Source = "claude-setup-token"
+		case ClaudeSavedToken:
+			r.Source = "claude-saved-token"
+		}
 		r.Header, r.Prefix = "Authorization", "Bearer "
 		r.SecretFrom = "ANTHROPIC_AUTH_TOKEN"
 		r.AddHeader, r.AddValue = "anthropic-beta", "oauth-2025-04-20"

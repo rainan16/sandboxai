@@ -57,7 +57,18 @@ sandboxai run
 That's it. Claude Code runs in the project folder and can reach only the Claude
 API. It never sees your API key or Claude login, SSH keys, cloud credentials,
 `.env` files or environment variables. With `ANTHROPIC_API_KEY` set on the host
-the key is used; otherwise your Claude subscription login.
+the key is used, else `CLAUDE_CODE_OAUTH_TOKEN`, else a token saved by
+`sandboxai login claude`, else your Claude subscription login. The login's
+access token lasts about 8 hours and only Claude Code on the host renews it;
+the run banner shows until when. For long or sandbox-only use, run
+`sandboxai login claude` once: it runs `claude setup-token` (sign in in the
+browser), picks the one-year token out of its output and saves it in
+`~/.config/sandboxai/claude-token.json`, which the sandbox cannot read. Every
+`run claude` then uses it; `sandboxai logout claude` deletes it. The token
+covers model requests only (no claude.ai connectors or Remote Control).
+The file is a plain file (mode 0600, like an exported `CLAUDE_CODE_OAUTH_TOKEN`):
+the sandbox cannot read it, but programs you run outside the sandbox can, and
+a copy stays valid for the token's year even after `logout`.
 
 Need more access?
 
@@ -81,7 +92,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 | **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). git gets your `user.name`/`user.email` and global ignore patterns; `~/.gitconfig` itself (credentials, token URLs) stays hidden. | Inherits the host env and withholds only the vars you list, so shell tokens (e.g. a Claude Code session token) are visible inside. |
 | **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. | Reads allowed by default; `~/.ssh`, `~/.aws`, Keychains and `.env` are readable unless you list them. |
 | **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. | Same domain filter; no defaults for agents. |
-| **Easy, trusted grants** | Per-run flags and host-only saved allowances (`sandboxai allow`); one validation rejects `/`, `~` and broad wildcards. | JSON settings only, read from whatever path it is given. |
+| **Easy, trusted grants** | Per-run flags and host-only saved allowances (`sandboxai allow`); one validation rejects `/`, `~` (also through a symlink), wildcards in paths and broad host wildcards. | JSON settings only, read from whatever path it is given. |
 | **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
 | **Strict mode (opt-in)** | Also blocks the model API's own web search and fetch, so web content comes only from hosts you allowed, and turns local ports off. | Those tools run on the provider's servers, outside any allow list. |
 | **Agents know their sandbox** | The sandbox note tells Claude which hosts and folders are allowed and that a block is deliberate, so it asks you instead of retrying. | Blocks look like outages (`fetch failed`, `EPERM`). |
@@ -94,7 +105,8 @@ blocking of local and metadata addresses, and write denies on rc files and
 
 ```
 sandboxai run [flags]                    # no command: runs claude
-sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key or host login, never visible inside)
+sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key, setup-token or host login, never visible inside)
+sandboxai login claude                   # save a one-year Claude token for long runs (logout claude deletes it)
 sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`, GitHub Copilot login)
 sandboxai run [flags] zsh|bash           # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
 sandboxai run [flags] -- CMD [ARGS...]   # any command
@@ -298,7 +310,9 @@ machine (`127.0.0.1`) is not reachable either.
 - each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
-  (API key or login); warns when your `model` setting is newer than the
+  (API key, `CLAUDE_CODE_OAUTH_TOKEN`, saved token or login, with its expiry; warns
+  when it has expired or the sign-in ends within 3 days; reading the login can
+  show the macOS Keychain prompt); warns when your `model` setting is newer than the
   installed Claude Code knows (inside it then assumes a 200k window) and names
   the update command, when no TUI renderer is chosen on the host, and about
   secrets in Claude settings; the OpenCode version when installed, and

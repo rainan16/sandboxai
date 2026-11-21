@@ -18,11 +18,18 @@ import (
 )
 
 // HostSecret reads a route's credential on the host side: the host
-// environment, the Claude Code login (macOS Keychain), or OpenCode's key store.
+// environment, the Claude Code login (macOS Keychain) or its long-lived token
+// (CLAUDE_CODE_OAUTH_TOKEN, never named by SecretFrom: that variable gets the
+// placeholder inside), or OpenCode's key store.
 // Next: generic OS keychain (Windows Credential Manager, Secret Service).
 func HostSecret(r policy.Route) (string, error) {
-	if r.Source == "claude-oauth" {
+	switch r.Source {
+	case "claude-oauth":
 		return claudeOAuthToken()
+	case "claude-setup-token":
+		return claudeSetupToken()
+	case "claude-saved-token":
+		return claudeSavedToken()
 	}
 	if v := os.Getenv(r.SecretFrom); v != "" {
 		return v, nil // also for opencode-auth: the host env var wins

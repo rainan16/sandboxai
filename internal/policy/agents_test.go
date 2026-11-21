@@ -12,7 +12,9 @@ import (
 func TestClaudeAgent(t *testing.T) {
 	home := "/home/u"
 	// No API key on the host: subscription login, token as Bearer.
+	t.Setenv("HOME", t.TempDir()) // no saved token (ClaudeTokenPath)
 	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	p := Default("/work")
 	claudeAgent(&p, home, nil)
 	r := p.Network.Routes[0]
@@ -41,7 +43,18 @@ func TestClaudeAgent(t *testing.T) {
 		t.Fatal("stored login must be unreadable")
 	}
 
-	// API key on the host wins.
+	// A long-lived token (`claude setup-token`) beats the login. Its own
+	// variable never gets the placeholder inside: Claude Code would then act
+	// on a login it does not have.
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-x")
+	p = Default("/work")
+	claudeAgent(&p, home, nil)
+	if r := p.Network.Routes[0]; r.Source != "claude-setup-token" || r.SecretFrom != "ANTHROPIC_AUTH_TOKEN" ||
+		r.Header != "Authorization" || r.Prefix != "Bearer " || r.AddValue != "oauth-2025-04-20" {
+		t.Fatalf("setup-token route %+v", r)
+	}
+
+	// API key on the host wins over both, as in Claude Code.
 	t.Setenv("ANTHROPIC_API_KEY", "sk-x")
 	p = Default("/work")
 	claudeAgent(&p, home, nil)
@@ -50,10 +63,54 @@ func TestClaudeAgent(t *testing.T) {
 	}
 }
 
+func TestClaudeCredential(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	saved, err := ClaudeTokenPath()
+	if err != nil || !Within(saved, filepath.Join(home, ".config", "sandboxai")) {
+		t.Fatalf("token path %q %v: must sit in the config folder (deny-listed)", saved, err)
+	}
+	for _, tc := range []struct {
+		key, token string
+		saved      bool
+		want       string
+	}{
+		{"", "", false, ClaudeHostLogin},
+		{"", "", true, ClaudeSavedToken},
+		{"", "tok", true, ClaudeSetupToken},
+		{"", "tok", false, ClaudeSetupToken},
+		{"sk", "", false, ClaudeAPIKey},
+		{"sk", "tok", true, ClaudeAPIKey},
+	} {
+		t.Setenv("ANTHROPIC_API_KEY", tc.key)
+		t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", tc.token)
+		t.Setenv("ANTHROPIC_AUTH_TOKEN", "gateway") // not used by the preset
+		os.RemoveAll(filepath.Dir(saved))
+		if tc.saved {
+			if err := os.MkdirAll(filepath.Dir(saved), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(saved, []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := ClaudeCredential(); got != tc.want {
+			t.Errorf("key %q token %q saved %v: %q, want %q", tc.key, tc.token, tc.saved, got, tc.want)
+		}
+	}
+	// The run's deny list covers the saved token.
+	p := Default(t.TempDir())
+	if !slices.ContainsFunc(p.Deny, func(d string) bool { return Within(saved, d) }) {
+		t.Fatalf("saved token %s not on the deny list", saved)
+	}
+}
+
 // `--secret anthropic` plus the claude preset: one route, the preset's
 // (OAuth when no API key is set on the host).
 func TestClaudeAgentReplacesSecretRoute(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	p := Default("/work")
 	if err := p.AddRoute("anthropic"); err != nil {
 		t.Fatal(err)

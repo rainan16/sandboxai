@@ -15,4 +15,5 @@ Requirement: env vars and API tokens must not be available to the LLM, but integ
 ## Consequences
 - Works for any client that honours a base-URL env var (Anthropic/OpenAI SDKs, Claude Code with API key, Codex, OpenCode).
 - Does not cover OAuth/subscription logins stored in harness config dirs (e.g. ~/.claude) — see gaps.
+- Update: the claude preset reads, on the host and in this order, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, the token saved by `sandboxai login claude` (gaps F48) or the Claude login (Keychain / `.credentials.json`) and injects it; sandboxai never refreshes the login (rotating refresh token belongs to Claude Code; gaps F47, 2026-11-21).
 - The agent can still use the key via the route (by design); scoping/rate limits are future work.

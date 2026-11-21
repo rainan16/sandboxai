@@ -48,6 +48,7 @@ cases=(
   "zsh|proj|run --dry-run zsh"
   "refuse-home-workdir|home|run --dry-run -- true"
   "refuse-root-grant|proj|run --dry-run --allow-read / -- true"
+  "refuse-glob-grant|proj|run --dry-run --allow-read /*/** -- true"
   "refuse-home-grant|proj|run --dry-run --allow-write $HOME -- true"
   "refuse-deep-wildcard|proj|run --dry-run --allow-net *.*.example.com -- true"
   "refuse-secret-env|proj|run --dry-run --env GITHUB_TOKEN -- true"
@@ -58,6 +59,9 @@ cases=(
   "scratch-srt-json|scratch|run --dry-run --srt -- true"
   "scratch-refuse-account-home|scratch|run --dry-run --allow-read $real_home -- true"
   "scratch-allow-list|scratch|allow list"
+  "scratch-logout-claude|scratch|logout claude"
+  "scratch-login-usage|scratch|login codex"
+  "scratch-claude-auth-banner|scratch|run --dry-run claude -p hi"
 )
 
 # Per-run values that legitimately differ between runs.

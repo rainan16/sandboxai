@@ -164,6 +164,15 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path s
 	creds, err := rt.headers()
 	if err != nil {
 		s.log.Printf("DENY route %s: %v", name, err)
+		if rt.modelAPI {
+			// E.g. the host's Claude login expired mid-run. Claude Code
+			// retries 401 and 5xx for minutes; a 403 ends the request and
+			// shows the message (checked with Claude Code 2.1.311).
+			// Not a policy block (the sandbox note says 403 means one): own marker.
+			w.Header().Set("X-Proxy-Error", "host-credential-unavailable")
+			apiError(w, http.StatusForbidden, "authentication_error", "sandboxai proxy: no credential for this API on the host: "+err.Error())
+			return
+		}
 		http.Error(w, "sandboxai proxy: "+err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -395,11 +404,15 @@ func emptyJSON(v json.RawMessage) bool {
 // shape (Anthropic; OpenAI clients read error.message too), so the agent
 // shows the reason. 403 is not retried by the SDKs.
 func apiBlocked(w http.ResponseWriter, why string) {
-	msg := "blocked by sandbox policy (deliberate, not a network error): " + why
-	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "permission_error", "message": msg}})
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Proxy-Error", "blocked-by-sandboxai-policy")
-	w.WriteHeader(http.StatusForbidden)
+	apiError(w, http.StatusForbidden, "permission_error", "blocked by sandbox policy (deliberate, not a network error): "+why)
+}
+
+// apiError writes an error in the model API's shape.
+func apiError(w http.ResponseWriter, status int, typ, msg string) {
+	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": typ, "message": msg}})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_, _ = w.Write(b)
 }
 

@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/rainan16/sandboxai/internal/backend"
 	"github.com/rainan16/sandboxai/internal/platform"
@@ -64,6 +65,8 @@ func main() {
 		code = cmdStrict(os.Args[2:])
 	case "doctor":
 		code = cmdDoctor(os.Args[2:])
+	case "login", "logout":
+		code = cmdLogin(os.Args[1], os.Args[2:])
 	case "version", "--version":
 		fmt.Println("sandboxai", version)
 	case "help", "-h", "--help":
@@ -93,6 +96,8 @@ Usage:
   sandboxai allow [rm] web-search            server-side web search in strict mode
   sandboxai allow [rm] local-ports           listen on local ports (dev servers), connect to localhost
   sandboxai strict [on|off]                  strict mode (default off): web content only from allowed hosts, no local ports
+  sandboxai login claude                     save a one-year Claude token (runs claude setup-token) for long runs
+  sandboxai logout claude                    delete the saved token
   sandboxai doctor [--test]                  check the host; --test also runs escape tests
   sandboxai version                          print the version
 
@@ -119,6 +124,10 @@ stripped except PATH, HOME, LANG, TERM, USER, LOGNAME, SHELL, TMPDIR and
 placeholder key; the real key (ANTHROPIC_API_KEY, OPENAI_API_KEY) stays on
 the host and the proxy adds it to each request. Needed for your own
 commands (-- CMD); the claude and opencode presets add it themselves.
+claude preset: ANTHROPIC_API_KEY, else CLAUDE_CODE_OAUTH_TOKEN (from
+claude setup-token, lasts a year), else the token saved by sandboxai login
+claude (the same, without the export), else your Claude login (renewed only
+when claude runs on the host; the run banner shows until when).
 
 Defaults (run from a project folder; ~ and / are refused):
   files    project folder read/write; the rest of your home hidden; credentials
@@ -314,6 +323,10 @@ func cmdRun(args []string) int {
 		return fail(err)
 	}
 	defer cleanup()
+	if agent == "claude" {
+		// After Start: a login that cannot be used has stopped the run there.
+		printClaudeAuth(info, claudeAuth(time.Now(), !*dry))
+	}
 	if *dry {
 		if code, ok := sigs.exitCode(); ok {
 			return code
@@ -606,10 +619,12 @@ func cmdDoctor(args []string) int {
 	} else {
 		doctorLine("warn", "claude", "not found in PATH (needed for `sandboxai run` without a command)")
 	}
-	if os.Getenv("ANTHROPIC_API_KEY") != "" {
-		doctorLine("info", "auth", "ANTHROPIC_API_KEY set on host: the proxy injects it, the agent never sees it")
-	} else {
-		doctorLine("info", "auth", "no ANTHROPIC_API_KEY: uses your Claude login")
+	for _, n := range claudeAuth(time.Now(), true) {
+		status := "info"
+		if n.warn {
+			status = "warn"
+		}
+		doctorLine(status, "auth", n.text)
 	}
 	warnClaudeSettingsSecrets()
 	doctorOpenCode()
