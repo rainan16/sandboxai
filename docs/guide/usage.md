@@ -1,0 +1,184 @@
+# Usage
+
+## Commands
+
+```
+sandboxai run [flags] -- CMD [ARGS...]   # any command
+sandboxai run [flags]                    # no command: runs claude
+sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key, setup-token or host login, never visible inside)
+sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`, GitHub Copilot login)
+sandboxai run [flags] zsh|bash [ARGS...] # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
+sandboxai allow [list]                   # show saved allowances
+sandboxai allow KIND VALUE...            # save for every run; KIND: net|read|write|env
+sandboxai allow rm KIND VALUE...         # remove
+sandboxai allow [rm] web-search          # strict mode: still allow the model API's web search
+sandboxai allow [rm] local-ports         # dev servers may listen; the agent can reach localhost
+sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts, no local ports
+sandboxai login claude                   # save a one-year Claude token for long runs (runs claude setup-token)
+sandboxai logout claude                  # delete the saved token
+sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
+sandboxai version                        # print the version
+sandboxai help                           # also -h/--help on any command; works inside if installed outside ~
+```
+
+### Run flags
+
+| Flag | Effect |
+|---|---|
+| `--allow-net HOST` | HTTPS to `HOST` (`example.com` or `*.example.com`), repeatable |
+| `--allow-read PATH` | extra readable path (not `/`, `~` or a parent of `~`; on WSL2 not a Windows drive, `/mnt` or a Windows user profile), repeatable |
+| `--allow-write PATH` | extra writable path (same limits as `--allow-read`), repeatable |
+| `--secret NAME` | API via the proxy without the key: `anthropic`, `openai` |
+| `--env NAME` | pass a non-secret env var through (`*_TOKEN`, `*_KEY`, … refused; use `--secret`), repeatable |
+| `--strict` | strict mode for this run (see below) |
+| `--allow-web-search` | in strict mode, still allow the model API's web search |
+| `--allow-local-ports` | listen on local ports (dev servers) and connect to any localhost port; off in strict mode |
+| `--policy FILE` | JSON policy file; flags add to it |
+| `--dry-run` | print what would run, don't execute |
+| `--srt` | with `--dry-run`: print only the srt settings JSON, e.g. `sandboxai run --dry-run --srt > srt-settings.json` (proxy token and runtime dir as placeholders) |
+| `-v` | log every proxied request |
+
+> Run sandboxai from a project folder: the folder is writable inside, so
+> starting it from `~` or `/` is refused.
+
+> Flags go **before** the command; everything after it is passed to the
+> command. `sandboxai run --dry-run claude` works, `sandboxai run claude --dry-run`
+> hands `--dry-run` to Claude.
+
+## Claude Code login
+
+Claude Code runs in the project folder and can reach only the Claude API. It
+never sees your API key or Claude login. With `ANTHROPIC_API_KEY` set on the
+host the key is used, else `CLAUDE_CODE_OAUTH_TOKEN`, else a token saved by
+`sandboxai login claude`, else your Claude subscription login.
+
+The login's access token lasts about 8 hours and only Claude Code on the host
+renews it; the run banner shows until when. For long or sandbox-only use, run
+`sandboxai login claude` once: it runs `claude setup-token` (sign in in the
+browser), picks the one-year token out of its output and saves it in
+`~/.config/sandboxai/claude-token.json`, which the sandbox cannot read. Every
+`run claude` then uses it; `sandboxai logout claude` deletes it. The token
+covers model requests only (no claude.ai connectors or Remote Control).
+
+The file is a plain file (mode 0600, like an exported `CLAUDE_CODE_OAUTH_TOKEN`):
+the sandbox cannot read it, but programs you run outside the sandbox can, and
+a copy stays valid for the token's year even after `logout`.
+
+## Granting access
+
+```bash
+sandboxai run --allow-net github.com claude    # this run only
+sandboxai allow net gitlab.com '*.gitlab.com'  # every run from now on
+sandboxai allow read ~/datasets                # folders work the same way (read|write)
+```
+
+### Saved allowances
+
+Access you always want goes into `~/.config/sandboxai/config.json`, loaded on
+every run and added to the flags:
+
+```bash
+sandboxai allow net gitlab.com '*.gitlab.com' gitlab.mycorp.com
+sandboxai allow read ~/datasets
+sandboxai allow list
+sandboxai allow rm net gitlab.mycorp.com
+```
+
+- Domains are `example.com` or `*.example.com` (subdomains only, not the
+  domain itself). Broader patterns like `*gitlab.*` are rejected: they would
+  also match `gitlab.attacker.com`.
+- Paths are absolute (`~`, `~/` and relative paths are expanded). `/`, your
+  home directory and its parents (e.g. `/Users`) are rejected: they would
+  unhide all of your home. The same goes for the folder you start sandboxai in.
+- Env names that look like secrets (`GITHUB_TOKEN`, `*_KEY`, `*_SECRET`, …)
+  are refused, with no override: give the agent an API with `--secret`, which
+  keeps the key on the host.
+- The agent's own permissions stay separate: Claude Code still asks before it
+  touches a granted folder outside the workdir (`/add-dir`, `claude --add-dir`).
+- The file is host-only: the agent can neither read nor change it, and a repo
+  cannot add to it.
+- Changes take effect on the next start.
+
+### Strict mode
+
+The allow list covers traffic from your machine. Model APIs also run web
+tools on the provider's own servers (Claude's WebSearch, web fetch, the MCP
+connector), so any public page can still reach the agent. Strict mode (off by
+default) closes that: the SandboxAI proxy refuses model API requests that use
+these tools, and the agent is told why.
+
+```bash
+sandboxai strict on             # every run from now on (or --strict for one run)
+sandboxai allow web-search      # optional: keep web search, block the rest
+sandboxai strict off
+```
+
+### The sandbox note: when a host or folder is blocked
+
+Without TLS interception, a block can't explain itself: Node `fetch` reports a
+blocked host as `fetch failed` / `ENOTFOUND`, a hidden folder is a bare
+`Operation not permitted`. An agent would read that as an outage and retry or
+work around it. So each run, the agent preset hands the agent a short text, the
+**sandbox note**, built from that run's grants:
+
+- you are inside sandboxai; blocks are deliberate, not outages or bugs
+- the allowed hosts (saved allowances + flags, plus the model API)
+- the writable folders (project + grants) and extra read-only folders
+- what a block looks like (403 `blocked by sandbox policy`, `fetch failed`,
+  `ENOTFOUND`, `EPERM`)
+- whether local ports are allowed, and whether strict mode is on
+- what to do: don't retry or work around it; tell the user to run
+  `sandboxai allow net|read|write …` on the host and restart
+- `sandboxai help` for details, when the binary is readable inside (installed
+  outside your home, e.g. `/usr/local/bin`); allowances only change on the host
+
+| Who | Gets the note |
+|---|---|
+| Claude Code | yes, in its system prompt (`--append-system-prompt`, merged with your own; not for `claude` subcommands), plus, in interactive sessions, which of its settings files are read-only inside and that lasting changes go on the host |
+| OpenCode | yes, as an instructions file in its config (`OPENCODE_CONFIG_CONTENT`, added to your own instructions) |
+| codex | with its preset (planned) |
+| shells, `-- CMD` | no; they see the raw errors, and `sandboxai help` explains them |
+
+See it with `sandboxai run --dry-run claude`. Tools like curl also see the
+proxy's HTTP 403 `blocked by sandbox policy` / `host is not on the allow list`
+with an `X-Proxy-Error` header. The note is guidance, not enforcement: the
+sandbox blocks either way.
+
+## Claude Code config and MCP servers
+
+Claude Code inside keeps its own global config (`~/.claude/.claude.json`,
+copied from `~/.claude.json`; account and caches refresh each run). The host
+file stays hidden, so the agent cannot add MCP servers or trust a folder for
+your host sessions.
+
+Your host MCP servers are synced in each run. For remote servers with `headers`
+(tokens), the SandboxAI proxy adds the headers on the host, so the agent never
+sees them; local servers with `env` stay on the host. Folder trust is kept apart
+in both directions; delete `~/.claude/.claude.json` to start again from the
+host copy.
+
+## OpenCode
+
+`sandboxai run opencode` (OpenCode 2) routes the `anthropic` and `openai`
+providers: the key comes from `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` on the
+host or, without them, from `opencode auth login` (read on the host with
+`opencode auth export` each run). A GitHub Copilot login (github.com accounts)
+works too: the sandbox gets a placeholder login and the proxy adds your real
+token on the host; if the host login is broken, only Copilot is missing. Other
+providers and OAuth logins (xAI, …) are not routed yet; a model on your own
+machine (`127.0.0.1`) is not reachable either.
+
+- Your config (`~/.config/opencode`: agents, commands, plugins, skills) and the
+  install in `~/.opencode` are read-only inside; plugins run inside the sandbox.
+  The config is readable inside, so keep keys out of it: `sandboxai doctor`
+  warns about `apiKey`, `headers` or `environment` there.
+- `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` point to the sandbox's
+  OpenCode dirs for the whole run, so other tools started inside (uv, mise,
+  bun) keep their data and caches there too and don't find granted ones.
+- The sandbox keeps its own sessions, database and cache in
+  `~/.local/state/sandboxai/opencode/`. The host database holds every stored
+  credential, so it stays hidden; host sessions are not visible inside.
+- Every command runs with `--standalone`, so it never attaches to the host's
+  OpenCode background service (whose tools would run outside the sandbox).
+- The model catalog is your host copy (`~/.cache/opencode/models.json`), so
+  `models.dev` need not be allowed.

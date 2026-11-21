@@ -24,7 +24,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, Claude login, saved Claude token `claude_token.go`, `opencode auth export`), git identity + global ignore (`git.go`)
 - `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. Other engines removed until needed; backup in `misc/removed-non-srt/`
 - `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
-- `docs/` — ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis)
+- `docs/` — `guide/` (user docs: install, usage, how it works, known limits, development; the README stays short and links there), ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis)
 - `SECURITY.md` — vulnerability reporting
 - `bin/` (build output), `misc/` (private notes only, never a source of truth) — gitignored
 
