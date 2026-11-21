@@ -6,6 +6,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
 	"github.com/rainan16/sandboxai/internal/session"
 )
@@ -93,7 +94,7 @@ func claudeAuth(now time.Time, readSecrets bool) []authNote {
 func printClaudeAuth(info io.Writer, notes []authNote) {
 	for _, n := range notes {
 		if n.warn {
-			fmt.Fprintln(os.Stderr, "sandboxai: warning: "+n.text)
+			platform.Warn(os.Stderr, n.text)
 		} else {
 			fmt.Fprintln(info, "sandboxai: "+n.text)
 		}

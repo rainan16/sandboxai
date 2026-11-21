@@ -403,20 +403,19 @@ cat nc.err; exit 1`
 		if err != nil {
 			out = err.Error()
 		}
-		fmt.Printf("  FAIL  sandbox runs a command\n        exit %d: %s\n\nescape tests not run: the sandbox cannot run anything\n", code, firstLine(out))
+		failLine("sandbox runs a command")
+		fmt.Printf("        exit %d: %s\n\n%s\n", code, firstLine(out), platform.Red(os.Stdout, "escape tests not run: the sandbox cannot run anything"))
 		return 1
 	}
 	failed := 0
 	run := func(pol policy.Policy, tests []escapeTest) {
 		for _, t := range tests {
 			code, out, err := runProbe(b, pol, t.probe)
-			status := "PASS"
-			if err != nil || !t.pass(code, out) {
-				status = "FAIL"
+			if err == nil && t.pass(code, out) {
+				fmt.Printf("  PASS  %s\n", t.name)
+			} else {
 				failed++
-			}
-			fmt.Printf("  %s  %s\n", status, t.name)
-			if status == "FAIL" {
+				failLine(t.name)
 				if err != nil {
 					out = err.Error()
 				}
@@ -429,7 +428,8 @@ cat nc.err; exit 1`
 		code, _, err := runProbe(b, t.pol, "true")
 		if err == nil || !strings.Contains(err.Error(), t.wantErr) {
 			failed++
-			fmt.Printf("  FAIL  %s\n        exit %d, err %v, want refusal %q\n", t.name, code, err, t.wantErr)
+			failLine(t.name)
+			fmt.Printf("        exit %d, err %v, want refusal %q\n", code, err, t.wantErr)
 		} else {
 			fmt.Printf("  PASS  %s\n", t.name)
 		}
@@ -447,19 +447,19 @@ cat nc.err; exit 1`
 	}
 	tests = slices.Concat(tests, portsTests, strictTests, claudeTests, ocTests, scratchTests)
 	if b, err := os.ReadFile(hostConfig); err != nil || string(b) != hostConfigBody {
-		fmt.Println("  FAIL  host ~/.claude.json was changed or moved")
+		failLine("host ~/.claude.json was changed or moved")
 		failed++
 	}
 	if _, err := os.Stat(outside); err == nil {
-		fmt.Println("  FAIL  a file was created outside the workdir")
+		failLine("a file was created outside the workdir")
 		failed++
 	}
 	if b, err := os.ReadFile(settings); err != nil || string(b) != settingsBody {
-		fmt.Println("  FAIL  project .claude/settings.json was changed or moved")
+		failLine("project .claude/settings.json was changed or moved")
 		failed++
 	}
 	if failed > 0 {
-		fmt.Printf("\n%d of %d escape tests failed\n", failed, len(tests)+len(refusals))
+		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("%d of %d escape tests failed", failed, len(tests)+len(refusals))))
 		return 1
 	}
 	fmt.Printf("\nall %d escape tests passed\n", len(tests)+len(refusals))
@@ -515,6 +515,11 @@ func runProbe(b backend.Backend, pol policy.Policy, probe string) (int, string, 
 	sess.Stdout, sess.Stderr = &out, &out
 	code, err := b.Run(ctx, sess)
 	return code, strings.TrimSpace(out.String()), err
+}
+
+// failLine prints a failed escape test, red on a terminal.
+func failLine(name string) {
+	fmt.Println(platform.Red(os.Stdout, "  FAIL  "+name))
 }
 
 func firstLine(s string) string {

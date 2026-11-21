@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 // Agent is a preset for `sandboxai run NAME`.
@@ -99,7 +101,7 @@ func (p *Policy) openAgentBinary(home string, argv []string) []string {
 		readable := slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)
 		if in := scriptInterpreter(shebang); in != "" && inHome(in) &&
 			!slices.ContainsFunc(readable, func(d string) bool { return Within(in, realPath(d)) }) {
-			fmt.Fprintf(os.Stderr, "sandboxai: warning: %s runs on %s, which is in your home folder (nvm?) and hidden inside: it may not start; install %s natively or outside home (gaps F38)\n", real, in, filepath.Base(argv[0]))
+			platform.Warn(os.Stderr, fmt.Sprintf("%s runs on %s, which is in your home folder (nvm?) and hidden inside: it may not start; install %s natively or outside home (gaps F38)", real, in, filepath.Base(argv[0])))
 		}
 		return append([]string{real}, argv[1:]...)
 	}

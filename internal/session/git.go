@@ -24,6 +24,8 @@ const maxGitIgnore = 256 << 10
 // workdir as the repo so includeIf (a work email per folder) picks the same
 // values as on the host. Skipped when the run sets GIT_CONFIG_GLOBAL itself
 // or the global config is readable inside (a grant: the whole file wins).
+// Not GIT_AUTHOR_*/GIT_COMMITTER_* env vars: those would beat a repo's own
+// user.email.
 func gitGlobal(pol policy.Policy) (config, ignore []byte) {
 	if _, ok := pol.SetEnv["GIT_CONFIG_GLOBAL"]; ok || slices.Contains(pol.Env, "GIT_CONFIG_GLOBAL") {
 		return nil, nil

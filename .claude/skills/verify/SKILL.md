@@ -99,7 +99,7 @@ git grep -n 'OLD_NAME' -- docs README.md CLAUDE.md SECURITY.md .claude/skills cm
 ```
 
 Also: `cmd/sandboxai` help text still matches the flags; `docs/progress/status.md`
-and `log.md` mention the change if it is user-visible (see memory: docs sweep).
+and `gaps.md` reflect the change if it is user-visible (see memory: docs sweep).
 
 ## 8. Report
 

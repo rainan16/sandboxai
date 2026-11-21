@@ -31,7 +31,7 @@ srt checked: github.com/anthropics/sandbox-runtime (repo moved from anthropic-ex
 | W12 | A block is only explained in the 403 status line and header; Node `fetch` ignores `HTTPS_PROXY` (→ `fetch failed` / `ENOTFOUND`), with `NODE_USE_ENV_PROXY=1` → `Request was cancelled.`; the agent can't tell policy from outage (added 2026-11-14) | Agent-neutral `policy.SandboxNote` delivered per preset (`Agent.Instruct`; Claude: `--append-system-prompt`); our proxy's own denials say `blocked by sandbox policy`. ADR 0011 | ease |
 | W13 | `allowLocalBinding` is all-or-nothing on macOS: bind/accept on any local port and connect to any localhost port, no loopback-only bind or sandbox-owned-ports rule (added 2026-11-15, F27) | Off by default; opt-in `allow local-ports` / `--allow-local-ports`; strict mode forces it off (`Policy.LocalPorts`); sandbox note says which case applies; escape tests for both blocks. Remaining risk: gap G18. ADR 0013 | 4, 3 |
 
-**Status on Mac (2026-11-14):** W1, W2, W3, W4, W7, W11 done in `internal/backend/srt.go` (W2 uses the fake host `NAME.sandboxai.internal`, see progress log). W5 done for `claude` incl. subscription login and (2026-11-15) `opencode` (stored keys via `opencode auth export`; codex open). W6 mostly done: user-global `~/.config/sandboxai/config.json` (`sandboxai allow`, add-only, agent can't read it), no repo config auto-loaded; an explicit `--policy` can still widen (G10). W8 partly: `doctor` checklist prints the fix per missing requirement; `setup` open. W10 partly: agent-facing `why` via W12. W12 done for `claude` and `opencode`. W13 done (2026-11-15, opt-in). Open: W8 (`setup`), W9, W10 (audit log).
+**Status on Mac (2026-11-14):** W1, W2, W3, W4, W7, W11 done in `internal/backend/srt.go` (W2 uses the fake host `NAME.sandboxai.internal`, see ADR 0010). W5 done for `claude` incl. subscription login and (2026-11-15) `opencode` (stored keys via `opencode auth export`; codex open). W6 mostly done: user-global `~/.config/sandboxai/config.json` (`sandboxai allow`, add-only, agent can't read it), no repo config auto-loaded; an explicit `--policy` can still widen (G10). W8 partly: `doctor` checklist prints the fix per missing requirement; `setup` open. W10 partly: agent-facing `why` via W12. W12 done for `claude` and `opencode`. W13 done (2026-11-15, opt-in). Open: W8 (`setup`), W9, W10 (audit log).
 
 ## Per platform: does each gap apply? (added 2026-11-14)
 | Gap | macOS | WSL2 (srt Linux path) | Windows native (srt alpha) |
@@ -63,5 +63,5 @@ srt checked: github.com/anthropics/sandbox-runtime (repo moved from anthropic-ex
 
 ## Open questions
 - Use srt mask mode (simpler, MITM CA) or our parentProxy route (no MITM)? Current pick: parentProxy.
-- ~~Claude Code subscription login~~ solved 2026-11-14: host reads the Keychain token, proxy injects it (see progress log).
+- ~~Claude Code subscription login~~ solved 2026-11-14: host reads the Keychain token, proxy injects it (see ADR 0005).
 - WSL2 interop: can a sandboxed process launch Windows exes? (test first in step 2)

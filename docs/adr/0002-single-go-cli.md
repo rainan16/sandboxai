@@ -6,11 +6,10 @@ Status: Accepted — 2026-11-10. Runtime dependencies amended by [0010](0010-srt
 "Lightweight and easy" means one download, no services, no runtime dependencies. Go cross-compiles to all targets as a static binary. omac (Go) shows the approach works.
 
 ## Decision
-- One binary `sandboxai` (commands: run, doctor, version; internal `__bridge`).
-- Standard library only for now (no cgo). External OS tools only where unavoidable (bubblewrap on Linux, sandbox-exec on macOS).
+- One binary `sandboxai` for every command (`sandboxai help` lists them).
+- Standard library only for now (no cgo). External tools only where unavoidable: srt and what it needs (Node, ripgrep; Linux also bubblewrap and socat), ADR 0010.
 - No background daemon; the proxy lives for the duration of a run.
 
 ## Consequences
-- Binary ~3.5 MB per platform.
-- libkrun microVM backend needs cgo or an external runtime (smolvm/microsandbox) — decide in a later ADR.
-- Pure-Go replacements for bubblewrap (direct namespaces + Landlock + seccomp) could remove the last Linux dependency later.
+- One static binary per platform (~7 MB).
+- A microVM backend (gap P3) would need cgo or an external runtime and a new ADR (hard requirement 5: one engine per platform).

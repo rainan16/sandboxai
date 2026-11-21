@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 // OpenCodeTestedVersion is the oldest OpenCode the preset was verified with.
@@ -188,7 +190,7 @@ const CopilotReadyEnv = "SANDBOXAI_COPILOT"
 func copilotWrap(argv []string, seed bool, login string) []string {
 	m := `"$XDG_DATA_HOME/` + copilotMarker + `"`
 	warn := func(what string) string {
-		return `echo "sandboxai: warning: GitHub Copilot ` + what + ` failed inside (OpenCode store); Copilot may not work in this run" >&2`
+		return `echo "` + platform.Yellow(os.Stderr, "sandboxai: warning: GitHub Copilot "+what+" failed inside (OpenCode store); Copilot may not work in this run") + `" >&2`
 	}
 	// Seed: import when the session confirmed the route at start
 	// (CopilotReadyEnv), every time (~0.4 s; OpenCode skips it when
@@ -293,7 +295,7 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 			err = writeAtomic(login, copilotPlaceholder())
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "sandboxai: warning: GitHub Copilot is not available inside: "+err.Error())
+			platform.Warn(os.Stderr, "GitHub Copilot is not available inside: "+err.Error())
 		} else {
 			copilot = true
 			p.ReadOnly = append(p.ReadOnly, login)
@@ -374,7 +376,7 @@ func setOpenCodeConfig(p *Policy, cfg map[string]any) {
 	cur := map[string]any{}
 	if v := p.SetEnv["OPENCODE_CONFIG_CONTENT"]; v != "" {
 		if err := json.Unmarshal([]byte(v), &cur); err != nil || cur == nil { // "null" decodes to nil, no error
-			fmt.Fprintln(os.Stderr, "sandboxai: warning: set_env OPENCODE_CONFIG_CONTENT is not a JSON object, replaced")
+			platform.Warn(os.Stderr, "set_env OPENCODE_CONFIG_CONTENT is not a JSON object, replaced")
 			cur = map[string]any{}
 		}
 	}
@@ -419,7 +421,7 @@ func openCodeNote(p *Policy, home string, argv []string, note string) []string {
 		err = writeAtomic(path, []byte(note))
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sandboxai: warning: OpenCode runs without the sandbox note (blocks will look like errors): "+err.Error())
+		platform.Warn(os.Stderr, "OpenCode runs without the sandbox note (blocks will look like errors): "+err.Error())
 		return argv
 	}
 	// Only this run's note: the others name other projects' folders and hosts.

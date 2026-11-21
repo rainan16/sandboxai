@@ -2,17 +2,29 @@
 
 One-line summary of the decisions in force; the ADRs in this folder hold the reasoning. Keep it current when an ADR is added or superseded.
 
-- Single Go binary, no daemon (0002); srt (Node) + ripgrep are runtime dependencies for now.
-- Fail closed, reject WSL1 (0004). Never run unsandboxed.
-- Secrets stay on host; our proxy injects keys on routes; env allow list (0005). Claude preset: `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) > token saved by `sandboxai login claude` (runs `claude setup-token` on the user's request, F48) > host login, placeholder always in `ANTHROPIC_AUTH_TOKEN`; sandboxai never refreshes the login (F47). Under srt our proxy is srt's `parentProxy`, with a per-run token (only in srt's settings file) so no other local process can use it. git: `~/.gitconfig` stays hidden (tokens); the host hands over only `user.name`/`user.email` and the global ignore patterns via a per-run `GIT_CONFIG_GLOBAL` (gaps F45).
-- No TLS interception (0007).
-- srt is the OS-level engine, unbundled for now (0010).
-- The engine is Anthropic srt on macOS and Linux/WSL2 (Node + ripgrep at runtime; Linux also bubblewrap + socat). WSL1 refused; WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden` in `Default`) and refuses drives/Windows profiles as paths; local ports refused on Linux (srt ignores them there, gaps P6); the sandbox note has a Linux variant (`Grants.Linux`).
-- One validation (`Policy.Validate`) for flags, saved config and policy files: no `/`, `$HOME` or parents as workdir/grants, also through a symlink, no wildcards in paths (srt would expand them) (the account's home too, hidden even when `HOME` points elsewhere) (WSL2: no drive, `/mnt` or Windows profile), `*.example.com` at most, no secret-looking env or `set_env` names (hard block, no override).
-- Saved allowances live only in user-global `~/.config/sandboxai/config.json` (add-only, agent can't read it); never auto-load repo config (0009, G10).
-- Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; local ports off.
-- Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option in srt). Strict mode turns it off (`Policy.LocalPorts`). Linux: refused (srt's own localhost per sandbox).
-- Ubuntu 24.04+ (0015, supersedes 0014): no AppArmor policy works (bwrap's no_new_privs blocks any profile switch that would give srt's helper capabilities); `doctor` names srt's documented fix, the permanent sysctl in `/etc/sysctl.d/`, with its cost and a link to srt's README (not a sandboxai issue); on 25.04+ plus Ubuntu's bwrap profile disabled (`bwrap-userns-restrict`, protects nothing then). One command; CI runs it.
-- OpenCode preset (0016): own XDG data/state/cache in `~/.local/state/sandboxai/opencode` (host `opencode.db` holds all credentials: hidden); anthropic/openai keys from host env or `opencode auth export` (route source `opencode-auth`); baseURLs + sandbox note via `OPENCODE_CONFIG_CONTENT`; `--standalone` on every command (host background service = outside the sandbox); project `opencode.json`/`.opencode/` deny-write; GitHub Copilot: placeholder login imported inside the sandbox (never by the host binary), proxy adds the host login's token and API; optional route (a bad login only drops Copilot).
-- No extra layers, no telemetry (0017): no context layers, code maps, learnings stores or third-party agent hooks/MCP in workflow or runtime without a new ADR; sandboxai sends no telemetry, tools/deps with telemetry on by default are rejected (Trail-Code rejected 2026-11-21).
-- Blocked hosts/folders: network errors and `EPERM` can't explain themselves (no TLS interception), so presets hand the agent the sandbox note, `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` pointer if the binary is readable inside), via `Agent.Instruct`; Claude: `--append-system-prompt`, plus, interactive only, which settings files are read-only inside (lasting changes on the host); OpenCode: `instructions` file; shells and `-- CMD`: none (0011).
+- Open source only; targets Windows native, WSL2, Linux, macOS (0001).
+- Single Go binary, stdlib only, no daemon (0002); srt (Node) + ripgrep are runtime dependencies for now (0010).
+- Fail closed, never run unsandboxed; WSL1 refused (0004).
+- Secrets stay on the host; our proxy injects keys on routes; env allow list, secret-looking names refused (0005). Our proxy is srt's `parentProxy` with a per-run token (only in srt's settings file), so no other local process can use it.
+- Claude credentials (0005, F47/F48): `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) > token saved by `sandboxai login claude` > host login; placeholder always in `ANTHROPIC_AUTH_TOKEN`; sandboxai never refreshes the login.
+- git (F45): `~/.gitconfig` stays hidden (tokens); a per-run `GIT_CONFIG_GLOBAL` hands over only `user.name`/`user.email` and the global ignore patterns.
+- No TLS interception; allowed hosts are CONNECT passthrough (0007); no srt mask mode (0010).
+- Filesystem (0008): home hidden except workdir, grants and preset dirs; system dirs readable; write only workdir, private /tmp and grants; credential deny list always wins.
+- Policy (0009): JSON file plus add-only flags; saved allowances only in user-global `~/.config/sandboxai/config.json` (agent can't read it); repo config never auto-loaded (G10).
+- One validation, `Policy.Validate`, for flags, saved config and policy files (0009):
+  - paths: absolute, not `/`, `$HOME` (also the account's home) or a parent, also through a symlink; no wildcards (srt would expand them); WSL2: no drive, `/mnt` or Windows profile;
+  - domains: `*.example.com` at most;
+  - env and `set_env`: no secret-looking names (hard block, no override).
+- Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap + socat. One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).
+- Sandbox note (0011): network errors and `EPERM` can't explain themselves, so presets hand the agent `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` if readable inside) via `Agent.Instruct`; Linux variant (`Grants.Linux`).
+  - Claude: `--append-system-prompt`, plus, interactive only, which settings files are read-only inside (lasting changes on the host).
+  - OpenCode: `instructions` file. Shells and `-- CMD`: none.
+- Strict mode (0012, default off): proxy refuses model API requests with server-side web tools (web search/fetch, MCP connector); `allow web-search` re-enables search; turns local ports off.
+- Local ports (0013, opt-in, default off): `--allow-local-ports` / `allow local-ports` → srt `allowLocalBinding` (listen anywhere, connect to localhost on any port; no narrower option). Off in strict mode (`Policy.LocalPorts`). Linux: refused (srt gives each sandbox its own localhost, P6).
+- Ubuntu 24.04+ (0015, supersedes 0014): no AppArmor policy works (bwrap's no_new_privs); `doctor` names srt's documented permanent sysctl with its cost and a link to srt's README; 25.04+ also disable Ubuntu's `bwrap-userns-restrict` (protects nothing then). One command; CI runs it.
+- OpenCode preset (0016):
+  - own XDG data/state/cache in `~/.local/state/sandboxai/opencode`; host `opencode.db` (all credentials) hidden;
+  - anthropic/openai keys from host env or `opencode auth export`; baseURLs + sandbox note via `OPENCODE_CONFIG_CONTENT`;
+  - `--standalone` on every command (the host service runs outside the sandbox); project `opencode.json`/`.opencode/` deny-write;
+  - GitHub Copilot: placeholder login imported inside the sandbox (never by the host binary), proxy adds the host login's token; optional route; cleanup protects parallel runs.
+- No extra layers, no telemetry (0017): no context layers, code maps, learnings stores or third-party hooks/MCP without a new ADR; tools/deps with telemetry on by default are rejected.

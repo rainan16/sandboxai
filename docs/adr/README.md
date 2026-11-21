@@ -13,7 +13,7 @@ Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Sup
 | 0005 | Secrets stay on host; proxy injects credentials; env allow list | Accepted | 2026-11-10 |
 | 0006 | Linux/WSL2 proxy via Unix socket + in-sandbox bridge | Superseded by 0010 | 2026-11-10 |
 | 0007 | No TLS interception; HTTPS passthrough for allowed hosts | Accepted | 2026-11-10 |
-| 0008 | Filesystem model v0: read broadly, write narrowly, deny sensitive | Amended 2026-11-14 (home hidden, G1) | 2026-11-10 |
+| 0008 | Filesystem model: home hidden, write narrowly, deny sensitive | Accepted (amended 2026-11-14, G1) | 2026-11-10 |
 | 0009 | Policy as JSON + additive CLI flags; user-global config; one validation | Accepted (amended 2026-11-14) | 2026-11-10 |
 | 0010 | srt as the OS-level engine, unbundled for now | Accepted | 2026-11-14 |
 | 0011 | Tell agents about the sandbox through their presets | Accepted | 2026-11-14 |
