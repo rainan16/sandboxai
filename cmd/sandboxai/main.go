@@ -301,6 +301,13 @@ func cmdRun(args []string) int {
 	case pol.AllowLocalPorts:
 		fmt.Fprintln(info, "sandboxai: local ports allowed but off in strict mode")
 	}
+	if root := hiddenRepoRoot(pol); root != "" {
+		sub, _ := filepath.Rel(root, pol.Workdir)
+		platform.Warn(info,
+			fmt.Sprintf("started in the subfolder %s of the git repo %s", sub, root),
+			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude shows a Settings Error)", sub),
+			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sigs, stopSignals := watchSignals(cancel, platform.InForeground)
@@ -537,7 +544,7 @@ func cmdStrict(args []string) int {
 		}
 		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
 		if !cfg.Strict && cfg.AllowLocalPorts && runtime.GOOS == "linux" {
-			fmt.Fprintln(os.Stderr, "warning: local ports are saved but not supported on Linux: runs are refused until `sandboxai allow rm local-ports`")
+			platform.Warn(os.Stderr, "local ports are saved but not supported on Linux: runs are refused until `sandboxai allow rm local-ports`")
 		}
 		return 0
 	}
@@ -658,7 +665,7 @@ func cmdDoctor(args []string) int {
 	doctorHome()
 
 	if failed > 0 {
-		fmt.Printf("\nnot ready: %d problem(s); sandboxai refuses to run until fixed\n", failed)
+		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("not ready: %d problem(s); sandboxai refuses to run until fixed", failed)))
 		return 1
 	}
 	if *test {
@@ -886,8 +893,48 @@ func pathUnder(dir, pathEnv string) string {
 	return ""
 }
 
+// hiddenRepoRoot returns the root of the git repo the workdir sits below
+// when that root stays hidden inside (home, no grant), or "". Agents look
+// for project settings at the repo root, so a run started in a subfolder
+// loses them (Claude shows a Settings Error, F50).
+func hiddenRepoRoot(pol policy.Policy) string {
+	root := repoRoot(pol.Workdir)
+	if root == "" || root == filepath.Clean(pol.Workdir) {
+		return ""
+	}
+	in := func(dirs []string) bool {
+		return slices.ContainsFunc(dirs, func(d string) bool { return policy.Within(root, d) })
+	}
+	if !in(pol.HideRead) || in(pol.ReadOnly) || in(pol.ReadWrite) {
+		return ""
+	}
+	return root
+}
+
+// repoRoot returns the nearest folder at or above dir holding a .git entry
+// (a directory, or a file in worktrees and submodules), or "".
+func repoRoot(dir string) string {
+	for d := filepath.Clean(dir); ; {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return ""
+		}
+		d = parent
+	}
+}
+
 func doctorLine(status, name, detail string) {
-	fmt.Printf("  %-5s %-13s %s\n", status, name, detail)
+	line := fmt.Sprintf("  %-5s %-13s %s", status, name, detail)
+	switch status {
+	case "warn":
+		line = platform.Yellow(os.Stdout, line)
+	case "FAIL":
+		line = platform.Red(os.Stdout, line)
+	}
+	fmt.Println(line)
 }
 
 // warnClaudeSettingsSecrets flags secrets stored in ~/.claude/settings*.json.

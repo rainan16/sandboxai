@@ -296,3 +296,33 @@ func TestPathUnder(t *testing.T) {
 		}
 	}
 }
+
+// A run started below a hidden repo root gets the hint (F50); the repo root
+// itself, a granted root and a root outside the hidden region do not.
+func TestHiddenRepoRoot(t *testing.T) {
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	sub := filepath.Join(repo, "bin")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hidden := []string{home}
+	for name, tc := range map[string]struct {
+		pol  policy.Policy
+		want string
+	}{
+		"subfolder":   {policy.Policy{Workdir: sub, HideRead: hidden}, repo},
+		"repo root":   {policy.Policy{Workdir: repo, HideRead: hidden}, ""},
+		"read grant":  {policy.Policy{Workdir: sub, HideRead: hidden, ReadOnly: []string{repo}}, ""},
+		"write grant": {policy.Policy{Workdir: sub, HideRead: hidden, ReadWrite: []string{home}}, ""},
+		"not hidden":  {policy.Policy{Workdir: sub}, ""},
+		"no repo":     {policy.Policy{Workdir: home, HideRead: hidden}, ""},
+	} {
+		if got := hiddenRepoRoot(tc.pol); got != tc.want {
+			t.Errorf("%s: hiddenRepoRoot = %q, want %q", name, got, tc.want)
+		}
+	}
+}

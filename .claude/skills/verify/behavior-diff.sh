@@ -20,11 +20,12 @@ git -C "$repo" worktree add --detach -q "$work/base-src" "$ref" || { echo "canno
 
 # Fixed project folder so paths match between the two runs.
 proj="$work/proj"
-mkdir -p "$proj/sub" "$work/home"
+mkdir -p "$proj/sub" "$work/home/repo/.git" "$work/home/repo/sub"
 real_home=$HOME
 
 # Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
-# (cwd = real HOME), scratch (HOME = empty scratch dir, cwd = project). Real
+# (cwd = real HOME), scratch (HOME = empty scratch dir, cwd = project), subrepo
+# (HOME = scratch dir, cwd = subfolder of a git repo in it, F50). Real
 # HOME on purpose for most: presets need it, and both binaries see the same
 # saved allowances.
 cases=(
@@ -62,6 +63,7 @@ cases=(
   "scratch-logout-claude|scratch|logout claude"
   "scratch-login-usage|scratch|login codex"
   "scratch-claude-auth-banner|scratch|run --dry-run claude -p hi"
+  "subrepo-hint|subrepo|run --dry-run -- true"
 )
 
 # Per-run values that legitimately differ between runs.
@@ -80,6 +82,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
     case $where in
       home) dir=$real_home ;;
       scratch) home=$work/home ;;
+      subrepo) home=$work/home dir=$work/home/repo/sub ;;
     esac
     {
       echo "=== $name ($where): sandboxai $args"

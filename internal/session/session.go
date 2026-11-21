@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/rainan16/sandboxai/internal/backend"
+	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
 	"github.com/rainan16/sandboxai/internal/proxy"
 )
@@ -73,7 +74,7 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 	for _, r := range pol.Network.Routes {
 		if r.Optional {
 			if _, err := headers(r); err != nil {
-				fmt.Fprintf(os.Stderr, "sandboxai: warning: %s is not available in this run: %v\n", r.Name, err)
+				platform.Warn(os.Stderr, fmt.Sprintf("%s is not available in this run: %v", r.Name, err))
 				continue
 			}
 		}

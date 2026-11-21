@@ -104,3 +104,4 @@ One line each; details in git history (date) and the ADRs.
 - F45 — 2026-11-20: git `user.name`/`user.email` and global ignore via `GIT_CONFIG_GLOBAL` (not `GIT_AUTHOR_*`: would beat a repo's own `user.email`). More keys (aliases) only from an allow list, if asked.
 - F47 — 2026-11-21: `CLAUDE_CODE_OAUTH_TOKEN` route, expiry notes, 403 on mid-run expiry; sandboxai never refreshes the login.
 - F48 — 2026-11-21: `sandboxai login claude` / `logout claude`. Open: PATH entries into earlier workdirs could find a planted `claude`; revoking on claude.ai not checked.
+- F50 — 2026-11-21: yellow warning with the fix (`cd` to the repo root) when a run starts below a hidden git repo root (Claude 2.1.323+ shows a Settings Error for the repo-root `.claude/settings.local.json` it cannot vet). The workdir stays the start folder on purpose; no auto-widening to the repo root.
