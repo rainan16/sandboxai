@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 454" width="920" height="454" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>SandboxAI overview: SandboxAI sets up the srt sandbox for the agent and runs the proxy that checks every request and adds the LLM key outside the sandbox; your secrets never enter the sandbox</title>
+  <defs>
+    <marker id="dark" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#333"/>
+    </marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#2e8b57"/>
+    </marker>
+    <marker id="red" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#c0392b"/>
+    </marker>
+    <marker id="gold" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8a6d00"/>
+    </marker>
+  </defs>
+
+  <!-- card background, so the image reads the same in light and dark mode -->
+  <rect x="1" y="1" width="918" height="452" rx="16" fill="#ffffff" stroke="#e5e7eb" stroke-width="2"/>
+
+  <!-- SandboxAI: sets up the sandbox and runs the proxy -->
+  <rect x="24" y="24" width="562" height="280" rx="14" fill="#fff4cc" stroke="#b38f00" stroke-width="2"/>
+  <text x="305" y="50" text-anchor="middle" font-size="15" font-weight="700" fill="#7a6000">SandboxAI</text>
+
+  <!-- srt sandbox, set up by SandboxAI -->
+  <rect x="44" y="66" width="260" height="218" rx="12" fill="#fde7d9" stroke="#d9734e" stroke-width="2"/>
+  <text x="174" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="#b4532a">srt sandbox</text>
+  <rect x="64" y="98" width="220" height="44" rx="8" fill="#ffffff" stroke="#e8b49c"/>
+  <text x="174" y="127" text-anchor="middle" font-size="17" font-weight="700" fill="#222">Claude Code</text>
+  <text x="174" y="165" text-anchor="middle" font-size="12" font-style="italic" fill="#b4532a">set up by SandboxAI:</text>
+  <g font-size="13" fill="#333">
+    <text x="84" y="187">• clean env</text>
+    <text x="84" y="207">• placeholder key</text>
+    <text x="84" y="227">• project folder, home hidden</text>
+    <text x="84" y="247">• secrets denied</text>
+    <text x="84" y="267">• agent settings read-only</text>
+  </g>
+
+  <!-- all traffic -->
+  <line x1="306" y1="126" x2="376" y2="126" stroke="#333" stroke-width="4" marker-end="url(#dark)"/>
+  <text x="341" y="111" text-anchor="middle" font-size="12" fill="#333">all traffic</text>
+
+  <!-- proxy -->
+  <text x="470" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="#7a6000">proxy</text>
+  <rect x="380" y="102" width="180" height="48" rx="8" fill="#ffffff" stroke="#e0cc80"/>
+  <text x="470" y="131" text-anchor="middle" font-size="14" fill="#222">checks the allow list</text>
+  <line x1="470" y1="151" x2="470" y2="170" stroke="#333" stroke-width="3" marker-end="url(#dark)"/>
+  <rect x="380" y="174" width="180" height="56" rx="8" fill="#ffffff" stroke="#e0cc80"/>
+  <text x="470" y="198" text-anchor="middle" font-size="14" fill="#222">adds the real key</text>
+  <text x="470" y="218" text-anchor="middle" font-size="12" fill="#666">(header only)</text>
+
+  <!-- outcomes: blocked on top, LLM level with "adds the real key" so nothing crosses -->
+  <rect x="670" y="56" width="220" height="48" rx="10" fill="#fde2e2" stroke="#c0392b" stroke-width="2"/>
+  <text x="780" y="85" text-anchor="middle" font-size="14" fill="#a12d22"><tspan font-weight="700">✕</tspan> any other host: blocked</text>
+
+  <rect x="670" y="114" width="220" height="48" rx="10" fill="#dff3e4" stroke="#2e8b57" stroke-width="2"/>
+  <text x="780" y="143" text-anchor="middle" font-size="14" fill="#1e6b40"><tspan font-weight="700">✓</tspan> hosts you allowed</text>
+
+  <rect x="670" y="172" width="220" height="62" rx="10" fill="#dff3e4" stroke="#2e8b57" stroke-width="2"/>
+  <text x="780" y="198" text-anchor="middle" font-size="15" font-weight="700" fill="#1e6b40">✓ LLM</text>
+  <text x="780" y="220" text-anchor="middle" font-size="13" fill="#333">sees only the prompts</text>
+
+  <!-- proxy to outcomes -->
+  <path d="M562 118 C615 118 615 80 666 80" fill="none" stroke="#c0392b" stroke-width="2" marker-end="url(#red)"/>
+  <path d="M562 134 C615 134 615 138 666 138" fill="none" stroke="#2e8b57" stroke-width="2" marker-end="url(#green)"/>
+  <line x1="562" y1="203" x2="666" y2="203" stroke="#333" stroke-width="4" marker-end="url(#dark)"/>
+  <text x="628" y="192" text-anchor="middle" font-size="12" fill="#333">+ real key</text>
+
+  <!-- your keys and secrets -->
+  <path d="M370 354 v52 a100 14 0 0 0 200 0 v-52" fill="#fff4cc" stroke="#b38f00" stroke-width="2"/>
+  <ellipse cx="470" cy="354" rx="100" ry="14" fill="#fff4cc" stroke="#b38f00" stroke-width="2"/>
+  <text x="470" y="386" text-anchor="middle" font-size="14" font-weight="700" fill="#222">your keys &amp; secrets</text>
+  <text x="470" y="406" text-anchor="middle" font-size="12" fill="#444">LLM key, ~/.ssh, .env, tokens</text>
+
+  <!-- LLM auth key only, up to the proxy -->
+  <line x1="470" y1="338" x2="470" y2="234" stroke="#8a6d00" stroke-width="2" marker-end="url(#gold)"/>
+  <text x="480" y="326" font-size="12" fill="#7a6000">LLM auth key only</text>
+
+  <!-- never into the sandbox -->
+  <path d="M368 384 C230 384 174 355 174 296" fill="none" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <line x1="165" y1="288" x2="183" y2="306" stroke="#c0392b" stroke-width="3"/>
+  <line x1="183" y1="288" x2="165" y2="306" stroke="#c0392b" stroke-width="3"/>
+  <text x="290" y="406" text-anchor="middle" font-size="13" font-weight="700" fill="#c0392b">never</text>
+
+</svg>
