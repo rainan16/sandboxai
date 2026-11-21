@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -12,6 +13,9 @@ import (
 
 // fastForward proves a push is a fast-forward; a variable so tests can fake it.
 var fastForward = gitpush.FastForward
+
+// maxDrain caps the pack read and dropped before a push is refused.
+const maxDrain = 2 << 30
 
 // gitOps are the smart-HTTP endpoints below a repo path.
 var gitOps = []string{"/info/refs", "/git-upload-pack", "/git-receive-pack"}
@@ -60,20 +64,33 @@ func (s *Server) serveGit(w http.ResponseWriter, r *http.Request, name, path str
 			return
 		}
 		req, err := gitpush.ReadRequest(r.Body)
-		if err != nil {
+		switch {
+		case errors.Is(err, gitpush.ErrProbe):
+			// git's probe before a large push: only the flush may pass.
+			if n, _ := r.Body.Read(make([]byte, 1)); n > 0 {
+				deny("push cannot be checked: data after the probe")
+				return
+			}
+			r.Body, r.ContentLength = io.NopCloser(strings.NewReader("0000")), 4
+		case err != nil:
 			deny("push cannot be checked: " + err.Error())
 			return
+		default:
+			ref, why := req.Check(func(old, new string) error { return fastForward(s.workdir, old, new) })
+			if why != "" {
+				s.log.Printf("DENY route %s push %s %s: %s", name, spec, ref, why)
+				// Read the pack first: a handler that returns with the
+				// upload unread gets its connection closed, and git then
+				// shows "remote end hung up" instead of the reason.
+				_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, maxDrain))
+				// A report git understands, so the reason shows per ref.
+				w.Header().Set("X-Proxy-Error", "blocked-by-sandboxai-policy")
+				w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
+				_, _ = w.Write(req.Report(ref, why))
+				return
+			}
+			r.Body = readCloser{io.MultiReader(bytes.NewReader(req.Raw), r.Body), r.Body}
 		}
-		ref, why := req.Check(func(old, new string) error { return fastForward(s.workdir, old, new) })
-		if why != "" {
-			s.log.Printf("DENY route %s push %s %s: %s", name, spec, ref, why)
-			// A report git understands, so the reason shows per ref.
-			w.Header().Set("X-Proxy-Error", "blocked-by-sandboxai-policy")
-			w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
-			_, _ = w.Write(req.Report(ref, why))
-			return
-		}
-		r.Body = readCloser{io.MultiReader(bytes.NewReader(req.Raw), r.Body), r.Body}
 	}
 	creds, err := rt.headers()
 	if err != nil {

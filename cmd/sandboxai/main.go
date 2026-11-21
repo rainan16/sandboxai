@@ -309,8 +309,8 @@ func cmdRun(args []string) int {
 	if len(gits) > 0 {
 		platform.Warn(info, gitCIWarning)
 	}
-	if hosts := pol.GitHosts(); len(hosts) > 0 {
-		fmt.Fprintf(info, "sandboxai: git push allowed to %d repo(s) on %s with your host git login (pushes run that repo's CI)\n", len(pol.Network.GitRepos), strings.Join(hosts, ", "))
+	if n, hosts := pol.GitRouteRepos(); n > 0 {
+		fmt.Fprintf(info, "sandboxai: git push allowed to %d repo(s) on %s with your host git login (pushes run that repo's CI)\n", n, strings.Join(hosts, ", "))
 	}
 	if pol.Strict {
 		fmt.Fprintf(info, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
@@ -327,6 +327,10 @@ func cmdRun(args []string) int {
 			fmt.Sprintf("started in the subfolder %s of the git repo %s", sub, root),
 			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude shows a Settings Error)", sub),
 			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
+	}
+	if !*dry {
+		// Before ApplyAgent: the sandbox note lists only repos that can push.
+		session.DropUnavailableGitRoutes(&pol, session.HostHeaders, os.Stderr)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

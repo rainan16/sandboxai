@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rainan16/sandboxai/internal/gitpush"
+	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
 )
 
@@ -36,13 +38,8 @@ func gitGlobal(pol policy.Policy) (config, ignore []byte) {
 	if globalGitConfigReadable(pol) {
 		return nil, nil
 	}
-	git, err := exec.LookPath("git")
+	git, err := platform.HostGit()
 	if err != nil {
-		return nil, nil
-	}
-	// macOS ships a /usr/bin/git stub that opens an install dialog when the
-	// developer tools are missing.
-	if runtime.GOOS == "darwin" && git == "/usr/bin/git" && exec.Command("xcode-select", "-p").Run() != nil {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -102,6 +99,37 @@ func gitQuote(v string) string {
 	return `"` + r.Replace(v) + `"`
 }
 
+// DropUnavailableGitRoutes removes the git routes whose host credential
+// cannot be read now, with a warning, so the sandbox note (built later)
+// does not promise pushes that cannot work.
+func DropUnavailableGitRoutes(pol *policy.Policy, headers func(policy.Route) (map[string]string, error), w io.Writer) {
+	for _, r := range slices.Clone(pol.Network.Routes) {
+		if r.Source != "git-credential" {
+			continue
+		}
+		if _, err := headers(r); err != nil {
+			platform.Warn(w, fmt.Sprintf("git push to %s is not available in this run: %v", r.GitHost, err))
+			pol.DropGitRoute(r.GitHost)
+		}
+	}
+}
+
+// credCache keeps a read git credential for a short time: one fetch or
+// push makes several requests, and each would start git and its helper
+// (Keychain, gh, GCM). A credential renewed on the host is picked up
+// within credTTL.
+var (
+	credMu    sync.Mutex
+	credCache = map[string]cachedCred{}
+)
+
+type cachedCred struct {
+	value string
+	at    time.Time
+}
+
+const credTTL = time.Minute
+
 // gitCredential returns user:password, base64-encoded for Basic auth, from
 // the host's git credential helpers (gh, glab, Git Credential Manager,
 // macOS Keychain) for https://host (gap F46). Prompts are off: a run never
@@ -112,9 +140,23 @@ func gitCredential(host string) (string, error) {
 	if host == "" {
 		return "", fmt.Errorf("git credential: no host")
 	}
-	git, err := exec.LookPath("git")
+	credMu.Lock()
+	defer credMu.Unlock()
+	if c, ok := credCache[host]; ok && time.Since(c.at) < credTTL {
+		return c.value, nil
+	}
+	v, err := readGitCredential(host)
+	if err == nil {
+		credCache[host] = cachedCred{v, time.Now()}
+	}
+	return v, err
+}
+
+// readGitCredential runs `git credential fill` for https://host.
+func readGitCredential(host string) (string, error) {
+	git, err := platform.HostGit()
 	if err != nil {
-		return "", fmt.Errorf("git is not installed on the host")
+		return "", err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

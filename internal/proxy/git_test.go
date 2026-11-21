@@ -1,6 +1,8 @@
 package proxy
 
 import (
+	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -156,8 +158,15 @@ func TestGitRoutePush(t *testing.T) {
 	if w := gitReq(srv, "POST", "/me/proj/git-receive-pack", "garbage"); w.Code != http.StatusForbidden {
 		t.Errorf("unparsable push: %d", w.Code)
 	}
+	// git's probe before a large push: a lone flush passes, nothing after it.
+	if w := gitReq(srv, "POST", "/me/proj/git-receive-pack", "0000PACK"); w.Code != http.StatusForbidden {
+		t.Errorf("probe with data after it: %d", w.Code)
+	}
 	if len(*got) != 1 {
 		t.Fatalf("refused pushes reached upstream: %q", *got)
+	}
+	if w := gitReq(srv, "POST", "/me/proj/git-receive-pack", "0000"); w.Code != 200 || !strings.HasSuffix((*got)[1], "body=0000") {
+		t.Fatalf("probe: %d %q", w.Code, *got)
 	}
 }
 
@@ -190,8 +199,20 @@ func TestGitRouteRealGit(t *testing.T) {
 	must(root, "init", "-q", "--bare", "-b", "main", bare)
 	must(bare, "config", "http.receivepack", "true")
 
-	up := httptest.NewTLSServer(&cgi.Handler{Path: git, Args: []string{"http-backend"},
-		Env: append(slices.Clone(env), "GIT_PROJECT_ROOT="+root, "GIT_HTTP_EXPORT_ALL=1")})
+	backend := &cgi.Handler{Path: git, Args: []string{"http-backend"},
+		Env: append(slices.Clone(env), "GIT_PROJECT_ROOT="+root, "GIT_HTTP_EXPORT_ALL=1")}
+	var posts []int64 // body sizes of receive-pack POSTs at the server
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// net/http/cgi refuses chunked bodies (git sends large pushes
+		// chunked; real git hosts take them): buffer them here.
+		b, _ := io.ReadAll(r.Body)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		r.TransferEncoding = nil
+		if strings.HasSuffix(r.URL.Path, "/git-receive-pack") {
+			posts = append(posts, r.ContentLength)
+		}
+		backend.ServeHTTP(w, r)
+	}))
 	defer up.Close()
 	old := http.DefaultTransport
 	http.DefaultTransport = up.Client().Transport
@@ -240,6 +261,36 @@ func TestGitRouteRealGit(t *testing.T) {
 	}
 	if got := must(bare, "rev-parse", "main", "feature"); got != c3+"\n"+c2 {
 		t.Fatalf("server refs changed: %s", got)
+	}
+
+	// Over http.postBuffer (1 MiB) git sends a probe POST ("0000") before
+	// the chunked push; both must pass. A refused large push still shows
+	// the reason, not a broken connection.
+	big := make([]byte, 3<<20) // random: the pack stays over 1 MiB
+	if _, err := rand.Read(big); err != nil {
+		t.Fatal(err)
+	}
+	must(repo, "checkout", "-q", "-B", "main", c3)
+	if err := os.WriteFile(filepath.Join(repo, "big.bin"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(repo, "add", "big.bin")
+	must(repo, "commit", "-q", "-m", "big")
+	posts = nil
+	if out, err := push("main"); err != nil {
+		t.Fatalf("large fast-forward push: %v\n%s", err, out)
+	}
+	if len(posts) != 2 || posts[0] != 4 || posts[1] < 1<<20 {
+		t.Fatalf("want probe (4 bytes) then the push (over 1 MiB) at the server, got sizes %v", posts)
+	}
+	must(repo, "reset", "-q", "--hard", c2)
+	if err := os.WriteFile(filepath.Join(repo, "big2.bin"), append(big, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	must(repo, "add", "big2.bin")
+	must(repo, "commit", "-q", "-m", "big rewrite")
+	if out, err := push("--force", "main"); err == nil || !strings.Contains(out, "remote rejected") {
+		t.Fatalf("large force push: err %v\n%s", err, out)
 	}
 
 	// A shallow clone (agents often clone with --depth 1) can push too.

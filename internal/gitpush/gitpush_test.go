@@ -227,3 +227,26 @@ func TestObjectsDirWorktree(t *testing.T) {
 		t.Fatalf("objects %s, want %s", got, want)
 	}
 }
+
+// A missing commit (shallow clone) on one parent line does not stop the
+// walk: another line may still reach old.
+func TestFastForwardSkipsMissing(t *testing.T) {
+	dir, c := repo(t)
+	cmd := exec.Command("git", "commit-tree", c["c2"]+"^{tree}", "-p", c["s1"], "-p", c["c2"], "-m", "merge")
+	cmd.Dir = dir
+	cmd.Env = append(CleanEnv(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	merge := strings.TrimSpace(string(out))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", c["s1"][:2], c["s1"][2:])); err != nil {
+		t.Fatal(err)
+	}
+	if err := FastForward(dir, c["c1"], merge); err != nil {
+		t.Fatalf("c1 -> merge with first parent missing: %v", err)
+	}
+	if err := FastForward(dir, c["c3"], merge); err == nil || !strings.Contains(err.Error(), "missing") {
+		t.Fatalf("not an ancestor, history missing: %v", err)
+	}
+}

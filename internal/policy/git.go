@@ -77,6 +77,29 @@ func (p *Policy) AddGitRoutes() {
 	}
 }
 
+// GitRouteRepos counts the repos on the git routes (unique, normalized)
+// and returns their hosts.
+func (p Policy) GitRouteRepos() (n int, hosts []string) {
+	for _, r := range p.Network.Routes {
+		if r.Source == "git-credential" {
+			n += len(r.GitRepos)
+			hosts = append(hosts, r.GitHost)
+		}
+	}
+	return n, hosts
+}
+
+// DropGitRoute removes the git route of host and its repos.
+func (p *Policy) DropGitRoute(host string) {
+	p.Network.Routes = slices.DeleteFunc(p.Network.Routes, func(r Route) bool {
+		return r.Source == "git-credential" && r.GitHost == host
+	})
+	p.Network.GitRepos = slices.DeleteFunc(p.Network.GitRepos, func(r string) bool {
+		h, _, _ := strings.Cut(NormalizeGitRepo(r), "/")
+		return h == host
+	})
+}
+
 // GitInsteadOf is the git config, as GIT_CONFIG_COUNT variables, that sends
 // the HTTPS and SSH URLs of each git route's host to the route.
 func GitInsteadOf(routes []Route) []string {

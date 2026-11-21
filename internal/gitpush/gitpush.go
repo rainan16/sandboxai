@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 // Command is one ref update: Old is the value the client saw on the server
@@ -35,6 +37,11 @@ type Request struct {
 	// Raw holds the bytes read, to be sent on before the rest of the body.
 	Raw []byte
 }
+
+// ErrProbe: the body is a lone flush packet. git sends it before a push
+// larger than http.postBuffer to check that the server takes the request
+// (remote-curl probe_rpc); it updates nothing.
+var ErrProbe = errors.New("probe request without ref updates")
 
 // maxCommands caps the ref updates in one push.
 const maxCommands = 1000
@@ -76,6 +83,9 @@ func ReadRequest(r io.Reader) (*Request, error) {
 		}
 	}
 	if len(req.Commands) == 0 {
+		if raw.String() == "0000" {
+			return nil, ErrProbe
+		}
 		return nil, errors.New("push without ref updates")
 	}
 	req.Raw = raw.Bytes()
@@ -194,9 +204,9 @@ func FastForward(dir, old, new string) error {
 	if err != nil {
 		return err
 	}
-	git, err := exec.LookPath("git")
+	git, err := platform.HostGit()
 	if err != nil {
-		return errors.New("git is not installed on the host")
+		return err
 	}
 	tmp, err := os.MkdirTemp("", "sandboxai-gitcheck-")
 	if err != nil {
@@ -226,6 +236,7 @@ func FastForward(dir, old, new string) error {
 	defer func() { in.Close(); _ = cmd.Wait() }()
 	out := bufio.NewReader(outPipe)
 	queue, seen := []string{new}, map[string]bool{new: true}
+	missing := 0
 	for len(queue) > 0 {
 		if len(seen) > maxWalk {
 			return fmt.Errorf("history too long to check (over %d commits)", maxWalk)
@@ -233,6 +244,11 @@ func FastForward(dir, old, new string) error {
 		oid := queue[0]
 		queue = queue[1:]
 		parents, err := readCommit(in, out, oid)
+		if errors.Is(err, errMissing) && oid != new {
+			// Past a shallow boundary: another parent line may still reach old.
+			missing++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -246,8 +262,14 @@ func FastForward(dir, old, new string) error {
 			}
 		}
 	}
+	if missing > 0 {
+		return fmt.Errorf("%.12s is not an ancestor of %.12s as far as the workdir repo's history goes (%d commits missing: shallow clone?)", old, new, missing)
+	}
 	return fmt.Errorf("%.12s is not an ancestor of %.12s", old, new)
 }
+
+// errMissing: the object is not in the workdir repo.
+var errMissing = errors.New("not in the workdir repo")
 
 // readCommit asks cat-file for oid, checks its hash and returns its parents.
 func readCommit(in io.Writer, out *bufio.Reader, oid string) ([]string, error) {
@@ -260,7 +282,7 @@ func readCommit(in io.Writer, out *bufio.Reader, oid string) ([]string, error) {
 	}
 	f := strings.Fields(hdr)
 	if len(f) == 2 && f[1] == "missing" {
-		return nil, fmt.Errorf("commit %.12s is not in the workdir repo (push from the repo in the project folder)", oid)
+		return nil, fmt.Errorf("commit %.12s %w (push from the repo in the project folder)", oid, errMissing)
 	}
 	if len(f) != 3 || f[0] != oid {
 		return nil, fmt.Errorf("unexpected git cat-file output %q", strings.TrimSpace(hdr))

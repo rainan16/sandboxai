@@ -169,3 +169,48 @@ func TestStartGitInsteadOf(t *testing.T) {
 		t.Fatalf("env:\n%s", env)
 	}
 }
+
+func TestDropUnavailableGitRoutes(t *testing.T) {
+	pol := policy.Policy{Network: policy.Network{GitRepos: []string{"github.com/me/a", "gitlab.com/g/r", "https://GitHub.com/me/a.git"}}}
+	pol.AddGitRoutes()
+	var warn strings.Builder
+	DropUnavailableGitRoutes(&pol, func(r policy.Route) (map[string]string, error) {
+		if r.GitHost == "gitlab.com" {
+			return nil, errors.New("no login")
+		}
+		return nil, nil
+	}, &warn)
+	if n, hosts := pol.GitRouteRepos(); n != 1 || len(hosts) != 1 || hosts[0] != "github.com" {
+		t.Fatalf("routes left: %d %v", n, hosts)
+	}
+	if len(pol.Network.GitRepos) != 2 || strings.Contains(strings.Join(pol.Network.GitRepos, " "), "gitlab") {
+		t.Fatalf("repos left: %v", pol.Network.GitRepos)
+	}
+	if !strings.Contains(warn.String(), "git push to gitlab.com is not available in this run: no login") {
+		t.Fatalf("warning: %q", warn.String())
+	}
+}
+
+// One fetch or push makes several requests: the helper runs once.
+func TestGitCredentialCached(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	calls := filepath.Join(home, "calls")
+	cfg := "[credential \"https://cache.example\"]\n\thelper = \"!f() { echo x >> '" + calls + "'; echo username=me; echo password=p; }; f\"\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := gitCredential("cache.example"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := os.ReadFile(calls)
+	if n := strings.Count(string(b), "x"); n != 1 {
+		t.Fatalf("helper ran %d times, want 1", n)
+	}
+}
