@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -254,7 +255,7 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 		r := Presets[name]
 		baseURL := map[string]any{"settings": map[string]any{"baseURL": "http://" + name + RouteDomain + "/v1"}}
 		old, requested := p.route(name)
-		if requested && old != r {
+		if requested && !reflect.DeepEqual(old, r) {
 			// The user's own route (--policy, e.g. a company gateway): kept,
 			// OpenCode only gets pointed at it.
 			providers[name] = baseURL

@@ -64,6 +64,9 @@ type Policy struct {
 type Network struct {
 	AllowDomains []string `json:"allow_domains"` // "github.com", "*.npmjs.org"
 	Routes       []Route  `json:"routes"`
+	// GitRepos may be pushed to and fetched with the host's git credential
+	// (HOST/OWNER/REPO, gap F46); AddGitRoutes turns them into routes.
+	GitRepos []string `json:"git_repos"`
 }
 
 // Route forwards http://<Name>.sandboxai.internal/... to Upstream and adds
@@ -79,6 +82,7 @@ type Route struct {
 	// SecretFrom, "claude-oauth" = Claude Code subscription login,
 	// "claude-setup-token" = host CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`),
 	// "claude-saved-token" = that kind of token saved by `sandboxai login claude`,
+	// "git-credential" = `git credential fill` for GitHost (AddGitRoutes),
 	// "opencode-auth" = SecretFrom, else the API key OpenCode stored for
 	// integration Name (`opencode auth login`), "claude-mcp" = the headers of MCP server MCPServer in scope MCPScope of
 	// the host's ~/.claude.json (gap G16).
@@ -93,6 +97,10 @@ type Route struct {
 	// is then set to "1" inside when the route is up.
 	Optional bool   `json:"-"`
 	ReadyEnv string `json:"-"`
+	// GitHost and GitRepos (OWNER/REPO paths, lower case): a git route
+	// (Source "git-credential", AddGitRoutes); never from a policy file.
+	GitHost  string   `json:"-"`
+	GitRepos []string `json:"-"`
 	// AddHeader/AddValue: the proxy makes sure this value is in the
 	// (comma-separated) request header, e.g. anthropic-beta for OAuth.
 	AddHeader  string `json:"add_header"`
@@ -354,6 +362,18 @@ func (p Policy) Validate() error {
 	for _, d := range p.Network.AllowDomains {
 		if err := ValidateDomain(d); err != nil {
 			return err
+		}
+	}
+	for _, r := range p.Network.GitRepos {
+		if err := ValidateGitRepo(r); err != nil {
+			return err
+		}
+	}
+	// Git routes come from git_repos only (AddGitRoutes, after Validate): a
+	// hand-made one could send the host's git login to another upstream.
+	for _, r := range p.Network.Routes {
+		if r.Source == "git-credential" {
+			return fmt.Errorf("route %s: source git-credential is set by git_repos / `sandboxai allow git`, not by a route", r.Name)
 		}
 	}
 	// set_env holds fixed values from a policy file; a secret there would

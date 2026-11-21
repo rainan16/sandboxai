@@ -2,6 +2,8 @@ package session
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rainan16/sandboxai/internal/gitpush"
 	"github.com/rainan16/sandboxai/internal/policy"
 )
 
@@ -97,4 +100,51 @@ func globalGitConfigReadable(pol policy.Policy) bool {
 func gitQuote(v string) string {
 	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
 	return `"` + r.Replace(v) + `"`
+}
+
+// gitCredential returns user:password, base64-encoded for Basic auth, from
+// the host's git credential helpers (gh, glab, Git Credential Manager,
+// macOS Keychain) for https://host (gap F46). Prompts are off: a run never
+// waits for a password. It runs in the home folder, not the workdir: the
+// agent can write repo config there, and a credential.helper in it would
+// run on the host.
+func gitCredential(host string) (string, error) {
+	if host == "" {
+		return "", fmt.Errorf("git credential: no host")
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return "", fmt.Errorf("git is not installed on the host")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, git, "credential", "fill")
+	cmd.Dir = home
+	cmd.Env = append(gitpush.CleanEnv(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never")
+	cmd.Stdin = strings.NewReader("protocol=https\nhost=" + host + "\n\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("no git credential for %s on the host (sign in there, e.g. `gh auth login` or `glab auth login`, then restart the run): %v", host, err)
+	}
+	var user, pass string
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, _ := strings.Cut(strings.TrimRight(line, "\r"), "=")
+		switch k {
+		case "username":
+			user = v
+		case "password":
+			pass = v
+		}
+	}
+	if pass == "" {
+		return "", fmt.Errorf("no git credential for %s on the host (sign in there, e.g. `gh auth login`, then restart the run)", host)
+	}
+	if user == "" {
+		user = "x-access-token"
+	}
+	return base64.StdEncoding.EncodeToString([]byte(user + ":" + pass)), nil
 }

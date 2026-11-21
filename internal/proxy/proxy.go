@@ -62,6 +62,8 @@ type Server struct {
 	direct *http.Transport
 	// token is the per-run proxy password; Serve refuses requests without it.
 	token string
+	// workdir holds the repo whose objects prove a push is a fast-forward.
+	workdir string
 }
 
 type route struct {
@@ -70,6 +72,9 @@ type route struct {
 	addHdr   string
 	addVal   string
 	modelAPI bool // a model API (not an MCP server): strict mode inspects its requests
+	// git route (gap F46): host and allowed OWNER/REPO paths, lower case.
+	gitHost  string
+	gitRepos []string
 }
 
 // New builds a proxy from the policy. headers(route) returns the credential
@@ -78,7 +83,7 @@ type route struct {
 // again for every request, so a token refreshed on the host is picked up.
 func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error), logger *log.Logger) (*Server, error) {
 	s := &Server{allow: pol.Network.AllowDomains, routes: map[string]route{}, log: logger,
-		strict: pol.Strict, webSearch: pol.AllowWebSearch}
+		strict: pol.Strict, webSearch: pol.AllowWebSearch, workdir: pol.Workdir}
 	tok := make([]byte, 32)
 	if _, err := rand.Read(tok); err != nil {
 		return nil, err
@@ -98,7 +103,7 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 			return nil, fmt.Errorf("route %s: %w", r.Name, err)
 		}
 		s.routes[r.Name] = route{upstream: u, headers: func() (map[string]string, error) { return headers(r) }, addHdr: r.AddHeader, addVal: r.AddValue,
-			modelAPI: r.Source != "claude-mcp"}
+			modelAPI: r.Source != "claude-mcp" && r.Source != "git-credential", gitHost: r.GitHost, gitRepos: r.GitRepos}
 	}
 	return s, nil
 }
@@ -147,6 +152,10 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path s
 		http.Error(w, "sandboxai proxy: unknown route "+name, http.StatusNotFound)
 		return
 	}
+	if rt.gitHost != "" {
+		s.serveGit(w, r, name, path, rt)
+		return
+	}
 	if s.strict && rt.modelAPI && r.Header.Get("Upgrade") != "" {
 		// A WebSocket (OpenAI Responses) carries tools in frames that strict
 		// mode cannot check. Clients fall back to plain requests.
@@ -177,6 +186,11 @@ func (s *Server) serveRoute(w http.ResponseWriter, r *http.Request, name, path s
 		return
 	}
 	s.log.Printf("route %s %s /%s", name, r.Method, path)
+	s.proxyRoute(w, r, rt, path, creds)
+}
+
+// proxyRoute forwards a route request to its upstream with creds.
+func (s *Server) proxyRoute(w http.ResponseWriter, r *http.Request, rt route, path string, creds map[string]string) {
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = rt.upstream.Scheme

@@ -55,6 +55,9 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 	grants.HelpInside = helpInside(p) // after Setup: counts the preset's grants and denies
 	if a.Instruct != nil {
 		grants.Hosts = p.Network.AllowDomains
+		for _, r := range p.Network.GitRepos {
+			grants.GitRepos = append(grants.GitRepos, NormalizeGitRepo(r))
+		}
 		argv = a.Instruct(p, home, argv, SandboxNote(grants))
 	}
 	return argv, true
@@ -257,7 +260,9 @@ func scriptInterpreter(shebang string) string {
 // Grants is what SandboxNote lists: the user's allow list, without the
 // preset's own config dirs.
 type Grants struct {
-	Hosts       []string
+	Hosts []string
+	// GitRepos may be pushed to through the git route (gap F46).
+	GitRepos    []string
 	Workdir     string
 	Read, Write []string
 	// Strict mode, and whether web search stays allowed in it.
@@ -369,6 +374,15 @@ func SandboxNote(g Grants) string {
 	if g.WSL {
 		files += "The Windows drives are hidden too, apart from the folders above, and Windows programs (.exe) cannot be started. "
 	}
+	git := "git push (and fetching private repos) does not work: no git credential is in the sandbox. " +
+		"The user can allow one repo with `sandboxai allow git HOST/OWNER/REPO` (or `sandboxai run --allow-git HOST/OWNER/REPO`); " +
+		"until then commit here and let the user push from the host. "
+	if len(g.GitRepos) > 0 {
+		git = "git push and fetch work for these repos: " + list(g.GitRepos) + " (HTTPS and SSH remote URLs both; the sandbox adds the user's credential on the host, " +
+			"so do not set up tokens, SSH keys or credential helpers). Deleting branches or tags and force pushes are refused " +
+			"(\"[remote rejected] ... blocked by sandbox policy\"), so never rewrite pushed history; push a new branch instead. " +
+			"Pushing to other repos is blocked; the user can allow one with `sandboxai allow git HOST/OWNER/REPO`. "
+	}
 	help := ""
 	if g.HelpInside {
 		help = " Run `sandboxai help` for the sandbox defaults and options; it works inside, but changing allowances only works on the host."
@@ -382,6 +396,7 @@ func SandboxNote(g Grants) string {
 		"Extra read-only folders: " + list(g.Read) + ". " +
 		files +
 		ports +
+		git +
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
 		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +
 		"`sandboxai allow read PATH` or `sandboxai allow write PATH` " +

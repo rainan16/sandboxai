@@ -91,7 +91,7 @@ Usage:
   sandboxai run [flags] opencode [ARGS...]   agent preset: anthropic/openai keys (env or opencode auth), own sessions
   sandboxai run [flags] zsh|bash [ARGS...]   shell preset: own rc + history in ~/.local/state/sandboxai/shell/
   sandboxai allow [list]                     show saved allowances
-  sandboxai allow KIND VALUE...              save, used by every run (KIND: net, read, write, env)
+  sandboxai allow KIND VALUE...              save, used by every run (KIND: net, read, write, env, git)
   sandboxai allow rm KIND VALUE...           remove
   sandboxai allow [rm] web-search            server-side web search in strict mode
   sandboxai allow [rm] local-ports           listen on local ports (dev servers), connect to localhost
@@ -108,6 +108,7 @@ e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   --allow-net HOST      allow outbound HTTPS to HOST, e.g. github.com, *.npmjs.org (repeatable)
   --secret NAME         give the agent an API via the proxy without the key: anthropic, openai
   --env NAME            pass a non-secret environment variable through (repeatable)
+  --allow-git REPO      git push/fetch to HOST/OWNER/REPO with your host git login (repeatable)
   --strict              strict mode for this run: block the model API's own web tools
   --allow-web-search    in strict mode, still allow the model API's web search
   --allow-local-ports   listen on local ports (dev servers) and connect to localhost (off in strict mode)
@@ -120,14 +121,18 @@ The agent never sees real API keys or your environment: everything is
 stripped except PATH, HOME, LANG, TERM, USER, LOGNAME, SHELL, TMPDIR and
 --env names.
 
---secret anthropic|openai: the command gets the API's base URL and a
-placeholder key; the real key (ANTHROPIC_API_KEY, OPENAI_API_KEY) stays on
-the host and the proxy adds it to each request. Needed for your own
-commands (-- CMD); the claude and opencode presets add it themselves.
-claude preset: ANTHROPIC_API_KEY, else CLAUDE_CODE_OAUTH_TOKEN (from
-claude setup-token, lasts a year), else the token saved by sandboxai login
-claude (the same, without the export), else your Claude login (renewed only
-when claude runs on the host; the run banner shows until when).
+API keys (--secret anthropic|openai):
+  The command gets the API's base URL and a placeholder key. The real key
+  (ANTHROPIC_API_KEY, OPENAI_API_KEY) stays on the host; the proxy adds it
+  to each request. Only needed for your own commands (-- CMD): the claude
+  and opencode presets set this up themselves.
+
+Claude credential (claude preset), the first one found is used:
+  1. ANTHROPIC_API_KEY
+  2. CLAUDE_CODE_OAUTH_TOKEN   from claude setup-token, lasts a year
+  3. sandboxai login claude    the same token, saved, no export needed
+  4. your Claude login         renewed only when claude runs on the host;
+                               the run banner shows until when
 
 Defaults (run from a project folder; ~ and / are refused):
   files    project folder read/write; the rest of your home hidden; credentials
@@ -138,7 +143,12 @@ Defaults (run from a project folder; ~ and / are refused):
   env      scrubbed as above; secret-looking --env names (*_TOKEN, *_KEY) refused
   git      your user.name/email and global ignore come in; the rest of
            ~/.gitconfig stays hidden (no aliases, unsigned commits).
-           sandboxai allow read ~/.gitconfig opens all of it, tokens too
+           sandboxai allow read ~/.gitconfig opens all of it, tokens too.
+           allow git github.com/me/proj: push and fetch that repo through the
+           proxy, which adds your host git login (git credential fill: gh,
+           glab, Credential Manager, Keychain); branch/tag deletion and force
+           pushes refused; other repos on that host fetch-only if the host is
+           allowed
 
 Saved allowances live in ~/.config/sandboxai/config.json (host only; the
 agent cannot read or change it) and add to the flags; changes apply on the
@@ -164,6 +174,7 @@ Examples:
   sandboxai run --allow-net github.com claude
   sandboxai run --dry-run -- env
   sandboxai allow net gitlab.com '*.gitlab.com'
+  sandboxai allow git github.com/me/project
 
 More: https://github.com/rainan16/sandboxai#readme
 `)
@@ -211,12 +222,13 @@ func cmdRun(args []string) int {
 	strict := fs.Bool("strict", false, "strict mode")
 	webSearch := fs.Bool("allow-web-search", false, "server-side web search in strict mode")
 	localPorts := fs.Bool("allow-local-ports", false, "listen on and connect to local ports")
-	var reads, writes, nets, secrets, envs multi
+	var reads, writes, nets, secrets, envs, gits multi
 	fs.Var(&reads, "allow-read", "extra readable path")
 	fs.Var(&writes, "allow-write", "extra writable path")
 	fs.Var(&nets, "allow-net", "allowed host")
 	fs.Var(&secrets, "secret", "API route preset")
 	fs.Var(&envs, "env", "pass-through env var")
+	fs.Var(&gits, "allow-git", "git repo to push to")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
 	}
@@ -252,6 +264,7 @@ func cmdRun(args []string) int {
 	}
 	pol.Network.AllowDomains = append(pol.Network.AllowDomains, nets...)
 	pol.Env = append(pol.Env, envs...)
+	pol.Network.GitRepos = append(pol.Network.GitRepos, gits...)
 	pol.Strict = pol.Strict || *strict
 	pol.AllowWebSearch = pol.AllowWebSearch || *webSearch
 	pol.AllowLocalPorts = pol.AllowLocalPorts || *localPorts
@@ -264,6 +277,7 @@ func cmdRun(args []string) int {
 			return fail(err)
 		}
 	}
+	pol.AddGitRoutes()
 	p := platform.Detect()
 	b, err := backend.Select(p)
 	if err != nil {
@@ -291,6 +305,12 @@ func cmdRun(args []string) int {
 	}
 	if n := cfg.Len(); n > 0 {
 		fmt.Fprintf(info, "sandboxai: %d allow entries from %s\n", n, cfgPath)
+	}
+	if len(gits) > 0 {
+		platform.Warn(info, gitCIWarning)
+	}
+	if hosts := pol.GitHosts(); len(hosts) > 0 {
+		fmt.Fprintf(info, "sandboxai: git push allowed to %d repo(s) on %s with your host git login (pushes run that repo's CI)\n", len(pol.Network.GitRepos), strings.Join(hosts, ", "))
 	}
 	if pol.Strict {
 		fmt.Fprintf(info, "sandboxai: strict mode (%s)\n", strictSummary(pol.AllowWebSearch))
@@ -480,7 +500,7 @@ func cmdAllow(args []string) int {
 		return 0
 	}
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env VALUE... | sandboxai allow [rm] web-search|local-ports")
+		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env|git VALUE... | sandboxai allow [rm] web-search|local-ports")
 		return 2
 	}
 	kind, values := args[0], args[1:]
@@ -489,8 +509,11 @@ func cmdAllow(args []string) int {
 		return fail(err)
 	}
 	for _, v := range values {
-		if kind == "read" || kind == "write" {
+		switch kind {
+		case "read", "write":
 			v = absPath(v)
+		case "git":
+			v = policy.NormalizeGitRepo(v)
 		}
 		if !remove {
 			if err := validateAllow(kind, v); err != nil {
@@ -508,6 +531,9 @@ func cmdAllow(args []string) int {
 		default:
 			*list = append(*list, v)
 			fmt.Printf("added %s %s\n", kind, v)
+			if kind == "git" {
+				platform.Warn(os.Stderr, gitCIWarning)
+			}
 		}
 	}
 	if err := cfg.Save(path); err != nil {
@@ -567,6 +593,11 @@ func onOff(b bool) string {
 	return "off"
 }
 
+// gitCIWarning: a pushed branch runs that repo's CI (gap F51).
+const gitCIWarning = "the agent can push new branches to allowed repos, and a push starts the repo's CI with the branch's own workflow files and code: " +
+	"CI secrets available to push builds are then within the agent's reach. Allow only repos whose CI secrets you would hand the agent, " +
+	"or keep secrets in protected environments/branches"
+
 // validateAllow checks one entry before `sandboxai allow` saves it.
 func validateAllow(kind, v string) error {
 	switch kind {
@@ -576,6 +607,8 @@ func validateAllow(kind, v string) error {
 		return policy.ValidatePath(v)
 	case "env":
 		return policy.ValidateEnv(v)
+	case "git":
+		return policy.ValidateGitRepo(v)
 	}
 	return nil
 }

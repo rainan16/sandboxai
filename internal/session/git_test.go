@@ -1,6 +1,11 @@
 package session
 
 import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,5 +122,50 @@ func TestGitConfigSkipped(t *testing.T) {
 		if cfg, ignore := gitGlobal(pol); cfg != nil || ignore != nil {
 			t.Errorf("%s: gitGlobal = %q, %q, want nil", name, cfg, ignore)
 		}
+	}
+}
+
+func TestGitCredential(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_GLOBAL", "/nonexistent") // dropped: the host's global config is used
+	cfg := "[credential \"https://example.com\"]\n\thelper = \"!f() { echo username=me; echo password=s3cret; }; f\"\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := gitCredential("example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := base64.StdEncoding.EncodeToString([]byte("me:s3cret")); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// No helper for this host and no prompt: an error, not a hang.
+	if _, err := gitCredential("other.example.org"); err == nil || !strings.Contains(err.Error(), "no git credential") {
+		t.Fatalf("other host: %v", err)
+	}
+}
+
+func TestStartGitInsteadOf(t *testing.T) {
+	pol := policy.Policy{Workdir: t.TempDir(), Network: policy.Network{GitRepos: []string{"github.com/me/a", "gitlab.com/g/r"}}}
+	pol.AddGitRoutes()
+	headers := func(r policy.Route) (map[string]string, error) {
+		if r.GitHost == "gitlab.com" {
+			return nil, errors.New("no credential")
+		}
+		return nil, nil
+	}
+	s, cleanup, err := Start(context.Background(), pol, []string{"true"}, log.New(io.Discard, "", 0), headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	env := strings.Join(s.Env, "\n")
+	if !strings.Contains(env, "GIT_CONFIG_COUNT=4\n") || !strings.Contains(env, "git-github-com.sandboxai.internal") || strings.Contains(env, "gitlab") {
+		t.Fatalf("env:\n%s", env)
 	}
 }

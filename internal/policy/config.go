@@ -21,6 +21,7 @@ type Config struct {
 	AllowRead  []string `json:"allow_read,omitempty"`  // absolute paths
 	AllowWrite []string `json:"allow_write,omitempty"` // absolute paths
 	Env        []string `json:"env,omitempty"`         // non-secret env vars passed through
+	AllowGit   []string `json:"allow_git,omitempty"`   // "github.com/me/project": push and fetch with the host's git credential
 	// Strict mode (Policy.Strict), off by default; `sandboxai strict on|off`.
 	Strict bool `json:"strict,omitempty"`
 	// AllowWebSearch: server-side web search in strict mode; `sandboxai allow web-search`.
@@ -30,7 +31,7 @@ type Config struct {
 }
 
 // ConfigKinds are the list names `sandboxai allow` accepts.
-var ConfigKinds = []string{"net", "read", "write", "env"}
+var ConfigKinds = []string{"net", "read", "write", "env", "git"}
 
 // ConfigPath is ~/.config/sandboxai/config.json.
 func ConfigPath() (string, error) {
@@ -102,6 +103,11 @@ func (c Config) Validate() error {
 			return err
 		}
 	}
+	for _, r := range c.AllowGit {
+		if err := ValidateGitRepo(r); err != nil {
+			return fmt.Errorf("%w (remove it with `sandboxai allow rm git %s`)", err, r)
+		}
+	}
 	for _, e := range c.Env {
 		if err := ValidateEnv(e); err != nil {
 			return fmt.Errorf("%w (remove it with `sandboxai allow rm env %s`)", err, e)
@@ -121,6 +127,8 @@ func (c *Config) List(kind string) (*[]string, error) {
 		return &c.AllowWrite, nil
 	case "env":
 		return &c.Env, nil
+	case "git":
+		return &c.AllowGit, nil
 	}
 	return nil, fmt.Errorf("unknown kind %q (want %s)", kind, strings.Join(ConfigKinds, ", "))
 }
@@ -131,6 +139,7 @@ func (c Config) Apply(p *Policy) {
 	p.ReadWrite = append(p.ReadWrite, c.AllowWrite...)
 	p.Network.AllowDomains = append(p.Network.AllowDomains, c.AllowNet...)
 	p.Env = append(p.Env, c.Env...)
+	p.Network.GitRepos = append(p.Network.GitRepos, c.AllowGit...)
 	// Only ever turns strict on: a policy file cannot switch it off again.
 	p.Strict = p.Strict || c.Strict
 	p.AllowWebSearch = p.AllowWebSearch || c.AllowWebSearch
@@ -139,7 +148,7 @@ func (c Config) Apply(p *Policy) {
 
 // Len is the number of allow entries (web-search and local-ports count as one each).
 func (c Config) Len() int {
-	n := len(c.AllowNet) + len(c.AllowRead) + len(c.AllowWrite) + len(c.Env)
+	n := len(c.AllowNet) + len(c.AllowRead) + len(c.AllowWrite) + len(c.Env) + len(c.AllowGit)
 	for _, b := range []bool{c.AllowWebSearch, c.AllowLocalPorts} {
 		if b {
 			n++
