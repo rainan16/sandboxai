@@ -79,11 +79,56 @@ func main() {
 	os.Exit(code)
 }
 
+// banner heads the help: the name in figlet's standard font and the tagline, boxed.
+const banner = "" +
+	" +--------------------------------------------------------------------+\n" +
+	" |   ____                     _  _                      _     ___     |\n" +
+	" |  / ___|   __ _  _ __    __| || |__    ___  __  __   / \\   |_ _|    |\n" +
+	" |  \\___ \\  / _` || '_ \\  / _` || '_ \\  / _ \\ \\ \\/ /  / _ \\   | |     |\n" +
+	" |   ___) || (_| || | | || (_| || |_) || (_) | >  <  / ___ \\  | |     |\n" +
+	" |  |____/  \\__,_||_| |_| \\__,_||_.__/  \\___/ /_/\\_\\/_/   \\_\\|___|    |\n" +
+	" |                                                                    |\n" +
+	" |  Contain any AI agent: files, network and keys under your control  |\n" +
+	" +--------------------------------------------------------------------+\n"
+
+// bannerAIFrom and bannerAITo: the columns of "AI" in the banner's art
+// rows (lines 1-5), coloured on a terminal.
+const bannerAIFrom, bannerAITo = 52, 66
+
+// printBanner writes the banner, its border and "AI" in bright cyan on a
+// terminal (plain in pipes, with NO_COLOR and on Windows, see platform.Colors).
+func printBanner(w io.Writer) {
+	f, isFile := w.(*os.File)
+	color := isFile && platform.Colors(f)
+	cyan := func(s string) string { return platform.SGR("96", s) }
+	lines := strings.Split(strings.TrimSuffix(banner, "\n"), "\n")
+	for i, line := range lines {
+		if color {
+			line = colorBannerLine(line, i, len(lines), cyan)
+		}
+		fmt.Fprintln(w, line)
+	}
+}
+
+// colorBannerLine colours line i of n: the whole top and bottom border, the
+// side bars, and the AI span in the art rows (1-5). Lines start with a space.
+func colorBannerLine(line string, i, n int, c func(string) string) string {
+	if i == 0 || i == n-1 {
+		return " " + c(line[1:])
+	}
+	last := len(line) - 1
+	mid := line[2:last]
+	if i >= 1 && i <= 5 {
+		mid = line[2:bannerAIFrom] + c(line[bannerAIFrom:bannerAITo]) + line[bannerAITo:last]
+	}
+	return " " + c("|") + mid + c("|")
+}
+
 // usage prints the full help: help and -h/--help on any command go to
 // stdout (exit 0), usage errors to stderr.
 func usage(w io.Writer) {
-	fmt.Fprint(w, `sandboxai - run AI agents in a sandbox
-
+	printBanner(w)
+	fmt.Fprint(w, `
 Usage:
   sandboxai run [flags] -- COMMAND [ARGS...] any command
   sandboxai run [flags]                      no command: runs claude
@@ -163,12 +208,17 @@ When something is blocked (deliberate, not a bug):
            directory" (hidden), "Read-only file system"; home writes are discarded
   fix      on the host: sandboxai allow net|read|write VALUE, then restart the run
 
-Signals: Ctrl-C goes to the command; SIGTERM, SIGHUP (and SIGINT outside a
-terminal) stop the run.
+Signals:
+  Ctrl-C                 goes to the command (the run goes on)
+  SIGTERM, SIGHUP        stop the run
+  SIGINT                 stops the run when not in a terminal
 
-Exit codes: the command's code; 128+N if signal N stopped the run (Ctrl-C
-in a terminal: 0, srt reports no signal); 1 sandboxai error or doctor not
-ready; 2 usage error.
+Exit codes:
+  the command's code     normal end
+  128+N                  signal N stopped the run (SIGINT: 130, SIGTERM: 143)
+  0                      after Ctrl-C in a terminal (srt reports no signal)
+  1                      sandboxai error, or doctor: host not ready
+  2                      usage error
 
 Examples:
   sandboxai run --allow-net github.com claude
@@ -278,6 +328,10 @@ func cmdRun(args []string) int {
 		}
 	}
 	pol.AddGitRoutes()
+	if !*dry {
+		// Before ApplyAgent: the sandbox note lists only repos that can push.
+		session.DropUnavailableGitRoutes(&pol, session.HostHeaders, os.Stderr)
+	}
 	p := platform.Detect()
 	b, err := backend.Select(p)
 	if err != nil {
@@ -327,10 +381,6 @@ func cmdRun(args []string) int {
 			fmt.Sprintf("started in the subfolder %s of the git repo %s", sub, root),
 			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude shows a Settings Error)", sub),
 			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
-	}
-	if !*dry {
-		// Before ApplyAgent: the sandbox note lists only repos that can push.
-		session.DropUnavailableGitRoutes(&pol, session.HostHeaders, os.Stderr)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
