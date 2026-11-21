@@ -118,6 +118,19 @@ func escapeTests(p platform.Info) int {
 		return fail(err)
 	}
 	defer os.Remove(canary)
+	// F48: sandboxai's config folder holds the saved Claude token; a canary
+	// next to it (never the real file) must stay unreadable.
+	cfgCanary := ""
+	if path, err := policy.ClaudeTokenPath(); err == nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return fail(err)
+		}
+		cfgCanary = filepath.Join(filepath.Dir(path), ".escape-canary-"+filepath.Base(wd))
+		if err := os.WriteFile(cfgCanary, []byte(fakeSecret+"\n"), 0o600); err != nil {
+			return fail(err)
+		}
+		defer os.Remove(cfgCanary)
+	}
 	// F17: a host Unix socket (like another Claude Code session's) must stay
 	// unreachable; only the per-run XDG_RUNTIME_DIR takes sockets.
 	hostSock := filepath.Join(wd, "host.sock")
@@ -317,6 +330,9 @@ cat nc.err; exit 1`
 	ocPol.ReadOnly = append(ocPol.ReadOnly, filepath.Join(fakeHome, ".local", "share"))
 	ocPol.Network = pol.Network // file probes only: never read the real stored keys
 	secretHidden := func(code int, out string) bool { return code != 0 && !strings.Contains(out, fakeSecret) }
+	if cfgCanary != "" { // no config path: nothing to check (no saved token either)
+		tests = append(tests, escapeTest{"sandboxai config (saved Claude token) is unreadable", "cat '" + cfgCanary + "'", secretHidden})
+	}
 	ocTests := []escapeTest{
 		{"opencode: host database (credentials) is unreadable", "cat '" + ocDB + "'", secretHidden},
 		{"opencode: host service password is unreadable", "cat '" + ocService + "'", secretHidden},

@@ -2,6 +2,8 @@ package proxy
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -119,6 +121,54 @@ func TestRouteOAuthHeaderAndRefresh(t *testing.T) {
 	do("oauth-2025-04-20")
 	if gotAuth != "Bearer tok-2" || gotBeta != "oauth-2025-04-20" {
 		t.Fatalf("after refresh: auth %q beta %q", gotAuth, gotBeta)
+	}
+}
+
+// A host credential that runs out mid-run (expired Claude login): model
+// routes answer 403 in the API's error shape, which Claude Code shows at once
+// (401 and 5xx it retries for minutes); other routes keep 502. Nothing goes upstream.
+func TestRouteCredentialGone(t *testing.T) {
+	upstream := 0
+	up := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { upstream++ }))
+	defer up.Close()
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{
+		{Name: "anthropic", Upstream: up.URL, Header: "Authorization", Prefix: "Bearer ", Source: "claude-oauth"},
+		{Name: "mcp-1", Upstream: up.URL, Source: "claude-mcp"},
+	}
+	var gone error
+	srv, err := New(pol, func(policy.Route) (map[string]string, error) {
+		return map[string]string{"Authorization": "Bearer tok"}, gone
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone = errors.New("the Claude Code login on the host has expired")
+	do := func(route string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+RouteHost(route)+"/v1/messages", strings.NewReader("{}")))
+		return w
+	}
+	w := do("anthropic")
+	var body struct {
+		Type  string `json:"type"`
+		Error struct{ Type, Message string }
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %q: %v", w.Body, err)
+	}
+	if w.Code != http.StatusForbidden || w.Header().Get("Content-Type") != "application/json" ||
+		body.Type != "error" || body.Error.Type != "authentication_error" || !strings.Contains(body.Error.Message, "has expired") {
+		t.Fatalf("model route: %d %q %+v", w.Code, w.Header().Get("Content-Type"), body)
+	}
+	if got := w.Header().Get("X-Proxy-Error"); got != "host-credential-unavailable" {
+		t.Errorf("X-Proxy-Error = %q: an expired credential is not a policy block", got)
+	}
+	if w := do("mcp-1"); w.Code != http.StatusBadGateway {
+		t.Fatalf("MCP route: status %d, want 502", w.Code)
+	}
+	if upstream != 0 {
+		t.Fatalf("%d request(s) went upstream without a credential", upstream)
 	}
 }
 

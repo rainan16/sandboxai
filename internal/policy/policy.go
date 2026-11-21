@@ -77,6 +77,8 @@ type Route struct {
 	SecretFrom string `json:"secret_from"` // host env var holding the key; in the sandbox it holds a placeholder
 	// Source says where the host reads the credential: "" = host env var
 	// SecretFrom, "claude-oauth" = Claude Code subscription login,
+	// "claude-setup-token" = host CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`),
+	// "claude-saved-token" = that kind of token saved by `sandboxai login claude`,
 	// "opencode-auth" = SecretFrom, else the API key OpenCode stored for
 	// integration Name (`opencode auth login`), "claude-mcp" = the headers of MCP server MCPServer in scope MCPScope of
 	// the host's ~/.claude.json (gap G16).
@@ -338,7 +340,10 @@ func (p Policy) Validate() error {
 	if p.Workdir == "" {
 		return errors.New("workdir is required")
 	}
-	if ValidatePath(p.Workdir) != nil {
+	if err := ValidatePath(p.Workdir); err != nil {
+		if hasWildcard(p.Workdir) {
+			return fmt.Errorf("workdir %s has a wildcard (* ? [ ]), which srt would read as a pattern; start sandboxai from a folder whose path has none", p.Workdir)
+		}
 		return fmt.Errorf("workdir %s is writable inside, and it is the whole disk or contains your home directory (on WSL: a Windows drive or user profile); start sandboxai from a project folder", p.Workdir)
 	}
 	for _, path := range append(slices.Clone(p.ReadOnly), p.ReadWrite...) {

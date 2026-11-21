@@ -41,6 +41,16 @@ func ConfigPath() (string, error) {
 	return filepath.Join(home, ".config", "sandboxai", "config.json"), nil
 }
 
+// ClaudeTokenPath is where `sandboxai login claude` keeps the long-lived
+// Claude token: next to the config, so on every run's deny list.
+func ClaudeTokenPath() (string, error) {
+	p, err := ConfigPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(p), "claude-token.json"), nil
+}
+
 // LoadConfig reads and validates the config at path. A missing file is an
 // empty config.
 func LoadConfig(path string) (Config, error) {
@@ -168,14 +178,34 @@ func ValidatePath(p string) error {
 	if !filepath.IsAbs(p) {
 		return fmt.Errorf("invalid path %q: must be absolute", p)
 	}
-	c := filepath.Clean(p)
-	if c == filepath.Dir(c) || containsHome(c) {
-		return fmt.Errorf("invalid path %q: too broad (the whole disk or home directory); grant a folder below it", p)
+	// srt reads these as a glob (sandbox-utils containsGlobChars): ~/* would
+	// grant all of home while looking like a folder below it (gaps G26).
+	if hasWildcard(p) {
+		return fmt.Errorf("invalid path %q: no wildcards (* ? [ ]); grant a folder", p)
 	}
-	if h := detect(); h.WSL == 2 && windowsTooBroad(c, h) {
-		return fmt.Errorf("invalid path %q: too broad (a Windows drive or user profile); grant a folder below it", p)
+	// Checked as written and with symlinks resolved, so a link to ~ or / is
+	// refused too (gaps G25); a path that does not exist yet is checked as
+	// written.
+	for _, c := range resolved(filepath.Clean(p)) {
+		if c == filepath.Dir(c) || containsHome(c) {
+			return fmt.Errorf("invalid path %q: too broad (the whole disk or home directory); grant a folder below it", p)
+		}
+		if h := detect(); h.WSL == 2 && windowsTooBroad(c, h) {
+			return fmt.Errorf("invalid path %q: too broad (a Windows drive or user profile); grant a folder below it", p)
+		}
 	}
 	return nil
+}
+
+// hasWildcard: a character srt reads as a glob.
+func hasWildcard(p string) bool { return strings.ContainsAny(p, "*?[]") }
+
+// resolved returns p and, if it differs, p with symlinks resolved.
+func resolved(p string) []string {
+	if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
+		return []string{p, r}
+	}
+	return []string{p}
 }
 
 // windowsTooBroad: dir contains /mnt or a Windows drive, or is a drive's
@@ -201,9 +231,11 @@ func windowsTooBroad(dir string, h platform.Info) bool {
 }
 
 // containsHome reports whether dir is a home directory ($HOME or the
-// account's own, see homes) or one of its parents.
+// account's own, see homes) or one of its parents, as written or resolved.
 func containsHome(dir string) bool {
-	return slices.ContainsFunc(homes(), func(home string) bool { return Within(filepath.Clean(home), dir) })
+	return slices.ContainsFunc(homes(), func(home string) bool {
+		return slices.ContainsFunc(resolved(filepath.Clean(home)), func(h string) bool { return Within(h, dir) })
+	})
 }
 
 // secretWords mark a variable name as a credential. Matched on the

@@ -19,3 +19,4 @@ srt (`@anthropic-ai/sandbox-runtime`) already implements Seatbelt profiles (macO
 - 0003: the seatbelt backend is removed. bwrap stays until srt's Linux/WSL2 path is verified, then goes too. wintoken is replaced by srt's Windows backend if it matures.
 - 0006: srt runs its own socket bridge on Linux; ours goes with bwrap.
 - We depend on a beta research preview: track srt releases and re-run `doctor --test` on every version bump.
+- No mask mode (confirmed 2026-11-21): strict mode (0012) and the planned git route limits (gaps F46) need our proxy to see route requests in plaintext; under mask mode srt terminates TLS and we see nothing. Mask mode also substitutes keys in bodies (srt #714), needs its CA trusted by every runtime inside (pinning breaks, Windows Schannel) and intercepts all allowed hosts. Cost: each client needs a base URL or proxy setting. Revisit only if a needed tool supports neither, and then prefer a narrow per-host fix.

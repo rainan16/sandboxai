@@ -617,3 +617,20 @@ func TestOpenCodeApplyAgentBeforeLink(t *testing.T) {
 		}
 	}
 }
+
+// doctor or login started in ~ or /: no run can have that workdir, so it
+// does not make every binary below it count as planted.
+func TestSandboxWritableSkipsBroadWorkdir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	bin := filepath.Join(home, ".local", "bin", "claude")
+	for _, wd := range []string{home, "/"} {
+		if _, ok := HostRunnable(bin, SandboxWritable(wd, nil, home)); !ok {
+			t.Errorf("workdir %s: %s refused", wd, bin)
+		}
+	}
+	project := filepath.Join(home, "proj")
+	if _, ok := HostRunnable(filepath.Join(project, "bin", "claude"), SandboxWritable(project, nil, home)); ok {
+		t.Error("binary in a real workdir accepted")
+	}
+}

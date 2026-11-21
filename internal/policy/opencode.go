@@ -82,9 +82,16 @@ func srtWritable(home string) []string {
 
 // SandboxWritable lists every folder a sandbox run could write and leave
 // files in: the workdir, writable grants, the opencode preset's own dir and
-// srt's own write paths. The run and `doctor` use it alike.
+// srt's own write paths. The run, `doctor` and `login` use it alike. A
+// workdir no run accepts (/, ~, a parent of ~: `doctor` or `login` started
+// there) is left out: no sandbox wrote in it, and as a prefix it would mark
+// every binary under it as planted.
 func SandboxWritable(workdir string, readWrite []string, home string) []string {
-	return slices.Concat([]string{workdir, OpenCodeDir(home)}, readWrite, srtWritable(home))
+	var wd []string
+	if ValidatePath(workdir) == nil {
+		wd = []string{workdir}
+	}
+	return slices.Concat(wd, []string{OpenCodeDir(home)}, readWrite, srtWritable(home))
 }
 
 // HostRunnable returns the path the host may run bin by: the resolved
