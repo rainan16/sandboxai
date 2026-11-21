@@ -24,7 +24,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, Claude login, saved Claude token `claude_token.go`, `opencode auth export`), git identity + global ignore (`git.go`)
 - `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. Other engines removed until needed; backup in `misc/removed-non-srt/`
 - `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
-- `docs/` — ADRs, `progress/` (status, log, gaps), `research/` (landscape, srt gap analysis)
+- `docs/` — ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis)
 - `SECURITY.md` — vulnerability reporting
 - `bin/` (build output), `misc/` (private notes only, never a source of truth) — gitignored
 
@@ -46,5 +46,12 @@ make release RELEASE=X.Y.Z[-alpha.N]   # on a Mac, clean main: check + escape te
 ## Working style
 - Short answers, lead with the result, lists over prose.
 - New ideas/backlog go into `gaps.md` with a source, not a separate file.
-- Update docs instead of duplicating: `docs/progress/status.md`, `log.md`, `gaps.md`, ADRs and `docs/adr/key-decisions.md` when decisions change.
+- Update docs instead of duplicating: `docs/progress/status.md`, `gaps.md`, ADRs and `docs/adr/key-decisions.md` when decisions change.
 - Focused shortlists, open source, practical code over long reports.
+
+## Progress docs (`docs/progress/`): no history file
+- No progress log: history lives in git. Commit body = what changed plus a `Verified: …` line (tests, escape counts, real runs).
+- `status.md`: snapshot only (goal, current state, next steps, open questions); no dates except "Last updated", no test-count history. Rewrite, never append.
+- `gaps.md`: open items only, one row each: problem, plan, source (aim for ~300 chars; ~500 at most). Never append dated "**2026-…:**" updates; rewrite the row to the current state. Closing an item: move it to `## Closed` as one line (ID, date, what fixed it, any open rest). IDs are never renumbered or reused (code and ADRs cite them).
+- Lasting facts (measurements, rejected approaches, incidents) go into the ADR or gap row they back up, not into status.
+- Before cutting text: check it survives in an ADR, a gap row or git history; after: every gap ID cited in code/docs still exists in `gaps.md` (`grep -rhoE '\b[GFP][0-9]{1,2}\b'`).
