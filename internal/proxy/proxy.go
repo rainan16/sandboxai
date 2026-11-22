@@ -99,15 +99,12 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 	return s, nil
 }
 
-// Token returns the per-run proxy password. It belongs in srt's parentProxy
-// URL only and must never reach the sandbox.
-func (s *Server) Token() string { return s.token }
-
 // user is the user name that goes with the token in the proxy URL.
 const user = "sandboxai"
 
 // URL is the proxy's URL with this run's credentials, for srt's parentProxy
-// setting (srt sends them as Proxy-Authorization). addr is the listener's.
+// setting (srt sends them as Proxy-Authorization) only: it must never reach
+// the sandbox. addr is the listener's.
 func (s *Server) URL(addr string) string { return "http://" + user + ":" + s.token + "@" + addr }
 
 // Serve accepts connections on l until ctx is done. Every request must carry
