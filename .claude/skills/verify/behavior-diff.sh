@@ -75,7 +75,8 @@ cases=(
 normalize() {
   sed -E \
     -e "s#$work/(base|new)#<BIN>#g" \
-    -e 's#127\.0\.0\.1:[0-9]+#127.0.0.1:<PORT>#g'
+    -e 's#127\.0\.0\.1:[0-9]+#127.0.0.1:<PORT>#g' \
+    -e 's#--session-id [0-9a-f-]{36}#--session-id <UUID>#g'
 }
 
 run_all() { # $1 = binary name (base|new); one output file per case

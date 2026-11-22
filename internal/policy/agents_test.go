@@ -197,8 +197,12 @@ func TestApplyAgentInstructs(t *testing.T) {
 	p.Network.AllowDomains = []string{"gitlab.com"}
 	p.ReadOnly = []string{"/docs"}
 	argv, ok := p.ApplyAgent([]string{"claude"})
-	if !ok || len(argv) != 3 || argv[1] != "--append-system-prompt" || !strings.Contains(argv[2], "gitlab.com") {
+	if !ok || len(argv) != 5 || argv[1] != "--append-system-prompt" || !strings.Contains(argv[2], "gitlab.com") {
 		t.Errorf("claude argv: %q", argv)
+	}
+	// A new session gets its own ID for the sandboxed resume hint (F53).
+	if argv[3] != "--session-id" || ClaudeResume(argv).ID != argv[4] {
+		t.Errorf("claude argv without a session ID: %q", argv)
 	}
 	if !strings.HasSuffix(argv[2], claudeSettingsNote) {
 		t.Errorf("claude note without the settings note: %s", argv[2])

@@ -52,6 +52,7 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 
 | Issue | Possible solution |
 |---|---|
+| Claude Code's own exit line `claude --resume ID` would start Claude outside the sandbox; sandboxai can't hide it | Use the line sandboxai prints after it: `sandboxai run claude --resume ID` ([usage.md](usage.md#resuming-a-session)) |
 | Agent settings files can't be changed inside (e.g. Claude Code's `/model`, `/permissions` or memory edits last only for the session; Claude Code shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
 | A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |

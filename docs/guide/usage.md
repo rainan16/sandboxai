@@ -71,6 +71,22 @@ The file is a plain file (mode 0600, like an exported `CLAUDE_CODE_OAUTH_TOKEN`)
 the sandbox cannot read it, but programs you run outside the sandbox can, and
 a copy stays valid for the token's year even after `logout`.
 
+### Resuming a session
+
+When Claude Code exits it prints `claude --resume ID`. That command starts
+Claude **outside** the sandbox. sandboxai prints the sandboxed command after it,
+with the same run flags:
+
+```
+sandboxai: resume in the sandbox: sandboxai run claude --resume ID
+```
+
+For that, each new interactive session gets its own ID (`--session-id`; yours
+is kept if you pass one, a `--fork-session` gets one too). No hint when you quit
+before the first message (Claude saved nothing), after `-p`, `--bg` or piped
+input. After `--continue`, `--from-pr`, `--teleport`, or a `--resume` by name
+or from the picker, the hint is `--continue`.
+
 ## Granting access
 
 ```bash

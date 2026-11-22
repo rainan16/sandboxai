@@ -515,7 +515,7 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	// the TUI falls back to the classic renderer and offers fullscreen, which
 	// fails inside (gaps F14; doctor warns). Let the host's explicit choice through.
 	p.Env = append(p.Env, "CLAUDE_CODE_NO_FLICKER")
-	return argv
+	return addClaudeSessionID(argv, newUUID)
 }
 
 // claudeSubcommands take no session flags; the note is only added to sessions.
@@ -549,7 +549,7 @@ func claudePrint(argv []string) bool {
 // appendClaudePrompt is Claude's Instruct: the note goes into the system
 // prompt, merged into the user's own --append-system-prompt if given.
 func appendClaudePrompt(_ *Policy, _ string, argv []string, note string) []string {
-	if len(argv) == 0 || len(argv) > 1 && slices.Contains(claudeSubcommands, argv[1]) {
+	if len(argv) == 0 || claudeSubcommand(argv) {
 		return argv
 	}
 	if !claudePrint(argv) {

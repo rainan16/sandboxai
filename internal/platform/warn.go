@@ -39,6 +39,11 @@ func Colors(f *os.File) bool {
 	if os.Getenv("NO_COLOR") != "" || runtime.GOOS == "windows" {
 		return false
 	}
+	return IsTerminal(f)
+}
+
+// IsTerminal reports whether f is a terminal.
+func IsTerminal(f *os.File) bool {
 	fi, err := f.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
