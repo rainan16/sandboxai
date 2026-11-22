@@ -7,6 +7,11 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - Any host you allow can be used to send data out (no TLS inspection by design).
   On an allowed host, any port is reachable.
 - The agent can spend your API key or subscription through its route.
+- The project folder is writable, so anything from it you run on the host
+  (`npm …`, `make`, tests, git hooks that call project scripts, husky's
+  `core.hooksPath`) runs code the agent may have changed, outside the sandbox.
+  `.git/hooks` and `.git/config` themselves are protected. Review the diff
+  first, or run it inside the sandbox (gaps G2).
 - With local ports allowed, the agent can reach every service listening on your
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
