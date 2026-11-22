@@ -89,6 +89,12 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 		if err != nil || u.Scheme != "https" {
 			return nil, fmt.Errorf("route %s: upstream must be https URL", r.Name)
 		}
+		// Routes added after Validate (presets, git, MCP) land here too:
+		// RouteName lower-cases the request host, so an upper-case name
+		// would be dead, and a second one would silently replace the first.
+		if _, dup := s.routes[r.Name]; dup || r.Name != strings.ToLower(r.Name) {
+			return nil, fmt.Errorf("route %q: name not lower case or used twice", r.Name)
+		}
 		r := r
 		if _, err := headers(r); err != nil {
 			return nil, fmt.Errorf("route %s: %w", r.Name, err)
@@ -99,15 +105,12 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 	return s, nil
 }
 
-// Token returns the per-run proxy password. It belongs in srt's parentProxy
-// URL only and must never reach the sandbox.
-func (s *Server) Token() string { return s.token }
-
 // user is the user name that goes with the token in the proxy URL.
 const user = "sandboxai"
 
 // URL is the proxy's URL with this run's credentials, for srt's parentProxy
-// setting (srt sends them as Proxy-Authorization). addr is the listener's.
+// setting (srt sends them as Proxy-Authorization) only: it must never reach
+// the sandbox. addr is the listener's.
 func (s *Server) URL(addr string) string { return "http://" + user + ":" + s.token + "@" + addr }
 
 // Serve accepts connections on l until ctx is done. Every request must carry

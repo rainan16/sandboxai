@@ -73,36 +73,38 @@ func cmdDoctor(args []string) int {
 		doctorLine(status, "auth", n.text)
 	}
 	warnClaudeSettingsSecrets()
-	doctorOpenCode()
+	// Read once: the opencode and linked-config checks need the saved
+	// allowances too, and say "not checked" without them.
+	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
+	doctorOpenCode(cfg, cfgErr)
 
 	fmt.Println("\nconfig")
-	if path, err := policy.ConfigPath(); err == nil {
-		if cfg, err := policy.LoadConfig(path); err != nil {
-			failed++
-			doctorLine("FAIL", "allow", err.Error())
+	if cfgErr != nil {
+		// `run` stops on this too.
+		failed++
+		doctorLine("FAIL", "allow", cfgErr.Error())
+	} else {
+		doctorLine("info", "allow", fmt.Sprintf("%d saved entries in %s (`sandboxai allow`)", cfg.Len(), cfgPath))
+		if cfg.Strict {
+			doctorLine("info", "strict", "on: "+strictSummary(cfg.AllowWebSearch))
 		} else {
-			doctorLine("info", "allow", fmt.Sprintf("%d saved entries in %s (`sandboxai allow`)", cfg.Len(), path))
-			if cfg.Strict {
-				doctorLine("info", "strict", "on: "+strictSummary(cfg.AllowWebSearch))
-			} else {
-				doctorLine("info", "strict", "off (`sandboxai strict on`: web content only from allowed hosts)")
-			}
-			linuxPorts := "saved local ports are not supported on Linux (runs are refused; `sandboxai allow rm local-ports`)"
-			switch {
-			case p.OS == "linux" && policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
-				failed++
-				doctorLine("FAIL", "ports", linuxPorts)
-			case p.OS == "linux" && cfg.AllowLocalPorts:
-				doctorLine("warn", "ports", "strict mode keeps them off now; "+linuxPorts)
-			case policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
-				doctorLine("warn", "ports", "local ports allowed in every run: the agent can reach any localhost service (`sandboxai allow rm local-ports`)")
-			case cfg.AllowLocalPorts:
-				doctorLine("info", "ports", "local ports allowed but off in strict mode")
-			}
+			doctorLine("info", "strict", "off (`sandboxai strict on`: web content only from allowed hosts)")
+		}
+		linuxPorts := "saved local ports are not supported on Linux (runs are refused; `sandboxai allow rm local-ports`)"
+		switch {
+		case p.OS == "linux" && policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
+			failed++
+			doctorLine("FAIL", "ports", linuxPorts)
+		case p.OS == "linux" && cfg.AllowLocalPorts:
+			doctorLine("warn", "ports", "strict mode keeps them off now; "+linuxPorts)
+		case policy.LocalPortsOn(cfg.AllowLocalPorts, cfg.Strict):
+			doctorLine("warn", "ports", "local ports allowed in every run: the agent can reach any localhost service (`sandboxai allow rm local-ports`)")
+		case cfg.AllowLocalPorts:
+			doctorLine("info", "ports", "local ports allowed but off in strict mode")
 		}
 	}
 	doctorHome()
-	doctorLinkedConfig()
+	doctorLinkedConfig(cfg, cfgErr)
 
 	if failed > 0 {
 		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("not ready: %d problem(s); sandboxai refuses to run until fixed", failed)))
@@ -116,7 +118,7 @@ func cmdDoctor(args []string) int {
 }
 
 // doctorOpenCode reports the opencode preset, only when OpenCode is installed.
-func doctorOpenCode() {
+func doctorOpenCode(cfg policy.Config, cfgErr error) {
 	bin, err := exec.LookPath("opencode")
 	if err != nil {
 		return
@@ -125,12 +127,13 @@ func doctorOpenCode() {
 	// The same check as a run from this folder with the saved allowances.
 	home, _ := os.UserHomeDir()
 	cwd, _ := os.Getwd()
-	var saved []string
-	if path, err := policy.ConfigPath(); err == nil {
-		if cfg, err := policy.LoadConfig(path); err == nil {
-			saved = cfg.AllowWrite
-		}
+	if cfgErr != nil {
+		// Without the saved write allowances the check below could pass a
+		// binary in a saved writable folder (the config section has the FAIL).
+		doctorLine("warn", "opencode", "not checked: saved allowances unreadable (see config below)")
+		return
 	}
+	saved := cfg.AllowWrite
 	hostBin, ok := policy.HostRunnable(bin, policy.SandboxWritable(cwd, saved, home))
 	if !ok {
 		doctorLine("warn", "opencode", bin+" is in a folder a sandbox can write (here, a saved write allowance, srt's /tmp/claude or the preset's dir): not run on the host")
@@ -335,17 +338,19 @@ func pathUnder(dir, pathEnv string) string {
 
 // doctorLinkedConfig: the G27 check for a claude run from this folder with
 // the saved allowances (not the preset's other side effects, not flags).
-func doctorLinkedConfig() {
+func doctorLinkedConfig(cfg policy.Config, cfgErr error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return
 	}
 	pol := policy.Default(wd)
-	if path, err := policy.ConfigPath(); err == nil {
-		if cfg, err := policy.LoadConfig(path); err == nil {
-			cfg.Apply(&pol)
-		}
+	if cfgErr != nil {
+		// Without the saved allowances the check could miss a link in a
+		// saved writable folder (the config section has the FAIL).
+		doctorLine("warn", "linked config", "not checked: saved allowances unreadable (see config above)")
+		return
 	}
+	cfg.Apply(&pol)
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		dir, protected := policy.ClaudeConfigProtected(home)
 		pol.ReadWrite = append(pol.ReadWrite, dir)

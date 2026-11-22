@@ -10,7 +10,7 @@ sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key
 sandboxai run [flags] zsh|bash [ARGS...] # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
 sandboxai allow [list]                   # show saved allowances
 sandboxai allow KIND VALUE...            # save for every run; KIND: net|read|write|env
-sandboxai allow rm KIND VALUE...         # remove
+sandboxai allow rm KIND VALUE...         # remove (an entry that is not saved: nothing removed, exit 1)
 sandboxai allow [rm] web-search          # strict mode: still allow the model API's web search
 sandboxai allow [rm] local-ports         # dev servers may listen; the agent can reach localhost
 sandboxai strict [on|off]                # strict mode (default off): web content only from allowed hosts, no local ports

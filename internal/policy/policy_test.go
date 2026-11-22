@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rainan16/sandboxai/internal/platform"
@@ -225,9 +226,60 @@ func TestRouteHostName(t *testing.T) {
 	if got, ok := RouteName("Anthropic.SandboxAI.Internal"); !ok || got != "anthropic" {
 		t.Errorf("mixed case: %q, %v", got, ok)
 	}
-	for _, host := range []string{"api.anthropic.com", "sandboxai.internal", "x.sandboxai.internal.evil.com"} {
+	if got, ok := RouteName("anthropic.sandboxai.internal."); !ok || got != "anthropic" {
+		t.Errorf("trailing dot: %q, %v", got, ok)
+	}
+	for _, host := range []string{"api.anthropic.com", "sandboxai.internal", ".sandboxai.internal", "x.sandboxai.internal.evil.com"} {
 		if got, ok := RouteName(host); ok {
 			t.Errorf("RouteName(%q) = %q, want no route", host, got)
 		}
+	}
+}
+
+// Route names must make RouteHost a valid host and be lower case (Load
+// lower-cases a policy file's); no name twice.
+func TestValidateRouteName(t *testing.T) {
+	for name, ok := range map[string]bool{"anthropic": true, "git-github-com": true, "mcp-1": true, "a": true,
+		"corp.gw": true, "my_gw": true, "MyGateway": false,
+		"": false, "-x": false, "x.": false, "a..b": false, "_x": false, "x_": false, "a/b": false, "a:1": false,
+		strings.Repeat("a", 64): false, strings.Repeat("a.", 120) + "a": false} {
+		p := Default("/work")
+		p.Network.Routes = []Route{{Name: name, Upstream: "https://example.com"}}
+		if err := p.Validate(); (err == nil) != ok {
+			t.Errorf("route %q: err %v, want ok=%v", name, err, ok)
+		}
+	}
+	p := Default("/work")
+	p.Network.Routes = []Route{{Name: "gw", Upstream: "https://example.com"}, {Name: "gw", Upstream: "https://example.org"}}
+	if p.Validate() == nil {
+		t.Error("route gw twice: accepted")
+	}
+}
+
+// Load lower-cases route names and domains (they match in any case; a
+// mixed-case route name used to answer 404), so a preset then replaces a
+// user route named in another case and two names equal in any case clash.
+func TestLoadLowerCase(t *testing.T) {
+	dir := t.TempDir()
+	write := func(body string) string {
+		path := filepath.Join(dir, "p.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	p, err := Load(write(`{"network":{"allow_domains":["GitLab.com","gitlab.com"],"routes":[{"name":"OpenAI","upstream":"https://gw.example.com"}]}}`), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Network.AllowDomains, []string{"gitlab.com"}) || p.Network.Routes[0].Name != "openai" {
+		t.Errorf("domains %v, route %q", p.Network.AllowDomains, p.Network.Routes[0].Name)
+	}
+	p.SetRoute(Presets["openai"])
+	if len(p.Network.Routes) != 1 || p.Network.Routes[0].Upstream != Presets["openai"].Upstream {
+		t.Errorf("routes %+v, want only the preset", p.Network.Routes)
+	}
+	if _, err := Load(write(`{"network":{"routes":[{"name":"gw","upstream":"https://a.example.com"},{"name":"GW","upstream":"https://b.example.com"}]}}`), dir); err == nil {
+		t.Error("routes gw and GW: accepted")
 	}
 }

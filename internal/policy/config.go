@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -59,7 +60,20 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	return c, c.Validate()
+	if err := c.Validate(); err != nil {
+		return c, fmt.Errorf("config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+// LoadUserConfig loads and validates the user config at ConfigPath.
+func LoadUserConfig() (string, Config, error) {
+	path, err := ConfigPath()
+	if err != nil {
+		return "", Config{}, fmt.Errorf("config path: %w", err)
+	}
+	c, err := LoadConfig(path)
+	return path, c, err
 }
 
 // ReadConfig reads the config at path without validating it, so `sandboxai
@@ -76,6 +90,8 @@ func ReadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("parse config %s: %w", path, err)
 	}
+	// Domains match in any case; older releases saved them as typed.
+	c.AllowNet = LowerDomains(c.AllowNet)
 	return c, nil
 }
 
@@ -93,27 +109,37 @@ func (c Config) Save(path string) error {
 
 // Validate rejects entries the sandbox could not enforce as written.
 func (c Config) Validate() error {
-	for _, d := range c.AllowNet {
-		if err := ValidateDomain(d); err != nil {
-			return err
-		}
-	}
-	for _, p := range append(slices.Clone(c.AllowRead), c.AllowWrite...) {
-		if err := ValidatePath(p); err != nil {
-			return err
-		}
-	}
-	for _, r := range c.AllowGit {
-		if err := ValidateGitRepo(r); err != nil {
-			return fmt.Errorf("%w (remove it with `sandboxai allow rm git %s`)", err, r)
-		}
-	}
-	for _, e := range c.Env {
-		if err := ValidateEnv(e); err != nil {
-			return fmt.Errorf("%w (remove it with `sandboxai allow rm env %s`)", err, e)
+	// Every error names the `allow rm` that removes the entry as saved.
+	for _, l := range []struct {
+		kind  string
+		vals  []string
+		check func(string) error
+	}{
+		{"net", c.AllowNet, ValidateDomain},
+		{"read", c.AllowRead, ValidatePath},
+		{"write", c.AllowWrite, ValidatePath},
+		{"git", c.AllowGit, ValidateGitRepo},
+		{"env", c.Env, ValidateEnv},
+	} {
+		for _, v := range l.vals {
+			if err := l.check(v); err != nil {
+				return fmt.Errorf("%w (remove it with `sandboxai allow rm %s %s`)", err, l.kind, shellWord(v))
+			}
 		}
 	}
 	return nil
+}
+
+// shellWordRE matches a word a POSIX shell takes literally.
+var shellWordRE = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
+
+// shellWord quotes s for a POSIX shell where needed, so a hint like `allow
+// rm net *.*.example.com` can be pasted without the shell expanding it.
+func shellWord(s string) string {
+	if shellWordRE.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // List returns the entries of one kind (see ConfigKinds).

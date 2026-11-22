@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -87,36 +88,82 @@ func cmdAllow(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	for _, v := range values {
+	// Normalize and validate every value before changing anything: one bad
+	// value (or, for rm, one entry that is not saved) changes nothing.
+	normalize := func(v string) string {
 		switch kind {
 		case "read", "write":
-			v = absPath(v)
+			return absPath(v)
 		case "git":
-			v = policy.NormalizeGitRepo(v)
+			return policy.NormalizeGitRepo(v)
+		case "net":
+			return strings.ToLower(v) // domains are case-insensitive
 		}
+		return v
+	}
+	// rm matches a saved entry also in its normalized form: an entry saved
+	// by hand or an older release ("GitHub.com/o", "/a/b/") stays removable
+	// with the value Config.Validate's hint names.
+	saved := func(v string) func(string) bool {
+		return func(x string) bool { return x == v || normalize(x) == v }
+	}
+	var norm []string
+	for _, v := range values {
+		v = normalize(v)
 		if !remove {
 			if err := validateAllow(kind, v); err != nil {
 				return fail(err)
 			}
 		}
-		switch {
-		case remove && slices.Contains(*list, v):
-			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
-			fmt.Printf("removed %s %s\n", kind, v)
-		case remove:
-			fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
-		case slices.Contains(*list, v):
-			fmt.Printf("already saved: %s %s\n", kind, v)
-		default:
-			*list = append(*list, v)
-			fmt.Printf("added %s %s\n", kind, v)
-			if kind == "git" {
-				platform.Warn(os.Stderr, gitCIWarning)
-			}
+		if !slices.Contains(norm, v) {
+			norm = append(norm, v)
 		}
 	}
-	if err := cfg.Save(path); err != nil {
-		return fail(err)
+	if remove {
+		missing := false
+		for _, v := range norm {
+			if !slices.ContainsFunc(*list, saved(v)) {
+				fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
+				missing = true
+			}
+		}
+		if missing {
+			return 1
+		}
+	}
+	var report []string
+	changed := false
+	for _, v := range norm {
+		switch {
+		case remove:
+			// Report each saved entry as written; a repeated value in
+			// another form has nothing left to remove.
+			for _, x := range *list {
+				if saved(v)(x) {
+					report = append(report, "removed "+kind+" "+x)
+					changed = true
+				}
+			}
+			*list = slices.DeleteFunc(*list, saved(v))
+		case slices.Contains(*list, v):
+			report = append(report, "already saved: "+kind+" "+v)
+		default:
+			*list = append(*list, v)
+			report = append(report, "added "+kind+" "+v)
+			changed = true
+		}
+	}
+	if changed {
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+	}
+	// Reported only once saved, in argument order.
+	for _, line := range report {
+		fmt.Println(line)
+	}
+	if kind == "git" && !remove && changed {
+		platform.Warn(os.Stderr, gitCIWarning)
 	}
 	return 0
 }

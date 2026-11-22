@@ -247,17 +247,17 @@ func TestServeRequiresToken(t *testing.T) {
 		return resp.StatusCode
 	}
 	for userinfo, want := range map[string]int{
-		"":                             http.StatusProxyAuthRequired,
-		user + ":wrong@":               http.StatusProxyAuthRequired,
-		"other:" + srv.Token() + "@":   http.StatusProxyAuthRequired,
-		user + ":" + srv.Token() + "@": http.StatusNotFound,
+		"":                           http.StatusProxyAuthRequired,
+		user + ":wrong@":             http.StatusProxyAuthRequired,
+		"other:" + srv.token + "@":   http.StatusProxyAuthRequired,
+		user + ":" + srv.token + "@": http.StatusNotFound,
 	} {
 		if got := get(userinfo); got != want {
-			t.Errorf("proxy user %q: status %d, want %d", strings.ReplaceAll(userinfo, srv.Token(), "<token>"), got, want)
+			t.Errorf("proxy user %q: status %d, want %d", strings.ReplaceAll(userinfo, srv.token, "<token>"), got, want)
 		}
 	}
-	if len(srv.Token()) < 32 {
-		t.Errorf("token too short: %d", len(srv.Token()))
+	if len(srv.token) < 32 {
+		t.Errorf("token too short: %d", len(srv.token))
 	}
 }
 
@@ -453,6 +453,22 @@ func TestModelRouteRedirect(t *testing.T) {
 		srv.ServeHTTP(w, httptest.NewRequest("POST", rh+path, strings.NewReader("{}")))
 		if got := w.Header().Get("Location"); got != want {
 			t.Errorf("%s: Location %q, want %q", path, got, want)
+		}
+	}
+}
+
+// Routes added after Validate meet the proxy's own check: an upper-case
+// name would never match (RouteName lower-cases), a second one would
+// silently replace the first.
+func TestRouteNamesLowerUnique(t *testing.T) {
+	for _, names := range [][]string{{"gw", "gw"}, {"GW"}} {
+		pol := policy.Default(t.TempDir())
+		for _, n := range names {
+			pol.Network.Routes = append(pol.Network.Routes, policy.Route{Name: n, Upstream: "https://example.com"})
+		}
+		_, err := New(pol, func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(io.Discard, "", 0))
+		if err == nil || !strings.Contains(err.Error(), "lower case or used twice") {
+			t.Errorf("routes %v: err %v", names, err)
 		}
 	}
 }
