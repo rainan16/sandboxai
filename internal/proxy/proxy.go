@@ -89,6 +89,12 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 		if err != nil || u.Scheme != "https" {
 			return nil, fmt.Errorf("route %s: upstream must be https URL", r.Name)
 		}
+		// Routes added after Validate (presets, git, MCP) land here too:
+		// RouteName lower-cases the request host, so an upper-case name
+		// would be dead, and a second one would silently replace the first.
+		if _, dup := s.routes[r.Name]; dup || r.Name != strings.ToLower(r.Name) {
+			return nil, fmt.Errorf("route %q: name not lower case or used twice", r.Name)
+		}
 		r := r
 		if _, err := headers(r); err != nil {
 			return nil, fmt.Errorf("route %s: %w", r.Name, err)

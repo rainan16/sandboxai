@@ -456,3 +456,19 @@ func TestModelRouteRedirect(t *testing.T) {
 		}
 	}
 }
+
+// Routes added after Validate meet the proxy's own check: an upper-case
+// name would never match (RouteName lower-cases), a second one would
+// silently replace the first.
+func TestRouteNamesLowerUnique(t *testing.T) {
+	for _, names := range [][]string{{"gw", "gw"}, {"GW"}} {
+		pol := policy.Default(t.TempDir())
+		for _, n := range names {
+			pol.Network.Routes = append(pol.Network.Routes, policy.Route{Name: n, Upstream: "https://example.com"})
+		}
+		_, err := New(pol, func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(io.Discard, "", 0))
+		if err == nil || !strings.Contains(err.Error(), "lower case or used twice") {
+			t.Errorf("routes %v: err %v", names, err)
+		}
+	}
+}

@@ -77,13 +77,12 @@ func claudeSetupToken() (string, error) {
 	// Every folder a sandbox could write: as in doctor, with the saved write
 	// grants, plus the claude preset's own ~/.claude.
 	cwd, _ := os.Getwd()
-	var grants []string
-	if path, err := policy.ConfigPath(); err == nil {
-		if cfg, err := policy.LoadConfig(path); err == nil {
-			grants = cfg.AllowWrite
-		}
+	// Without the saved write grants the check could pass a binary in one.
+	_, cfg, err := policy.LoadUserConfig()
+	if err != nil {
+		return "", err
 	}
-	writable := append(policy.SandboxWritable(cwd, grants, home), filepath.Join(home, ".claude"))
+	writable := append(policy.SandboxWritable(cwd, cfg.AllowWrite, home), filepath.Join(home, ".claude"))
 	hostBin, ok := policy.HostRunnable(bin, writable)
 	if !ok {
 		return "", fmt.Errorf("%s is in a folder a sandbox can write: not run on the host; run `claude setup-token` yourself and export CLAUDE_CODE_OAUTH_TOKEN", bin)

@@ -15,7 +15,8 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 - One validation, `Policy.Validate`, for flags, saved config and policy files (0009):
   - paths: absolute, not `/`, `$HOME` (also the account's home) or a parent, also through a symlink; no wildcards (srt would expand them); WSL2: no drive, `/mnt` or Windows profile;
   - domains: `*.example.com` at most;
-  - env and `set_env`: no secret-looking names (hard block, no override).
+  - env and `set_env`: no secret-looking names (hard block, no override);
+  - route names (policy file): valid host labels, unique; route names and domains lower-cased where they enter.
 - Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap + socat. One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).
 - Sandbox note (0011): network errors and `EPERM` can't explain themselves, so presets hand the agent `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` if readable inside) via `Agent.Instruct`; Linux variant (`Grants.Linux`).
   - Claude: `--append-system-prompt`, plus, interactive only, which settings files are read-only inside (lasting changes on the host).

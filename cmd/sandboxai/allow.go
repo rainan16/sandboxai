@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -87,36 +88,66 @@ func cmdAllow(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	// Normalize and validate every value before changing anything: one bad
+	// value (or, for rm, one entry that is not saved) changes nothing.
+	var norm []string
 	for _, v := range values {
 		switch kind {
 		case "read", "write":
 			v = absPath(v)
 		case "git":
 			v = policy.NormalizeGitRepo(v)
+		case "net":
+			v = strings.ToLower(v) // domains are case-insensitive
 		}
 		if !remove {
 			if err := validateAllow(kind, v); err != nil {
 				return fail(err)
 			}
 		}
-		switch {
-		case remove && slices.Contains(*list, v):
-			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
-			fmt.Printf("removed %s %s\n", kind, v)
-		case remove:
-			fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
-		case slices.Contains(*list, v):
-			fmt.Printf("already saved: %s %s\n", kind, v)
-		default:
-			*list = append(*list, v)
-			fmt.Printf("added %s %s\n", kind, v)
-			if kind == "git" {
-				platform.Warn(os.Stderr, gitCIWarning)
-			}
+		if !slices.Contains(norm, v) {
+			norm = append(norm, v)
 		}
 	}
-	if err := cfg.Save(path); err != nil {
-		return fail(err)
+	if remove {
+		missing := false
+		for _, v := range norm {
+			if !slices.Contains(*list, v) {
+				fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
+				missing = true
+			}
+		}
+		if missing {
+			return 1
+		}
+	}
+	var report []string
+	changed := false
+	for _, v := range norm {
+		switch {
+		case remove:
+			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
+			report = append(report, "removed "+kind+" "+v)
+			changed = true
+		case slices.Contains(*list, v):
+			report = append(report, "already saved: "+kind+" "+v)
+		default:
+			*list = append(*list, v)
+			report = append(report, "added "+kind+" "+v)
+			changed = true
+		}
+	}
+	if changed {
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+	}
+	// Reported only once saved, in argument order.
+	for _, line := range report {
+		fmt.Println(line)
+	}
+	if kind == "git" && !remove && changed {
+		platform.Warn(os.Stderr, gitCIWarning)
 	}
 	return 0
 }

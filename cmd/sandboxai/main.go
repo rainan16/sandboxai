@@ -292,11 +292,7 @@ func cmdRun(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	cfgPath, err := policy.ConfigPath()
-	if err != nil {
-		return fail(err)
-	}
-	cfg, err := policy.LoadConfig(cfgPath)
+	cfgPath, cfg, err := policy.LoadUserConfig()
 	if err != nil {
 		return fail(err)
 	}
@@ -307,7 +303,7 @@ func cmdRun(args []string) int {
 	for _, w := range writes {
 		pol.ReadWrite = append(pol.ReadWrite, absPath(w))
 	}
-	pol.Network.AllowDomains = append(pol.Network.AllowDomains, nets...)
+	pol.Network.AllowDomains = append(pol.Network.AllowDomains, policy.LowerDomains(nets)...)
 	pol.Env = append(pol.Env, envs...)
 	pol.Network.GitRepos = append(pol.Network.GitRepos, gits...)
 	pol.Strict = pol.Strict || *strict

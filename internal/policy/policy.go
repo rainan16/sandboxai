@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -119,13 +120,36 @@ type Route struct {
 // never resolves; only our proxy answers for it.
 const RouteDomain = ".sandboxai.internal"
 
-// RouteHost returns the fake host name of a route.
+// RouteHost returns the fake host name of a route. Route names are lower
+// case (Load lower-cases a policy file's), as RouteName returns them.
 func RouteHost(name string) string { return name + RouteDomain }
 
-// RouteName is the reverse of RouteHost: the route name in host (any case),
-// and whether host is a route host at all.
+// RouteName is the reverse of RouteHost: the route name in host (any case,
+// one trailing dot allowed), and whether host is a route host at all. An
+// empty name is no route.
 func RouteName(host string) (string, bool) {
-	return strings.CutSuffix(strings.ToLower(host), RouteDomain)
+	name, ok := strings.CutSuffix(strings.TrimSuffix(strings.ToLower(host), "."), RouteDomain)
+	return name, ok && name != ""
+}
+
+// routeLabelRE is one dot-separated label of a route name.
+var routeLabelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9_-]{0,61}[a-z0-9])?$`)
+
+// validRouteName reports whether RouteHost(name) is a valid host name and
+// name is lower case (RouteName lower-cases the request host): labels of
+// letters, digits, '-' and '_' (letter or digit at both ends, at most 63),
+// at most 253 characters in all. Checked for policy-file routes; git route
+// names (one label per host, GitRouteName) are not.
+func validRouteName(name string) bool {
+	if len(RouteHost(name)) > 253 {
+		return false
+	}
+	for _, l := range strings.Split(name, ".") {
+		if !routeLabelRE.MatchString(l) {
+			return false
+		}
+	}
+	return true
 }
 
 // Placeholder stands in for every real key inside the sandbox; our proxy
@@ -333,6 +357,12 @@ func Load(path, workdir string) (Policy, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return p, fmt.Errorf("parse policy %s: %w", path, err)
 	}
+	// Host names match in any case: lower-case them once here, so every
+	// later comparison (routes, allow list) is a plain one.
+	p.Network.AllowDomains = LowerDomains(p.Network.AllowDomains)
+	for i := range p.Network.Routes {
+		p.Network.Routes[i].Name = strings.ToLower(p.Network.Routes[i].Name)
+	}
 	if p.Workdir == "" {
 		p.Workdir = workdir
 	}
@@ -344,6 +374,18 @@ func Load(path, workdir string) (Policy, error) {
 	p.Deny = union(p.Deny, def.Deny)
 	p.DenyWrite = union(p.DenyWrite, def.DenyWrite)
 	return p, p.Validate()
+}
+
+// LowerDomains lower-cases host names (they match in any case) and drops
+// the duplicates that leaves.
+func LowerDomains(ds []string) []string {
+	var out []string
+	for _, d := range ds {
+		if d = strings.ToLower(d); !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // union returns a followed by the entries of b not already in it.
@@ -391,7 +433,15 @@ func (p Policy) Validate() error {
 	}
 	// Git routes come from git_repos only (AddGitRoutes, after Validate): a
 	// hand-made one could send the host's git login to another upstream.
+	seen := map[string]bool{}
 	for _, r := range p.Network.Routes {
+		if !validRouteName(r.Name) {
+			return fmt.Errorf("route name %q: use lower-case letters, digits, '-' and '_' in dot-separated parts that start and end with a letter or digit (at most 63 characters each)", r.Name)
+		}
+		if seen[r.Name] {
+			return fmt.Errorf("route name %q: used twice", r.Name)
+		}
+		seen[r.Name] = true
 		if r.Source == "git-credential" {
 			return fmt.Errorf("route %s: source git-credential is set by git_repos / `sandboxai allow git`, not by a route", r.Name)
 		}

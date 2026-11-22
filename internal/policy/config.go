@@ -62,6 +62,16 @@ func LoadConfig(path string) (Config, error) {
 	return c, c.Validate()
 }
 
+// LoadUserConfig loads and validates the user config at ConfigPath.
+func LoadUserConfig() (string, Config, error) {
+	path, err := ConfigPath()
+	if err != nil {
+		return "", Config{}, fmt.Errorf("config path: %w", err)
+	}
+	c, err := LoadConfig(path)
+	return path, c, err
+}
+
 // ReadConfig reads the config at path without validating it, so `sandboxai
 // allow` can list and remove entries that a newer check rejects.
 func ReadConfig(path string) (Config, error) {
@@ -76,6 +86,8 @@ func ReadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, fmt.Errorf("parse config %s: %w", path, err)
 	}
+	// Domains match in any case; older releases saved them as typed.
+	c.AllowNet = LowerDomains(c.AllowNet)
 	return c, nil
 }
 

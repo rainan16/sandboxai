@@ -22,6 +22,7 @@ git -C "$repo" worktree add --detach -q "$work/base-src" "$ref" || { echo "canno
 proj="$work/proj"
 mkdir -p "$proj/sub" "$work/home/repo/.git" "$work/home/repo/sub" "$work/linked/skills" "$work/linked/.claude"
 ln -s ../skills "$work/linked/.claude/skills"
+cp -R "$work/home" "$work/home.clean" # each binary starts from this scratch HOME
 real_home=$HOME
 
 # Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
@@ -72,6 +73,9 @@ cases=(
   "scratch-claude-auth-banner|scratch|run --dry-run claude -p hi"
   "subrepo-hint|subrepo|run --dry-run -- true"
   "linked-config|linked|run --dry-run -- true"
+  # Write the scratch config (older binaries); last, so other cases see none.
+  "scratch-allow-partly-invalid|scratch|allow net ok.example.com *.*.example.com"
+  "scratch-allow-rm-unknown|scratch|allow rm net nope.example.com"
 )
 
 # Per-run values that legitimately differ between runs.
@@ -85,6 +89,7 @@ normalize() {
 run_all() { # $1 = binary name (base|new); one output file per case
   local out="$work/out/$1" c name where args dir home
   mkdir -p "$out"
+  rm -rf "$work/home" && cp -R "$work/home.clean" "$work/home"
   for c in "${cases[@]}"; do
     IFS='|' read -r name where args <<<"$c"
     dir=$proj home=$real_home
