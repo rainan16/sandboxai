@@ -322,6 +322,14 @@ func cmdRun(args []string) int {
 	if err := pol.Validate(); err != nil {
 		return fail(err)
 	}
+	// A preset that cannot start (F54) stops before anything asks the host
+	// (git credentials, keys) or writes; a dry run still prints the plan.
+	if err := pol.AgentRefusal(argv); err != nil {
+		if !*dry {
+			return fail(err)
+		}
+		platform.Warn(os.Stderr, "a real run stops here: "+err.Error())
+	}
 	for _, sname := range secrets {
 		if err := pol.AddRoute(sname); err != nil {
 			return fail(err)

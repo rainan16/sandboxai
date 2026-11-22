@@ -15,6 +15,7 @@ OpenCode 2 (tested 2.3.0) differs from Claude Code in ways that matter for the s
 - Keys: routes `anthropic` and `openai` (same presets as `--secret`, so strict mode applies). Key from the host env var if set, else source `opencode-auth`: the proxy reads the active stored API key on the host with `opencode auth export NAME` (once per run). Setup picks providers with `opencode auth list --format json`, which prints no secret; `--dry-run` reads none.
 - Inline config: provider baseURLs to the route hosts, and the sandbox note (ADR 0011) as an `instructions` file. The note file is named by its content hash and lives in `~/.local/state/sandboxai/opencode-notes/`, readable but not writable inside and outside the writable state dir, so the agent cannot plant a note or a symlink for a later run.
 - Every command gets `--standalone` (global flag, first), even when the user passed it later in argv: there it may be a prompt word or follow `--`. A duplicate makes some commands fail, visibly. `debug paths` rejects the flag and needs no server.
+- macOS: OpenCode 2.3's standalone server listens on a local port (`serve --stdio --port 0`; no in-process or unix-socket mode), so it needs local ports. They stay the user's opt-in (ADR 0013): with them off, a run stops before start with the fix (`Agent.LocalPorts`, F54). Help, version, completions and `debug paths` start no server and get no Copilot route or step; a dry run warns and still prints the plan. Linux needs no allowance (own loopback, P6).
 - Project `opencode.json`, `opencode.jsonc` and `.opencode/` are in the default `deny_write` for every run, like the project `.claude` files.
 - Our proxy refuses tunnels (CONNECT) to route hosts: OpenAI's Responses WebSocket would bypass the strict-mode body check. OpenCode falls back to HTTP; logged only with `-v`.
 - GitHub Copilot, route `github-copilot`:
@@ -26,6 +27,7 @@ OpenCode 2 (tested 2.3.0) differs from Claude Code in ways that matter for the s
   - An own `github-copilot` route (`--policy`) whose header is not `Authorization`: no import and no logout, so a placeholder left by an earlier run stays and OpenCode sends `Authorization: Bearer sandboxai-injected-by-proxy` next to the route's header (not a secret; a strict gateway may refuse). Accepted (user): the next run without the own route reuses the placeholder.
 
 ## Rejected
+- Turning local ports on for the preset (F54): opens every host localhost service and LAN listeners (G18) without the user choosing it. Earlier tests passed only because the saved config had them on; the smoke driver now warns about that.
 - Sharing the host database (sessions visible on both sides): it holds every credential; SQLite rows cannot be hidden.
 - Granting the host data dir with the database denied: `bin/` and the cache's `node_modules` run on the host later (planting).
 - Reading `opencode.db` directly: needs SQLite (cgo or a dependency; stdlib only) and ties us to its schema; `auth export` is OpenCode's own interface.

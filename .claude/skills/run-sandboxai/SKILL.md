@@ -27,7 +27,7 @@ container on that Mac (see "Linux from the Mac"). WSL2 not run from this skill.
 ## Run (agent path): the smoke driver
 
 ```bash
-.claude/skills/run-sandboxai/smoke.sh            # build + 22 checks, ~10 s, no API cost
+.claude/skills/run-sandboxai/smoke.sh            # build + 26 checks, ~15 s, no API cost
 .claude/skills/run-sandboxai/smoke.sh --escape   # + doctor --test (45 escape tests)
 .claude/skills/run-sandboxai/smoke.sh --claude   # + one real `claude -p` through the proxy (uses your login)
 ```
@@ -39,6 +39,8 @@ key -> Anthropic answers 401), unlisted host blocked (the proxy's 403),
 unreadable (with the real and with a scratch HOME), `~/.ssh` unreadable
 (SKIP if missing), `~` refused as workdir, git identity from the host with
 `~/.gitconfig` unreadable and no hidden-home warning, bash preset with piped stdin,
+the opencode preset starting its own server (`opencode models`, SKIP if not
+installed) and its refusal without local ports on macOS (F54),
 `allow` add/list/rm against a scratch HOME, secret-looking `--env` refused.
 
 Add a check for the change you made: `check NAME EXIT -- CMD`,
@@ -138,8 +140,10 @@ sandbox. Needs a TTY.
   binary is still opened), the claude preset finds no login (`no Claude Code
   login found on the host`), and `doctor --test` skips its 2 scratch-HOME tests.
 - **Real HOME pulls in the user's saved allowances** (`~/.config/sandboxai/config.json`,
-  here gitlab.com + local ports), printed as `sandboxai: N allow entries ...`.
-  It can make a "blocked" check pass for the wrong reason, e.g. localhost.
+  here gitlab.com), printed as `sandboxai: N allow entries ...`.
+  It can make a check pass for the wrong reason: saved local ports hid F54
+  (OpenCode cannot start without them on macOS). The driver prints a `WARN`
+  line when they are saved and SKIPs checks that need them off.
 - **Never run `sandboxai allow` against the real HOME** in tests: it edits the
   user's real config, used by every run.
 - **The `--dry-run` env line is not the full env.** srt adds its own proxy

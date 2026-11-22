@@ -27,5 +27,6 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
   - own XDG data/state/cache in `~/.local/state/sandboxai/opencode`; host `opencode.db` (all credentials) hidden;
   - anthropic/openai keys from host env or `opencode auth export`; baseURLs + sandbox note via `OPENCODE_CONFIG_CONTENT`;
   - `--standalone` on every command (the host service runs outside the sandbox); project `opencode.json`/`.opencode/` deny-write;
+  - macOS: its standalone server needs local ports; never turned on by the preset, a run without them stops with the fix (F54);
   - GitHub Copilot: placeholder login imported inside the sandbox (never by the host binary), proxy adds the host login's token; optional route; cleanup protects parallel runs.
 - No extra layers, no telemetry (0017): no context layers, code maps, learnings stores or third-party hooks/MCP without a new ADR; tools/deps with telemetry on by default are rejected.

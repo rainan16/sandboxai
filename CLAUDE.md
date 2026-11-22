@@ -38,7 +38,7 @@ make release RELEASE=X.Y.Z[-alpha.N]   # on a Mac, clean main: check + escape te
 ./bin/sandboxai doctor --test
 ./bin/sandboxai run --dry-run --secret anthropic --allow-net example.com -- env   # flags before the command
 ./bin/sandboxai run claude -p "hi"
-./bin/sandboxai run opencode run "hi"     # opencode preset (adds --standalone)
+./bin/sandboxai run --allow-local-ports opencode run "hi"   # opencode preset (adds --standalone; macOS: its server needs local ports, F54)
 ./bin/sandboxai login claude           # one-year Claude token for long runs (browser sign-in); logout claude deletes it
 ./bin/sandboxai allow net gitlab.com   # saved allowance; test with HOME=<scratch> to keep the real config clean
 ./bin/sandboxai run --allow-git github.com/OWNER/REPO -- git ls-remote origin   # git route (ADR 0018)

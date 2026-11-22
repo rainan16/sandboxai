@@ -290,7 +290,10 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	// go upstream (not a secret; accepted, ADR 0016, 2026-11-18).
 	own, hasOwn := p.route(CopilotRoute)
 	ownOK := hasOwn && strings.EqualFold(own.Header, "Authorization")
-	if ownOK || !hasOwn && ask()[CopilotRoute] {
+	// Help, version and `debug paths` start no server and use no Copilot;
+	// the import would need the server (F54): no route, login or setup.
+	server := openCodeLocalPorts(argv) != ""
+	if server && (ownOK || !hasOwn && ask()[CopilotRoute]) {
 		err := os.MkdirAll(filepath.Dir(login), 0o700)
 		if err == nil {
 			err = writeAtomic(login, copilotPlaceholder())
@@ -311,7 +314,7 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 					Source: "opencode-auth", Helper: hostBin, Optional: true, ReadyEnv: CopilotReadyEnv})
 			}
 		}
-	} else if !hasOwn && hostOK && stored != nil {
+	} else if server && !hasOwn && hostOK && stored != nil {
 		// The host answered and has no Copilot login: a placeholder from an
 		// earlier run goes. Not when unknown (no answer, host binary not
 		// usable): other runs share the store and may still use it.
@@ -359,13 +362,45 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	// be a prompt word or follow "--". A duplicate makes some commands fail,
 	// which is visible and safe. `debug paths` alone rejects the flag; it
 	// needs no server.
-	if !(len(argv) > 1 && argv[1] == "--standalone" || len(argv) > 2 && argv[1] == "debug" && argv[2] == "paths") {
+	if !(len(argv) > 1 && argv[1] == "--standalone" || openCodeDebugPaths(argv)) {
 		argv = slices.Insert(slices.Clone(argv), 1, "--standalone")
 	}
 	if copilot || unseed {
 		argv = copilotWrap(argv, copilot, login)
 	}
 	return argv
+}
+
+// openCodeLocalPorts: OpenCode 2 (tested 2.3.0) starts a private server for
+// --standalone (`serve --stdio --port 0`), which listens on a local port: on
+// macOS the bind is refused unless local ports are allowed (F54). Help,
+// version, completions and `debug paths` start no server. A prompt word
+// such as "--help" also counts; the command then fails with OpenCode's own
+// error, as before.
+func openCodeLocalPorts(argv []string) string {
+	if openCodeDebugPaths(argv) {
+		return ""
+	}
+	for _, a := range argv[1:] {
+		if a == "--" {
+			break
+		}
+		switch a {
+		case "-h", "--help", "-v", "--version", "--completions":
+			return ""
+		}
+	}
+	return "OpenCode starts its own server inside the sandbox (--standalone)"
+}
+
+// openCodeDebugPaths: `opencode debug paths`, also after a leading
+// --standalone. It rejects that flag and starts no server.
+func openCodeDebugPaths(argv []string) bool {
+	args := argv[1:]
+	if len(args) > 0 && args[0] == "--standalone" {
+		args = args[1:]
+	}
+	return len(args) > 1 && args[0] == "debug" && args[1] == "paths"
 }
 
 // setOpenCodeConfig merges cfg into the inline config (OPENCODE_CONFIG_CONTENT),

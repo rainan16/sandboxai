@@ -243,5 +243,14 @@ machine (`127.0.0.1`) is not reachable either.
   credential, so it stays hidden; host sessions are not visible inside.
 - Every command runs with `--standalone`, so it never attaches to the host's
   OpenCode background service (whose tools would run outside the sandbox).
+- **macOS: local ports needed.** `--standalone` starts OpenCode's own server
+  inside the sandbox, which listens on a local port. sandboxai stops before
+  the start and names the fix: `--allow-local-ports` for one run, or
+  `sandboxai allow local-ports` for every run. Local ports also let the agent
+  reach every service on your localhost and listen on your network
+  ([known limits](known-limits.md#security)); strict mode turns them off, so
+  OpenCode does not run in strict mode on macOS. `--help`, `--version` and
+  `debug paths` need no server. Linux needs nothing: the sandbox listens on
+  its own loopback.
 - The model catalog is your host copy (`~/.cache/opencode/models.json`), so
   `models.dev` need not be allowed.

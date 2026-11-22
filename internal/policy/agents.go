@@ -26,12 +26,16 @@ type Agent struct {
 	// config). nil for agents without a model, e.g. shells.
 	// It may add to p (files, env) and to files under home.
 	Instruct func(p *Policy, home string, argv []string, note string) []string
+	// LocalPorts names why the command cannot start without local ports
+	// ("" = it can), e.g. a private server the agent listens on (F54).
+	// nil for agents that never need them.
+	LocalPorts func(argv []string) string
 }
 
 // Agents are the known presets, by command name.
 var Agents = map[string]Agent{
 	"claude":   {Setup: claudeAgent, Instruct: appendClaudePrompt},
-	"opencode": {Setup: openCodeAgent, Instruct: openCodeNote},
+	"opencode": {Setup: openCodeAgent, Instruct: openCodeNote, LocalPorts: openCodeLocalPorts},
 	"bash":     {Setup: shellAgent},
 	"zsh":      {Setup: shellAgent},
 }
@@ -61,6 +65,35 @@ func (p *Policy) ApplyAgent(argv []string) ([]string, bool) {
 		argv = a.Instruct(p, home, argv, SandboxNote(grants))
 	}
 	return argv, true
+}
+
+// AgentRefusal stops a preset that cannot start without local ports when
+// they are off (F54), before anything starts, with the fix: the agent's own
+// error inside ("server exited") does not name the cause. Local ports stay
+// the user's choice (ADR 0013): they also open every localhost service and
+// listeners reachable from the network, so a preset never turns them on.
+// Only macOS: Linux needs no allowance, each sandbox listens on its own
+// loopback (P6).
+func (p Policy) AgentRefusal(argv []string) error {
+	a, ok := Agents[filepath.Base(argv[0])]
+	if !ok || a.LocalPorts == nil || p.LocalPorts() || detect().OS != "darwin" {
+		return nil
+	}
+	why := a.LocalPorts(argv)
+	if why == "" {
+		return nil
+	}
+	name := filepath.Base(argv[0])
+	if p.Strict { // allowing them would not help: strict mode turns them off
+		fix := "run without strict mode (`sandboxai strict off` if it is saved)"
+		if !p.AllowLocalPorts {
+			fix += " and with local ports allowed (`--allow-local-ports`)"
+		}
+		return fmt.Errorf("%s; on macOS that needs local ports, which strict mode turns off (F54)\nfix: %s", why, fix)
+	}
+	return fmt.Errorf("%s; on macOS that needs local ports (F54)\n"+
+		"fix: `sandboxai run --allow-local-ports %s ...` for this run, or `sandboxai allow local-ports` for every run\n"+
+		"local ports let the agent reach any localhost service and listen on your network (ADR 0013)", why, name)
 }
 
 // openAgentBinary: an agent installed in the hidden home (native Claude:
