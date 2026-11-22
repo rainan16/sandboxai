@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/rainan16/sandboxai/internal/policy"
 )
 
 // Claude Code keeps its subscription login in the macOS Keychain (item
@@ -102,7 +104,7 @@ func claudeOAuthToken() (string, error) {
 // claudeSetupToken returns the long-lived token from `claude setup-token`
 // that the user exported on the host.
 func claudeSetupToken() (string, error) {
-	if v := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN"); v != "" {
+	if v := os.Getenv(policy.ClaudeSetupToken); v != "" {
 		return v, nil
 	}
 	return "", errors.New("CLAUDE_CODE_OAUTH_TOKEN is not set on the host (create one with `claude setup-token`)")

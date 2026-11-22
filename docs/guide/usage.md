@@ -52,6 +52,13 @@ never sees your API key or Claude login. With `ANTHROPIC_API_KEY` set on the
 host the key is used, else `CLAUDE_CODE_OAUTH_TOKEN`, else a token saved by
 `sandboxai login claude`, else your Claude subscription login.
 
+Inside, a subscription credential looks like a `claude setup-token` token to
+Claude Code: the header says "Claude API" (not your plan's name) and a custom
+status line gets session usage (`rate_limits`). An `apiKeyHelper`, or an `env`
+block setting `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, in your Claude
+settings comes first in Claude Code's order, so the run then counts as API
+billing (it still works: sandboxai swaps the key on the way out).
+
 The login's access token lasts about 8 hours and only Claude Code on the host
 renews it; the run banner shows until when. For long or sandbox-only use, run
 `sandboxai login claude` once: it runs `claude setup-token` (sign in in the
