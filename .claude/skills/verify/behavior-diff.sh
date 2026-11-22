@@ -25,7 +25,7 @@ ln -s ../skills "$work/linked/.claude/skills"
 cp -R "$work/home" "$work/home.clean" # each binary starts from this scratch HOME
 # A config saved by hand (or an older release), not in normalized form.
 mkdir -p "$work/hand.clean/.config/sandboxai"
-echo '{"allow_git":["GitHub.com/o"]}' >"$work/hand.clean/.config/sandboxai/config.json"
+echo '{"allow_net":["*.*.example.com"],"allow_git":["GitHub.com/o"]}' >"$work/hand.clean/.config/sandboxai/config.json"
 real_home=$HOME
 
 # Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
@@ -80,6 +80,7 @@ cases=(
   # Write the scratch config (older binaries); last, so other cases see none.
   "scratch-allow-partly-invalid|scratch|allow net ok.example.com *.*.example.com"
   "scratch-allow-rm-unknown|scratch|allow rm net nope.example.com"
+  "hand-run-bad-config|hand|run --dry-run -- true"
   "hand-allow-rm-unnormalized|hand|allow rm git GitHub.com/o"
 )
 

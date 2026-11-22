@@ -132,6 +132,31 @@ func TestReadConfigSkipsValidation(t *testing.T) {
 	}
 }
 
+// A rejected saved entry names the file and the `allow rm` that removes it
+// (run, doctor and login stop on it).
+func TestLoadConfigErrorNamesFix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	for _, tc := range []struct {
+		c    Config
+		hint string
+	}{
+		{Config{AllowNet: []string{"*.*.example.com"}}, "allow rm net '*.*.example.com'"}, // quoted: no glob
+		{Config{AllowRead: []string{"it's here"}}, `allow rm read 'it'\''s here'`},        // relative: rejected
+		{Config{AllowRead: []string{"rel/path"}}, "allow rm read rel/path"},
+		{Config{AllowWrite: []string{"/"}}, "allow rm write /"},
+		{Config{AllowGit: []string{"github.com/o"}}, "allow rm git github.com/o"},
+		{Config{Env: []string{"GITHUB_TOKEN"}}, "allow rm env GITHUB_TOKEN"},
+	} {
+		if err := tc.c.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadConfig(path)
+		if err == nil || !strings.Contains(err.Error(), "`sandboxai "+tc.hint+"`") || !strings.Contains(err.Error(), path) {
+			t.Errorf("%+v: err %v, want the path and %q", tc.c, err, tc.hint)
+		}
+	}
+}
+
 func TestConfigRejectsBadEntries(t *testing.T) {
 	for _, c := range []Config{{AllowNet: []string{"*gitlab.*"}}, {AllowRead: []string{"rel/path"}}, {Env: []string{"GITHUB_TOKEN"}}} {
 		if c.Validate() == nil {
