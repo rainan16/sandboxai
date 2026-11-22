@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test: build sandboxai and drive real sandboxed runs from a scratch project.
 # Usage (from the repo root):
-#   .claude/skills/run-sandboxai/smoke.sh            # build + core checks (~10 s, no API cost)
+#   .claude/skills/run-sandboxai/smoke.sh            # build + core checks (~15 s, no API cost)
 #   .claude/skills/run-sandboxai/smoke.sh --claude   # + one real `claude -p` via your login (costs a request)
 #   .claude/skills/run-sandboxai/smoke.sh --escape   # + `doctor --test` (45 escape tests, ~12 s)
 # Exit code = number of failed checks.
@@ -55,6 +55,17 @@ scratch() { HOME=$WORK/home "$@"; } # scratch HOME: no saved allowances; the acc
 echo "== build"
 (cd "$REPO" && make -s build) || { echo "FAIL  build"; exit 1; }
 "$SB" version
+
+# Saved allowances apply to every real-HOME check and can hide a bug: F54
+# (OpenCode needs local ports on macOS) passed while the saved config had
+# them on. Say so; checks that depend on it SKIP instead of passing.
+SAVED=$HOME/.config/sandboxai/config.json
+saved_ports=0 saved_strict=0
+grep -Eq '"strict": *true' "$SAVED" 2>/dev/null && saved_strict=1
+if grep -Eq '"allow_local_ports": *true' "$SAVED" 2>/dev/null && ! grep -Eq '"strict": *true' "$SAVED"; then
+	saved_ports=1
+	echo "WARN  saved local ports on in $SAVED: real-HOME runs get them too (checks that need them off SKIP)"
+fi
 
 echo "== host"
 check  "doctor"                         0 -- "$SB" doctor
@@ -110,6 +121,22 @@ else echo "SKIP  ~/.gitconfig unreadable (no ~/.gitconfig)"; fi
 
 echo "== shell preset, commands piped on stdin (real HOME)"
 contains "bash preset runs sandboxed"    SANDBOX=1 -- sh -c "printf 'echo SANDBOX=\$SANDBOX_RUNTIME\n' | '$SB' run bash"
+
+echo "== opencode preset (real HOME: needs OpenCode installed; no API request)"
+if command -v opencode >/dev/null; then
+	# `models` starts OpenCode's own server (--standalone) and lists the
+	# catalog: the preset starts end to end. macOS needs local ports for that
+	# server (F54); Linux listens on the sandbox's own loopback (P6).
+	ports=--allow-local-ports
+	[ "$(uname -s)" = Linux ] && ports=
+	if [ $saved_strict = 1 ]; then echo "SKIP  opencode preset starts its server (saved strict mode turns local ports off)"
+	else check "opencode preset starts its server"     0 -- "$SB" run $ports opencode models; fi
+	check    "opencode --version"                      0 -- "$SB" run opencode --version
+	lacks    "opencode --version: no Copilot setup"    'Copilot setup failed' -- "$SB" run opencode --version
+	if [ "$(uname -s)" = Linux ]; then :
+	elif [ $saved_ports = 1 ]; then echo "SKIP  opencode refused without local ports (saved local ports on)"
+	else contains "opencode refused without local ports (F54)" 'needs local ports (F54)' -- "$SB" run opencode models; fi
+else echo "SKIP  opencode preset (opencode not installed)"; fi
 
 echo "== saved allowances (scratch HOME only, never the real config)"
 check    "allow net"                     0 -- scratch "$SB" allow net example.org

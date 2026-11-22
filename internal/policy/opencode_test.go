@@ -412,6 +412,15 @@ func TestOpenCodeCopilot(t *testing.T) {
 		!slices.Equal(argv[3:], []string{"opencode", "--standalone", "run", "hi"}) {
 		t.Fatalf("argv %q", argv)
 	}
+	// A command without a server gets no setup step: the import needs the
+	// server, which may not start (F54).
+	q := Default("/work")
+	if argv := openCodeAgent(&q, home, []string{"opencode", "--version"}); !slices.Equal(argv, []string{"opencode", "--standalone", "--version"}) {
+		t.Errorf("--version argv %q", argv)
+	}
+	if _, ok := q.route(CopilotRoute); ok || slices.Contains(q.ReadOnly, login) {
+		t.Error("--version: no Copilot route or login grant (the host would read the token for nothing)")
+	}
 
 	// Logged out on the host after a seeded run: the wrapper (logout branch).
 	marker := filepath.Join(OpenCodeDir(home), "data", copilotMarker)
@@ -633,5 +642,72 @@ func TestSandboxWritableSkipsBroadWorkdir(t *testing.T) {
 	project := filepath.Join(home, "proj")
 	if _, ok := HostRunnable(filepath.Join(project, "bin", "claude"), SandboxWritable(project, nil, home)); ok {
 		t.Error("binary in a real workdir accepted")
+	}
+}
+
+// F54: OpenCode 2's --standalone server listens on a local port. Commands
+// that start it need local ports on macOS; help, version and `debug paths`
+// start none.
+func TestOpenCodeLocalPorts(t *testing.T) {
+	for _, c := range []struct {
+		argv []string
+		need bool
+	}{
+		{[]string{"opencode"}, true},
+		{[]string{"opencode", "run", "hi"}, true},
+		{[]string{"opencode", "models"}, true},
+		{[]string{"opencode", "auth", "list"}, true},
+		{[]string{"opencode", "--standalone", "session", "list"}, true},
+		{[]string{"opencode", "run", "--", "--help"}, true}, // after "--": a prompt
+		{[]string{"opencode", "--help"}, false},
+		{[]string{"opencode", "run", "-h"}, false},
+		{[]string{"opencode", "--version"}, false},
+		{[]string{"opencode", "-v"}, false},
+		{[]string{"opencode", "--completions", "zsh"}, false},
+		{[]string{"opencode", "debug", "paths"}, false},
+		{[]string{"opencode", "--standalone", "debug", "paths"}, false},
+	} {
+		if got := openCodeLocalPorts(c.argv) != ""; got != c.need {
+			t.Errorf("%q: needs local ports %v, want %v", c.argv, got, c.need)
+		}
+	}
+}
+
+// F54: the run stops before the preset starts, with the fix, on macOS only,
+// and never turns local ports on itself (ADR 0013).
+func TestAgentRefusal(t *testing.T) {
+	old := detect
+	t.Cleanup(func() { detect = old })
+	run := []string{"/usr/local/bin/opencode", "run", "hi"}
+	for _, c := range []struct {
+		name          string
+		os            string
+		argv          []string
+		allow, strict bool
+		want          string // "" = no refusal
+	}{
+		{"macOS, ports off", "darwin", run, false, false, "sandboxai run --allow-local-ports opencode"},
+		{"macOS, ports on", "darwin", run, true, false, ""},
+		{"macOS, ports on but strict", "darwin", run, true, true, "run without strict mode (`sandboxai strict off` if it is saved)"},
+		{"macOS, strict, ports never allowed", "darwin", run, false, true, "without strict mode (`sandboxai strict off` if it is saved) and with local ports allowed"},
+		{"macOS, help", "darwin", []string{"opencode", "--help"}, false, false, ""},
+		{"Linux: own loopback", "linux", run, false, false, ""},
+		{"claude: never", "darwin", []string{"claude"}, false, false, ""},
+		{"plain command: never", "darwin", []string{"python3", "-m", "http.server"}, false, false, ""},
+		{"other OS: the rule is macOS only", "windows", run, false, false, ""},
+	} {
+		detect = func() platform.Info { return platform.Info{OS: c.os} }
+		p := Default("/work")
+		p.AllowLocalPorts, p.Strict = c.allow, c.strict
+		err := p.AgentRefusal(c.argv)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: refused: %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "F54")):
+			t.Errorf("%s: error %v, want it to contain %q and F54", c.name, err, c.want)
+		}
+		if p.AllowLocalPorts != c.allow {
+			t.Errorf("%s: AgentRefusal changed AllowLocalPorts", c.name)
+		}
 	}
 }

@@ -15,6 +15,7 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - With local ports allowed, the agent can reach every service listening on your
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
+  OpenCode on macOS needs them for its own server (gaps F54, G18).
 - Ubuntu 24.04+ (also most WSL2 installs): srt needs user namespaces with
   capabilities, which AppArmor restricts by default (a common step in Linux
   kernel exploits). srt's documented fix, which `doctor` names, turns the
