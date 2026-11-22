@@ -500,11 +500,8 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	}
 	p.ReadWrite = append(p.ReadWrite, dir)
 	p.Deny = append(p.Deny, filepath.Join(dir, ".credentials.json"))
-	// .config.json: legacy global config; the host reads it instead of
-	// ~/.claude.json when present, so it is as dangerous as that file.
-	for _, f := range []string{"settings.json", "settings.local.json", "hooks", "skills", "plugins", "commands", "agents", "CLAUDE.md", "keybindings.json", "statusline-command.sh", ".config.json"} {
-		p.DenyWrite = append(p.DenyWrite, filepath.Join(dir, f))
-	}
+	_, protected := ClaudeConfigProtected(home)
+	p.DenyWrite = append(p.DenyWrite, protected...)
 	if p.SetEnv == nil {
 		p.SetEnv = map[string]string{}
 	}

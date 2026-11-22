@@ -382,6 +382,12 @@ func cmdRun(args []string) int {
 			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude Code shows a Settings Error)", sub),
 			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
 	}
+	if links := pol.LinkedConfig(); len(links) > 0 {
+		platform.Warn(info,
+			"agent config reached through a symlink is writable inside: "+strings.Join(describeLinks(pol.Workdir, links), ", "),
+			"the agent can change what your agent loads on its next start outside the sandbox (skills, hooks, settings)",
+			"fix: copy the folder instead of linking it")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sigs, stopSignals := watchSignals(cancel, platform.InForeground)
@@ -750,6 +756,7 @@ func cmdDoctor(args []string) int {
 		}
 	}
 	doctorHome()
+	doctorLinkedConfig()
 
 	if failed > 0 {
 		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("not ready: %d problem(s); sandboxai refuses to run until fixed", failed)))
@@ -996,6 +1003,51 @@ func hiddenRepoRoot(pol policy.Policy) string {
 		return ""
 	}
 	return root
+}
+
+// describeLinks renders links as "LINK -> TARGET", relative to the workdir
+// when inside it. Targets are resolved paths, so they are compared with the
+// resolved workdir (macOS: /var -> /private/var).
+func describeLinks(workdir string, links []policy.ConfigLink) []string {
+	rel := func(p, dir string) string {
+		if r, err := filepath.Rel(dir, p); err == nil && policy.Within(p, dir) {
+			return r
+		}
+		return p
+	}
+	real := workdir
+	if r, err := filepath.EvalSymlinks(workdir); err == nil {
+		real = r
+	}
+	var out []string
+	for _, l := range links {
+		out = append(out, rel(l.Link, workdir)+" -> "+rel(l.Target, real))
+	}
+	return out
+}
+
+// doctorLinkedConfig: the G27 check for a claude run from this folder with
+// the saved allowances (not the preset's other side effects, not flags).
+func doctorLinkedConfig() {
+	wd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	pol := policy.Default(wd)
+	if path, err := policy.ConfigPath(); err == nil {
+		if cfg, err := policy.LoadConfig(path); err == nil {
+			cfg.Apply(&pol)
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dir, protected := policy.ClaudeConfigProtected(home)
+		pol.ReadWrite = append(pol.ReadWrite, dir)
+		pol.DenyWrite = append(pol.DenyWrite, protected...)
+	}
+	if links := pol.LinkedConfig(); len(links) > 0 {
+		doctorLine("warn", "linked config", "writable inside, loaded by your agent outside the sandbox: "+
+			strings.Join(describeLinks(wd, links), ", ")+" (copy the folder instead of linking it)")
+	}
 }
 
 // repoRoot returns the nearest folder at or above dir holding a .git entry
