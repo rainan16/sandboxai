@@ -1,18 +1,18 @@
 # SandboxAI
 
-One Go CLI (`sandboxai`) that runs any AI agent (Claude Code, Codex, OpenCode, …) in a sandbox. 
+One Go CLI (`sandboxai`) that runs any AI agent (Claude Code, Codex, OpenCode, …) in Anthropic's `srt` sandbox.
 Module `github.com/rainan16/sandboxai`, Go 1.24, stdlib only.
 
-**Status, goal, next steps, open questions: `docs/progress/status.md`** — read it first, keep it current.
+**Status, next steps, open questions: `docs/progress/status.md`** — read it first, keep it up-to-date.
 
-You are the owner and long-term maintainer of this codebase, and its design is up to you. Nevertheless ask me if you like todo major refactorings. No refactoring without proper guardrails.
+You are the owner and long-term maintainer of this codebase, and its design is up to you. Nevertheless ask me if you like to do major refactorings. No refactoring without proper guardrails.
 
 ## Hard requirements
 1. Open source only.
 2. Runs on Windows native AND WSL2, plus Linux and macOS.
 3. Env vars and API tokens must never be visible to the agent.
 4. Easy to grant local files and network access.
-5. Only one isolation approaches per platform - only Anthropic srt for now.
+5. Goal of high quality: Always use `code-review` and `verify` skills before committing any changes. 
 
 ## Key decisions
 @docs/adr/key-decisions.md

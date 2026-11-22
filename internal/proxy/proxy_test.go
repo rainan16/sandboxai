@@ -55,9 +55,6 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 		io.WriteString(w, "ok")
 	}))
 	defer up.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	defer func() { http.DefaultTransport = old }()
 
 	pol := policy.Default(t.TempDir())
 	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "x-api-key", SecretFrom: "K"}}
@@ -67,6 +64,7 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.routeRT = up.Client().Transport
 	req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
 	req.Header.Set("x-api-key", Placeholder)
 	w := httptest.NewRecorder()
@@ -91,9 +89,6 @@ func TestRouteOAuthHeaderAndRefresh(t *testing.T) {
 		gotAuth, gotBeta = r.Header.Get("Authorization"), r.Header.Get("anthropic-beta")
 	}))
 	defer up.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	defer func() { http.DefaultTransport = old }()
 
 	pol := policy.Default(t.TempDir())
 	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "Authorization", Prefix: "Bearer ",
@@ -105,6 +100,7 @@ func TestRouteOAuthHeaderAndRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.routeRT = up.Client().Transport
 	do := func(beta string) {
 		req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
 		req.Header.Set("Authorization", "Bearer "+Placeholder)
@@ -200,9 +196,6 @@ func TestMCPRouteInjectsHeaders(t *testing.T) {
 		io.WriteString(w, "ok")
 	}))
 	defer up.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	defer func() { http.DefaultTransport = old }()
 
 	pol := policy.Default(t.TempDir())
 	pol.Network.Routes = []policy.Route{{Name: "mcp-1", Upstream: up.URL, Source: "claude-mcp"}}
@@ -212,6 +205,7 @@ func TestMCPRouteInjectsHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.routeRT = up.Client().Transport
 	req := httptest.NewRequest("POST", "http://"+RouteHost("mcp-1")+"/mcp", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer from-agent")
 	req.Header.Set("X-Team", "agent")
@@ -328,9 +322,6 @@ func TestStrictRoute(t *testing.T) {
 		gotBody = string(b)
 	}))
 	defer up.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	defer func() { http.DefaultTransport = old }()
 
 	newSrv := func(strict bool) *Server {
 		pol := policy.Default(t.TempDir())
@@ -343,6 +334,7 @@ func TestStrictRoute(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		srv.routeRT = up.Client().Transport
 		return srv
 	}
 	post := func(srv *Server, route, body string) *httptest.ResponseRecorder {
@@ -423,5 +415,44 @@ func TestRouteUpgradeRefused(t *testing.T) {
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || called {
 		t.Errorf("status %d, key read %v; want 403 without the key", rec.Code, called)
+	}
+}
+
+// A model API redirect to its own host stays on the route (key added again,
+// strict check again); the route's base path is kept; other paths leave it.
+func TestModelRouteRedirect(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/old":
+			http.Redirect(w, r, "https://"+r.Host+"/api/v1/new?x=1", http.StatusTemporaryRedirect)
+		case "/api/v1/rel":
+			w.Header().Set("Location", "/api/v1/new")
+			w.WriteHeader(http.StatusFound)
+		case "/api/v1/out":
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	defer up.Close()
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL + "/api", Header: "x-api-key", SecretFrom: "K"}}
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: "sk-real"}, nil
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.routeRT = up.Client().Transport
+	rh := "http://" + RouteHost("anthropic")
+	for path, want := range map[string]string{
+		"/v1/old": rh + "/v1/new?x=1",
+		"/v1/rel": rh + "/v1/new",
+		"/v1/out": up.URL + "/elsewhere",
+	} {
+		w := httptest.NewRecorder()
+		srv.ServeHTTP(w, httptest.NewRequest("POST", rh+path, strings.NewReader("{}")))
+		if got := w.Header().Get("Location"); got != want {
+			t.Errorf("%s: Location %q, want %q", path, got, want)
+		}
 	}
 }

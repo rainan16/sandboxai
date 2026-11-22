@@ -4,7 +4,7 @@
 
 ```
 sandboxai run [flags] -- CMD [ARGS...]   # any command
-sandboxai run [flags]                    # no command: runs claude
+sandboxai run [flags]                    # no command: runs Claude Code
 sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key, setup-token or host login, never visible inside)
 sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`, GitHub Copilot login)
 sandboxai run [flags] zsh|bash [ARGS...] # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
@@ -83,9 +83,20 @@ without seeing a credential: the proxy adds your host's git login (`git
 credential fill`: gh, glab, Git Credential Manager, Keychain) to requests for
 that repo only. Deleting branches or tags and force pushes are refused
 (`! [remote rejected] … blocked by sandbox policy`); other repos on the host
-are fetch-only, and only if the host is allowed. **A push runs that repo's
-CI**, so allow only repos whose CI secrets you would hand the agent
-(ADR 0018).
+are fetch-only, and only if the host is allowed.
+
+**A push runs that repo's CI** with the pushed branch's own workflow files and
+code, so the agent can reach every CI secret a push build can read. Before
+you `allow git` a repo:
+
+- keep deploy keys, cloud and registry tokens in protected environments
+  (GitHub: environments with required reviewers or a `main`-only branch rule;
+  GitLab: protected variables, which only protected branches and tags get);
+- leave nothing secret in plain repo-level secrets or unprotected variables
+  that a push workflow can read;
+- or allow only repos without CI secrets.
+
+sandboxai cannot limit which branches the agent pushes (ADR 0018).
 
 ### Saved allowances
 

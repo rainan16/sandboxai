@@ -84,7 +84,6 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | F42 | Low | A script agent opens its outermost `node_modules` read-only: under npm every global package is readable inside | Open only the agent's package plus `<name>-<os>-<arch>` siblings | `/code-review` 2026-11-18 |
 | F43 | Low | Host `CLAUDE_CONFIG_DIR` is ignored: the sandbox reads `~/.claude/settings.json` while host changes go elsewhere | Use the host's `CLAUDE_CONFIG_DIR` when set, or `doctor` warns | `/code-review` 2026-11-18 |
 | F44 | Low | Only Claude is told its settings are read-only; OpenCode config changes end in a bare EPERM | Per-preset settings sentence via the agent hook | `/code-review` 2026-11-18 |
-| F51 | Med | `allow git` lets the agent push new branches to an allowed repo, and a push runs that repo's CI with the branch's own workflow files and code: CI secrets for push builds are within reach. Today: warning on `allow git`/`--allow-git`, banner, docs (ADR 0018) | Optional branch prefix per repo (`github.com/me/p@sandboxai/*`): proxy refuses other refs, so protected-branch/environment secrets stay out of reach | side review of F46, 2026-11-21 |
 | F49 | Low | Host `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` (gateway users) are ignored by the claude preset: the run goes to api.anthropic.com; banner and `doctor` only print a note | Route to the host's base URL with its token, if asked | F47 review 2026-11-21 |
 
 ## Closed
@@ -104,5 +103,6 @@ One line each; details in git history (date) and the ADRs.
 - F45 — 2026-11-20: git `user.name`/`user.email` and global ignore via `GIT_CONFIG_GLOBAL` (not `GIT_AUTHOR_*`: would beat a repo's own `user.email`). More keys (aliases) only from an allow list, if asked.
 - F47 — 2026-11-21: `CLAUDE_CODE_OAUTH_TOKEN` route, expiry notes, 403 on mid-run expiry; sandboxai never refreshes the login.
 - F48 — 2026-11-21: `sandboxai login claude` / `logout claude`. Open: PATH entries into earlier workdirs could find a planted `claude`; revoking on claude.ai not checked.
-- F46 — 2026-11-21: git route per host, `allow git HOST/OWNER/REPO`, host `git credential fill`, only smart-HTTP endpoints, ref deletion and non-fast-forward pushes refused (ADR 0018). Open: CI secrets (F51), credential per repo path (`credential.useHttpPath`), Git LFS.
+- F46 — 2026-11-21: git route per host, `allow git HOST/OWNER/REPO`, host `git credential fill`, only smart-HTTP endpoints, ref deletion and non-fast-forward pushes refused (ADR 0018). Open: credential per repo path (`credential.useHttpPath`), Git LFS.
 - F50 — 2026-11-21: yellow warning with the fix (`cd` to the repo root) when a run starts below a hidden git repo root (Claude 2.1.323+ shows a Settings Error for the repo-root `.claude/settings.local.json` it cannot vet). The workdir stays the start folder on purpose; no auto-widening to the repo root.
+- F51 — 2026-11-22: won't fix: no branch prefix limit; docs/guide/usage.md says to keep CI secrets in protected environments/variables before `allow git` (ADR 0018).

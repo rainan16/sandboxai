@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-21. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-22. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -18,7 +18,7 @@ Last updated: 2026-11-21. Snapshot only: open items in `gaps.md`, reasons in `..
 - **claude preset:** credential order `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` > token saved by `sandboxai login claude` > host login; never refreshed by sandboxai (ADR 0005). Banner and `doctor` show expiry; mid-run expiry → 403 with the fix. Own config via `CLAUDE_CONFIG_DIR=~/.claude` (host `~/.claude.json` hidden, MCP synced in). Settings read-only inside: change them on the host.
 - **opencode preset** (ADR 0016): anthropic, openai and GitHub Copilot routes; own data/state/cache; `--standalone` on every command. Not yet: interactive TUI with a working key (F34), other providers (F31).
 - **Shells** (`run bash|zsh`): own rc/history, private `TMPDIR` and `XDG_RUNTIME_DIR`.
-- **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused (ADR 0018). A push runs that repo's CI (F51: warning only).
+- **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused; real pushes verified on GitHub and GitLab (ADR 0018). A push runs that repo's CI: warning, docs say keep CI secrets protected (F51 won't fix).
 - **doctor:** checklist per requirement, Claude version/auth/expiry, unknown model IDs, settings-secret warnings, strict mode; inside a sandbox it only says it checks the host.
 - **Output:** warnings in `run` and `doctor` bold yellow, `doctor` failures and escape-test FAILs bold red (terminal only, off with `NO_COLOR` and on Windows). A run started below a hidden git repo root warns with the `cd` fix (F50).
 - **Releases:** `make release` on a Mac → `release.yml` (darwin + linux tarballs, checksums, pre-release on `-`); pre-releases only (current version: README badge); unsigned. Repo private on github.com/rainan16/sandboxai.
@@ -26,12 +26,11 @@ Last updated: 2026-11-21. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **git route:** GitLab via `glab`/GCM (GitHub verified with real pushes); then branch prefix limit (F51).
-2. Longer real `run claude` session (incl. a push).
-3. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
-4. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
-5. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
-6. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
+1. Longer real `run claude` session (incl. a push).
+2. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
+3. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
+4. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
+5. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
 
 ## Packaging
 - Now: srt unbundled (npm + Node). Later: pre-bundle srt so users need no Node (ADR 0002, 0010).

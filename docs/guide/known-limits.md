@@ -42,12 +42,12 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 
 | Issue | Possible solution |
 |---|---|
-| Agent settings files can't be changed inside (e.g. Claude's `/model`, `/permissions` or memory edits last only for the session; Claude shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
+| Agent settings files can't be changed inside (e.g. Claude Code's `/model`, `/permissions` or memory edits last only for the session; Claude Code shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
 | A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
 | git inside gets only your `user.name`, `user.email` and global ignore patterns, not aliases, signing or other settings from `~/.gitconfig` (commits inside are unsigned) | `sandboxai allow read ~/.gitconfig` opens the whole file, including credential settings and token URLs in it |
 | `git push` (and fetching private repos) fails inside unless you allow the repo: your git credentials, SSH keys and ssh-agent stay on the host | `sandboxai allow git github.com/me/project` (ADR 0018); or commit inside and push on the host |
-| With `allow git`, the agent can push new branches, and a push starts that repo's CI with the branch's own workflows and code: CI secrets for push builds are within its reach | Allow only repos whose CI secrets you would hand the agent, or keep secrets in protected environments/branches (gaps F51) |
+| With `allow git`, the agent can push new branches, and a push starts that repo's CI with the branch's own workflows and code: CI secrets for push builds are within its reach | Allow only repos whose CI secrets you would hand the agent, or keep secrets in protected environments/variables (docs/guide/usage.md, gaps F51) |
 | `allow git`: force pushes and branch/tag deletion are refused, also when you want them; Git LFS does not pass the git route | Do those on the host |
 | `mktemp` without `-p` fails on macOS (it ignores `TMPDIR`) | `mktemp -p "$TMPDIR"` |
 | Skills symlinked from outside `~/.claude` (e.g. `~/.agents/skills`) can't be read | `--allow-read` the link target, or `sandboxai allow read PATH` |

@@ -131,7 +131,7 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `
 Usage:
   sandboxai run [flags] -- COMMAND [ARGS...] any command
-  sandboxai run [flags]                      no command: runs claude
+  sandboxai run [flags]                      no command: runs Claude Code
   sandboxai run [flags] claude [ARGS...]     agent preset: API route, login, config dir
   sandboxai run [flags] opencode [ARGS...]   agent preset: anthropic/openai keys (env or opencode auth), own sessions
   sandboxai run [flags] zsh|bash [ARGS...]   shell preset: own rc + history in ~/.local/state/sandboxai/shell/
@@ -172,11 +172,11 @@ API keys (--secret anthropic|openai):
   to each request. Only needed for your own commands (-- CMD): the claude
   and opencode presets set this up themselves.
 
-Claude credential (claude preset), the first one found is used:
+Claude Code credential (claude preset), the first one found is used:
   1. ANTHROPIC_API_KEY
   2. CLAUDE_CODE_OAUTH_TOKEN   from claude setup-token, lasts a year
   3. sandboxai login claude    the same token, saved, no export needed
-  4. your Claude login         renewed only when claude runs on the host;
+  4. your Claude login         renewed only when Claude Code runs on the host;
                                the run banner shows until when
 
 Defaults (run from a project folder; ~ and / are refused):
@@ -379,7 +379,7 @@ func cmdRun(args []string) int {
 		sub, _ := filepath.Rel(root, pol.Workdir)
 		platform.Warn(info,
 			fmt.Sprintf("started in the subfolder %s of the git repo %s", sub, root),
-			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude shows a Settings Error)", sub),
+			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude Code shows a Settings Error)", sub),
 			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -650,7 +650,7 @@ func onOff(b bool) string {
 // gitCIWarning: a pushed branch runs that repo's CI (gap F51).
 const gitCIWarning = "the agent can push new branches to allowed repos, and a push starts the repo's CI with the branch's own workflow files and code: " +
 	"CI secrets available to push builds are then within the agent's reach. Allow only repos whose CI secrets you would hand the agent, " +
-	"or keep secrets in protected environments/branches"
+	"or keep secrets in protected environments/variables (docs/guide/usage.md)"
 
 // validateAllow checks one entry before `sandboxai allow` saves it.
 func validateAllow(kind, v string) error {
@@ -700,7 +700,7 @@ func cmdDoctor(args []string) int {
 		}
 	}
 
-	fmt.Println("\nagent: claude")
+	fmt.Println("\nagent: Claude Code")
 	if out, err := exec.Command("claude", "--version").Output(); err == nil {
 		v, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
 		if platform.VersionLess(v, policy.ClaudeTestedVersion) {
@@ -758,7 +758,7 @@ func cmdDoctor(args []string) int {
 	if *test {
 		return escapeTests(p)
 	}
-	fmt.Println("\nready. next: `sandboxai run` (starts claude), `sandboxai doctor --test` (escape tests)")
+	fmt.Println("\nready. next: `sandboxai run` (starts Claude Code), `sandboxai doctor --test` (escape tests)")
 	return 0
 }
 
@@ -1095,7 +1095,7 @@ func warnClaudeTUI() {
 			return
 		}
 	}
-	doctorLine("warn", "tui", "no renderer chosen on the host: Claude offers fullscreen inside, and \"Yes\" there breaks the session; "+
+	doctorLine("warn", "tui", "no renderer chosen on the host: Claude Code offers fullscreen inside, and \"Yes\" there breaks the session; "+
 		"choose on the host: `\"tui\": \"fullscreen\"` in ~/.claude/settings.json (or answer \"Not now\" inside)")
 }
 
