@@ -18,7 +18,7 @@ func TestClaudeAgent(t *testing.T) {
 	p := Default("/work")
 	claudeAgent(&p, home, nil)
 	r := p.Network.Routes[0]
-	if r.Source != "claude-oauth" || r.SecretFrom != "ANTHROPIC_AUTH_TOKEN" || r.Header != "Authorization" {
+	if r.Source != "claude-oauth" || r.SecretFrom != "CLAUDE_CODE_OAUTH_TOKEN" || r.Header != "Authorization" {
 		t.Fatalf("oauth route %+v", r)
 	}
 	if !slices.Contains(p.ReadWrite, filepath.Join(home, ".claude")) {
@@ -43,13 +43,12 @@ func TestClaudeAgent(t *testing.T) {
 		t.Fatal("stored login must be unreadable")
 	}
 
-	// A long-lived token (`claude setup-token`) beats the login. Its own
-	// variable never gets the placeholder inside: Claude Code would then act
-	// on a login it does not have.
+	// A long-lived token (`claude setup-token`) beats the login. Inside, the
+	// placeholder takes the same variable (F52: subscription, not API billing).
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "sk-ant-oat-x")
 	p = Default("/work")
 	claudeAgent(&p, home, nil)
-	if r := p.Network.Routes[0]; r.Source != "claude-setup-token" || r.SecretFrom != "ANTHROPIC_AUTH_TOKEN" ||
+	if r := p.Network.Routes[0]; r.Source != "claude-setup-token" || r.SecretFrom != "CLAUDE_CODE_OAUTH_TOKEN" ||
 		r.Header != "Authorization" || r.Prefix != "Bearer " || r.AddValue != "oauth-2025-04-20" {
 		t.Fatalf("setup-token route %+v", r)
 	}

@@ -73,11 +73,15 @@ type Network struct {
 // the real credential on the host side. The sandbox only sees BaseURLEnv
 // pointing at the route host and a placeholder in SecretFrom.
 type Route struct {
-	Name       string `json:"name"`
-	Upstream   string `json:"upstream"`    // https://api.anthropic.com
-	Header     string `json:"header"`      // x-api-key | Authorization
-	Prefix     string `json:"prefix"`      // "" | "Bearer "
-	SecretFrom string `json:"secret_from"` // host env var holding the key; in the sandbox it holds a placeholder
+	Name     string `json:"name"`
+	Upstream string `json:"upstream"` // https://api.anthropic.com
+	Header   string `json:"header"`   // x-api-key | Authorization
+	Prefix   string `json:"prefix"`   // "" | "Bearer "
+	// SecretFrom: the env var that holds the placeholder in the sandbox; for
+	// Source "" and "opencode-auth" also the host env var holding the key.
+	// The claude-* sources read the host elsewhere (session.HostSecret checks
+	// Source first): their SecretFrom only names the variable inside.
+	SecretFrom string `json:"secret_from"`
 	// Source says where the host reads the credential: "" = host env var
 	// SecretFrom, "claude-oauth" = Claude Code subscription login,
 	// "claude-setup-token" = host CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`),

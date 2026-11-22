@@ -110,8 +110,9 @@ func TestHostSecretFromEnv(t *testing.T) {
 	}
 }
 
-// The long-lived token is read on the host only; inside, the placeholder
-// stays in ANTHROPIC_AUTH_TOKEN and CLAUDE_CODE_OAUTH_TOKEN is not set.
+// The long-lived token is read on the host only; inside, CLAUDE_CODE_OAUTH_TOKEN
+// holds the placeholder and ANTHROPIC_AUTH_TOKEN is not set (Claude Code ranks
+// it first and would treat the run as API billing, F52).
 func TestClaudeSetupToken(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("ANTHROPIC_API_KEY", "")
@@ -135,11 +136,11 @@ func TestClaudeSetupToken(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["ANTHROPIC_AUTH_TOKEN"] != proxy.Placeholder {
-		t.Errorf("ANTHROPIC_AUTH_TOKEN = %q, want placeholder", env["ANTHROPIC_AUTH_TOKEN"])
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
 	}
-	if v, ok := env["CLAUDE_CODE_OAUTH_TOKEN"]; ok {
-		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN=%q inside: Claude Code would use a fake login", v)
+	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
+		t.Errorf("ANTHROPIC_AUTH_TOKEN=%q inside: Claude Code would rank it first (API billing)", v)
 	}
 
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")

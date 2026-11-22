@@ -6,7 +6,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 - Single Go binary, stdlib only, no daemon (0002); srt (Node) + ripgrep are runtime dependencies for now (0010).
 - Fail closed, never run unsandboxed; WSL1 refused (0004).
 - Secrets stay on the host; our proxy injects keys on routes; env allow list, secret-looking names refused (0005). Our proxy is srt's `parentProxy` with a per-run token (only in srt's settings file), so no other local process can use it.
-- Claude credentials (0005, F47/F48): `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) > token saved by `sandboxai login claude` > host login; placeholder always in `ANTHROPIC_AUTH_TOKEN`; sandboxai never refreshes the login.
+- Claude credentials (0005, F47/F48): `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`) > token saved by `sandboxai login claude` > host login; placeholder in `CLAUDE_CODE_OAUTH_TOKEN` for all subscription credentials (subscription, not API billing; F52), never `ANTHROPIC_AUTH_TOKEN`; sandboxai never refreshes the login.
 - git (F45): `~/.gitconfig` stays hidden (tokens); a per-run `GIT_CONFIG_GLOBAL` hands over only `user.name`/`user.email` and the global ignore patterns.
 - git push (0018, opt-in per repo: `allow git HOST/OWNER/REPO`): `insteadOf` sends the host's URLs to a proxy route that adds the host's `git credential fill`; only smart-HTTP to allowed repos (others fetch-only, no credential, host must be allowed); ref deletion and non-fast-forward pushes refused, proven from hash-checked workdir objects. A push runs the repo's CI (F51).
 - No TLS interception; allowed hosts are CONNECT passthrough (0007); no srt mask mode (0010).

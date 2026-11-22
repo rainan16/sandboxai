@@ -109,7 +109,7 @@ func TestStartWithSavedToken(t *testing.T) {
 	if _, ok := pol.ApplyAgent([]string{"claude"}); !ok {
 		t.Fatal("claude preset not applied")
 	}
-	if r := pol.Network.Routes[0]; r.Source != "claude-saved-token" || r.SecretFrom != "ANTHROPIC_AUTH_TOKEN" {
+	if r := pol.Network.Routes[0]; r.Source != "claude-saved-token" || r.SecretFrom != "CLAUDE_CODE_OAUTH_TOKEN" {
 		t.Fatalf("route %+v", r)
 	}
 	s, cleanup, err := Start(context.Background(), pol, []string{"claude"}, log.New(io.Discard, "", 0), HostHeaders)
@@ -122,8 +122,12 @@ func TestStartWithSavedToken(t *testing.T) {
 			t.Fatalf("saved token in sandbox env: %s", kv)
 		}
 	}
-	if env := envMap(s.Env); env["ANTHROPIC_AUTH_TOKEN"] != proxy.Placeholder {
-		t.Errorf("ANTHROPIC_AUTH_TOKEN = %q, want placeholder", env["ANTHROPIC_AUTH_TOKEN"])
+	env := envMap(s.Env)
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
+	}
+	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
+		t.Errorf("ANTHROPIC_AUTH_TOKEN=%q inside: Claude Code would rank it first (API billing)", v)
 	}
 }
 
@@ -150,12 +154,20 @@ func TestStartChecksClaudeLogin(t *testing.T) {
 		t.Fatalf("expired login: Start err = %v", err)
 	}
 	exp, reads = time.Now().Add(time.Hour), 0
-	_, cleanup, err := Start(context.Background(), pol, []string{"claude"}, log.New(io.Discard, "", 0), HostHeaders)
+	s, cleanup, err := Start(context.Background(), pol, []string{"claude"}, log.New(io.Discard, "", 0), HostHeaders)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer cleanup()
 	if l, err := CurrentClaudeLogin(); err != nil || reads != 1 || !l.Expires.Equal(time.UnixMilli(exp.UnixMilli())) {
 		t.Fatalf("banner after Start: %+v %v, store read %d times, want 1", l, err, reads)
+	}
+	// The login shows as a subscription inside (F52), never as API billing.
+	env := envMap(s.Env)
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
+	}
+	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
+		t.Errorf("ANTHROPIC_AUTH_TOKEN=%q inside: Claude Code would rank it first (API billing)", v)
 	}
 }

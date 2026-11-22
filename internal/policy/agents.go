@@ -470,9 +470,11 @@ func ClaudeCredential() string {
 // claudeAgent: Claude Code.
 //   - API: all calls go to the anthropic route with the credential
 //     ClaudeCredential picks; none is visible inside. The tokens go as Bearer
-//     with the OAuth beta flag, the placeholder inside stays in
-//     ANTHROPIC_AUTH_TOKEN: a placeholder CLAUDE_CODE_OAUTH_TOKEN would make
-//     Claude Code inside act on a login it does not have.
+//     with the OAuth beta flag, and the placeholder inside sits in
+//     CLAUDE_CODE_OAUTH_TOKEN, so Claude Code sees a subscription token like
+//     one from `claude setup-token` (subscription label, rate_limits in the
+//     status line; F52). In ANTHROPIC_AUTH_TOKEN it would count as API billing.
+//     On a 401 Claude Code keeps that token and does not adopt a stored login.
 //   - Files: ~/.claude is writable (sessions, history), but the agent cannot
 //     change its own settings, hooks, skills or plugins, and cannot read the
 //     stored login. The host's ~/.claude.json stays hidden; see syncClaudeConfig.
@@ -487,7 +489,7 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 			r.Source = "claude-saved-token"
 		}
 		r.Header, r.Prefix = "Authorization", "Bearer "
-		r.SecretFrom = "ANTHROPIC_AUTH_TOKEN"
+		r.SecretFrom = ClaudeSetupToken
 		r.AddHeader, r.AddValue = "anthropic-beta", "oauth-2025-04-20"
 	}
 	p.SetRoute(r)
