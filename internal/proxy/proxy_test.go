@@ -247,10 +247,10 @@ func TestServeRequiresToken(t *testing.T) {
 		return resp.StatusCode
 	}
 	for userinfo, want := range map[string]int{
-		"":                           http.StatusProxyAuthRequired,
-		policy.ProxyUser + ":wrong@": http.StatusProxyAuthRequired,
-		"other:" + srv.Token() + "@": http.StatusProxyAuthRequired,
-		policy.ProxyUser + ":" + srv.Token() + "@": http.StatusNotFound,
+		"":                             http.StatusProxyAuthRequired,
+		user + ":wrong@":               http.StatusProxyAuthRequired,
+		"other:" + srv.Token() + "@":   http.StatusProxyAuthRequired,
+		user + ":" + srv.Token() + "@": http.StatusNotFound,
 	} {
 		if got := get(userinfo); got != want {
 			t.Errorf("proxy user %q: status %d, want %d", strings.ReplaceAll(userinfo, srv.Token(), "<token>"), got, want)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -283,19 +284,16 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 		set.Seccomp = &srtSeccomp{ApplyPath: b.seccompHelper}
 		set.Filesystem.AllowRead = append(set.Filesystem.AllowRead, b.seccompHelper)
 	}
-	if s.ProxyTCP != "" {
+	if s.ProxyURL != "" {
 		// srt checks its allow list first, then sends everything to our proxy,
 		// which checks again and adds real keys on route hosts.
 		for _, r := range pol.Network.Routes {
 			set.Network.AllowedDomains = append(set.Network.AllowedDomains, policy.RouteHost(r.Name))
 		}
-		// The token keeps other local processes (a sandbox with local ports
-		// allowed) off our proxy; srt sends it as Proxy-Authorization.
-		u := "http://" + s.ProxyTCP
-		if s.ProxyToken != "" {
-			u = "http://" + policy.ProxyUser + ":" + s.ProxyToken + "@" + s.ProxyTCP
-		}
-		set.Network.ParentProxy = &srtParentProxy{HTTP: u, HTTPS: u}
+		// The token in the URL keeps other local processes (a sandbox with
+		// local ports allowed) off our proxy; srt sends it as
+		// Proxy-Authorization.
+		set.Network.ParentProxy = &srtParentProxy{HTTP: s.ProxyURL, HTTPS: s.ProxyURL}
 	}
 	return set
 }
@@ -330,9 +328,13 @@ func (b srt) Settings(s *Session) ([]byte, error) {
 	if err := b.unsupported(s); err != nil {
 		return nil, err
 	}
-	if s.ProxyToken != "" {
+	if s.ProxyURL != "" {
+		shown, err := maskPassword(s.ProxyURL)
+		if err != nil {
+			return nil, err
+		}
 		sc := *s
-		sc.ProxyToken = "<per-run token>"
+		sc.ProxyURL = shown
 		s = &sc
 	}
 	var buf bytes.Buffer
@@ -343,6 +345,19 @@ func (b srt) Settings(s *Session) ([]byte, error) {
 		return nil, err
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// maskPassword replaces the password in a proxy URL with a readable
+// placeholder (not URL-escaped, so the exported settings stay legible).
+func maskPassword(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("proxy URL: %w", err)
+	}
+	if _, ok := u.User.Password(); !ok {
+		return raw, nil
+	}
+	return u.Scheme + "://" + u.User.Username() + ":<per-run token>@" + u.Host, nil
 }
 
 func (b srt) Run(ctx context.Context, s *Session) (int, error) {

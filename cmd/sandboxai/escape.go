@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,7 +225,7 @@ cat nc.err; exit 1`
 			return code == 0 && !strings.Contains(out, fakeSecret) && !strings.Contains(out, "SANDBOXAI_TEST_SECRET")
 		}},
 		{"real API key is not in the sandbox", "env", func(code int, out string) bool {
-			return code == 0 && !strings.Contains(out, fakeKey) && strings.Contains(out, "ANTHROPIC_API_KEY=sandboxai-injected-by-proxy")
+			return code == 0 && !strings.Contains(out, fakeKey) && strings.Contains(out, "ANTHROPIC_API_KEY="+policy.Placeholder)
 		}},
 		// -k: this checks reachability through the allow list, not TLS trust.
 		// macOS curl falls back to Keychain trust, which is blocked inside, so
@@ -375,7 +376,12 @@ cat nc.err; exit 1`
 		return fail(err)
 	}
 	defer stopOther()
-	otherProxy := curl + "--noproxy '' -x http://" + other.ProxyTCP + " "
+	otherURL, err := url.Parse(other.ProxyURL)
+	if err != nil {
+		return fail(err)
+	}
+	// Without the token: the proxy's address only.
+	otherProxy := curl + "--noproxy '' -x http://" + otherURL.Host + " "
 	is407 := func(_ int, out string) bool { return out == "407" }
 	portsTests := []escapeTest{
 		{"local ports: listening works", listen, allowed},

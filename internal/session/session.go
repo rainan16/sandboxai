@@ -104,7 +104,7 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 	if err != nil {
 		return nil, nil, err
 	}
-	s.ProxyTCP, s.ProxyToken = l.Addr().String(), srv.Token()
+	s.ProxyURL = srv.URL(l.Addr().String())
 
 	pctx, cancel := context.WithCancel(ctx)
 	go srv.Serve(pctx, l)

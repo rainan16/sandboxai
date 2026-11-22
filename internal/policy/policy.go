@@ -132,11 +132,6 @@ func RouteName(host string) (string, bool) {
 // adds the real one on the route.
 const Placeholder = "sandboxai-injected-by-proxy"
 
-// ProxyUser is the user name that goes with the per-run token in the URL of
-// our proxy (srt's parentProxy); proxy.authed checks it. It lives here, not in
-// proxy, so the backend that writes the URL needs no proxy import.
-const ProxyUser = "sandboxai"
-
 // Presets cover the common model APIs so `--secret anthropic` just works.
 var Presets = map[string]Route{
 	"anthropic": {Name: "anthropic", Upstream: "https://api.anthropic.com", Header: "x-api-key", SecretFrom: "ANTHROPIC_API_KEY", BaseURLEnv: "ANTHROPIC_BASE_URL"},

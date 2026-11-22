@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,14 +55,16 @@ func TestStartEnvHasNoSecret(t *testing.T) {
 	if env["FIXED"] != "1" {
 		t.Errorf("SetEnv lost: %v", s.Env)
 	}
-	if !strings.HasPrefix(s.ProxyTCP, "127.0.0.1:") {
-		t.Errorf("ProxyTCP = %q, want loopback", s.ProxyTCP)
+	u, err := url.Parse(s.ProxyURL)
+	if err != nil || u.Scheme != "http" || !strings.HasPrefix(u.Host, "127.0.0.1:") {
+		t.Fatalf("ProxyURL = %q (%v), want http on loopback", s.ProxyURL, err)
 	}
-	if s.ProxyToken == "" {
-		t.Error("no proxy token: any local process could use the proxy")
+	token, _ := u.User.Password()
+	if token == "" {
+		t.Fatal("no proxy token: any local process could use the proxy")
 	}
 	for _, kv := range s.Env {
-		if strings.Contains(kv, s.ProxyToken) {
+		if strings.Contains(kv, token) {
 			t.Fatalf("proxy token in sandbox env: %s", kv)
 		}
 	}
@@ -92,7 +95,7 @@ func TestStartWithoutNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if s.ProxyTCP != "" || len(s.Env) != 0 {
+	if s.ProxyURL != "" || len(s.Env) != 0 {
 		t.Fatalf("network not closed: %+v", s)
 	}
 }
