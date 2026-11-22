@@ -1,0 +1,188 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"slices"
+
+	"github.com/rainan16/sandboxai/internal/platform"
+	"github.com/rainan16/sandboxai/internal/policy"
+)
+
+// cmdAllow shows and edits the saved allowances in the user config.
+func cmdAllow(args []string) int {
+	args, code, stop := parseArgs("allow", args)
+	if stop {
+		return code
+	}
+	path, err := policy.ConfigPath()
+	if err != nil {
+		return fail(err)
+	}
+	// Not validated on read: an entry a newer check rejects must stay
+	// listable and removable.
+	cfg, err := policy.ReadConfig(path)
+	if err != nil {
+		return fail(err)
+	}
+	if len(args) == 0 || args[0] == "list" {
+		fmt.Println(path)
+		if cfg.Len() == 0 {
+			fmt.Println("  (empty)")
+		}
+		for _, kind := range policy.ConfigKinds {
+			list, _ := cfg.List(kind)
+			for _, v := range *list {
+				fmt.Printf("  %-6s %s\n", kind, v)
+			}
+		}
+		if cfg.AllowWebSearch {
+			fmt.Println("  web-search")
+		}
+		if cfg.AllowLocalPorts {
+			fmt.Println("  local-ports")
+		}
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		return 0
+	}
+	remove := args[0] == "rm"
+	if remove {
+		args = args[1:]
+	}
+	if len(args) == 1 && (args[0] == "web-search" || args[0] == "local-ports") {
+		name, flag, note := args[0], &cfg.AllowWebSearch, " (takes effect in strict mode)"
+		if name == "local-ports" {
+			if !remove && runtime.GOOS == "linux" {
+				// Saved, it would make every run refuse to start (gap P6).
+				return fail(errors.New("local ports are not supported on Linux yet: srt gives the sandbox its own localhost, so the host could not open a dev server"))
+			}
+			flag, note = &cfg.AllowLocalPorts, " (the agent can also reach any service on localhost; off in strict mode)"
+			if cfg.Strict {
+				note = " (no effect now: strict mode is on and keeps local ports off; `sandboxai strict off` to use it)"
+			}
+		}
+		if *flag == !remove {
+			fmt.Printf("%s already %s\n", name, map[bool]string{true: "allowed", false: "not allowed"}[!remove])
+			return 0
+		}
+		*flag = !remove
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+		if remove {
+			fmt.Println("removed " + name)
+		} else {
+			fmt.Println("added " + name + note)
+		}
+		return 0
+	}
+	if len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: sandboxai allow [rm] net|read|write|env|git VALUE... | sandboxai allow [rm] web-search|local-ports")
+		return 2
+	}
+	kind, values := args[0], args[1:]
+	list, err := cfg.List(kind)
+	if err != nil {
+		return fail(err)
+	}
+	for _, v := range values {
+		switch kind {
+		case "read", "write":
+			v = absPath(v)
+		case "git":
+			v = policy.NormalizeGitRepo(v)
+		}
+		if !remove {
+			if err := validateAllow(kind, v); err != nil {
+				return fail(err)
+			}
+		}
+		switch {
+		case remove && slices.Contains(*list, v):
+			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
+			fmt.Printf("removed %s %s\n", kind, v)
+		case remove:
+			fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
+		case slices.Contains(*list, v):
+			fmt.Printf("already saved: %s %s\n", kind, v)
+		default:
+			*list = append(*list, v)
+			fmt.Printf("added %s %s\n", kind, v)
+			if kind == "git" {
+				platform.Warn(os.Stderr, gitCIWarning)
+			}
+		}
+	}
+	if err := cfg.Save(path); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// cmdStrict shows or sets strict mode in the user config.
+func cmdStrict(args []string) int {
+	args, code, stop := parseArgs("strict", args)
+	if stop {
+		return code
+	}
+	path, err := policy.ConfigPath()
+	if err != nil {
+		return fail(err)
+	}
+	cfg, err := policy.ReadConfig(path)
+	if err != nil {
+		return fail(err)
+	}
+	switch {
+	case len(args) == 0:
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		if cfg.Strict {
+			fmt.Println("  " + strictSummary(cfg.AllowWebSearch))
+		}
+		return 0
+	case len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+		cfg.Strict = args[0] == "on"
+		if err := cfg.Save(path); err != nil {
+			return fail(err)
+		}
+		fmt.Printf("strict mode: %s\n", onOff(cfg.Strict))
+		if !cfg.Strict && cfg.AllowLocalPorts && runtime.GOOS == "linux" {
+			platform.Warn(os.Stderr, "local ports are saved but not supported on Linux: runs are refused until `sandboxai allow rm local-ports`")
+		}
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, "usage: sandboxai strict [on|off]")
+	return 2
+}
+
+// strictSummary says what strict mode blocks.
+func strictSummary(webSearch bool) string {
+	if webSearch {
+		return "model API web fetch, MCP connector and local ports blocked; web search allowed"
+	}
+	return "model API web search, web fetch, MCP connector and local ports blocked; `sandboxai allow web-search` re-enables search"
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+// validateAllow checks one entry before `sandboxai allow` saves it.
+func validateAllow(kind, v string) error {
+	switch kind {
+	case "net":
+		return policy.ValidateDomain(v)
+	case "read", "write":
+		return policy.ValidatePath(v)
+	case "env":
+		return policy.ValidateEnv(v)
+	case "git":
+		return policy.ValidateGitRepo(v)
+	}
+	return nil
+}

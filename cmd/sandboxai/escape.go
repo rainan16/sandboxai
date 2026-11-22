@@ -380,7 +380,7 @@ cat nc.err; exit 1`
 	portsTests := []escapeTest{
 		{"local ports: listening works", listen, allowed},
 		{"local ports: host localhost service is reachable", connect, allowed},
-		{"local ports: another run's proxy refuses the key route", otherProxy + "http://anthropic" + policy.RouteDomain + "/v1/models", is407},
+		{"local ports: another run's proxy refuses the key route", otherProxy + "http://" + policy.RouteHost("anthropic") + "/v1/models", is407},
 		{"local ports: another run's proxy refuses its allow list", otherProxy + "-w '%{http_connect}' https://example.com", is407},
 	}
 	strictPol := portsPol

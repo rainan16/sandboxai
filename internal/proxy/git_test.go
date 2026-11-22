@@ -57,7 +57,7 @@ func gitProxy(t *testing.T, allow ...string) (*Server, *[]string) {
 }
 
 func gitReq(srv *Server, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://"+RouteHost("git-github-com")+path, strings.NewReader(body))
+	req := httptest.NewRequest(method, "http://"+policy.RouteHost("git-github-com")+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Basic agent-made-up")
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
@@ -312,7 +312,7 @@ func TestRouteRedirectStaysOnRoute(t *testing.T) {
 	upReq, _ := url.Parse("https://gitlab.com/g/r/info/refs?service=git-upload-pack")
 	sub, _ := url.Parse("https://example.com/api")
 	subReq, _ := url.Parse("https://example.com/api/v1/messages")
-	rh := RouteHost("git-gitlab-com")
+	rh := policy.RouteHost("git-gitlab-com")
 	for _, c := range []struct {
 		loc     string
 		req, up *url.URL
@@ -360,7 +360,7 @@ func TestGitRouteRedirectThroughProxy(t *testing.T) {
 	}
 	srv.routeRT = up.Client().Transport
 	w := gitReq(srv, "GET", "/me/proj/info/refs?service=git-upload-pack", "")
-	want := "http://" + RouteHost("git-github-com") + "/me/proj.git/info/refs?service=git-upload-pack"
+	want := "http://" + policy.RouteHost("git-github-com") + "/me/proj.git/info/refs?service=git-upload-pack"
 	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want {
 		t.Fatalf("got %d Location %q, want 301 %q", w.Code, w.Header().Get("Location"), want)
 	}

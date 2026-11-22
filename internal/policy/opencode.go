@@ -163,9 +163,9 @@ const CopilotUpstream = "https://api.githubcopilot.com"
 func copilotPlaceholder() []byte {
 	b, _ := json.Marshal([]map[string]any{{
 		"id": copilotCredID, "integrationID": CopilotRoute, "label": "sandboxai", "active": true,
-		"value": map[string]any{"type": "oauth", "methodID": "device", "refresh": "sandboxai-injected-by-proxy",
-			"access": "sandboxai-injected-by-proxy", "expires": 0,
-			"metadata": map[string]any{"apiEndpoint": "http://" + CopilotRoute + RouteDomain}},
+		"value": map[string]any{"type": "oauth", "methodID": "device", "refresh": Placeholder,
+			"access": Placeholder, "expires": 0,
+			"metadata": map[string]any{"apiEndpoint": "http://" + RouteHost(CopilotRoute)}},
 	}})
 	return b
 }
@@ -253,7 +253,7 @@ func openCodeAgent(p *Policy, home string, argv []string) []string {
 	}
 	for _, name := range openCodeProviders {
 		r := Presets[name]
-		baseURL := map[string]any{"settings": map[string]any{"baseURL": "http://" + name + RouteDomain + "/v1"}}
+		baseURL := map[string]any{"settings": map[string]any{"baseURL": "http://" + RouteHost(name) + "/v1"}}
 		old, requested := p.route(name)
 		if requested && !reflect.DeepEqual(old, r) {
 			// The user's own route (--policy, e.g. a company gateway): kept,

@@ -15,7 +15,7 @@ import (
 	"sync"
 
 	"github.com/rainan16/sandboxai/internal/platform"
-	"github.com/rainan16/sandboxai/internal/proxy"
+	"github.com/rainan16/sandboxai/internal/policy"
 )
 
 // SrtVersion is the only srt release we run. srt is a beta; a new release can
@@ -287,13 +287,13 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 		// srt checks its allow list first, then sends everything to our proxy,
 		// which checks again and adds real keys on route hosts.
 		for _, r := range pol.Network.Routes {
-			set.Network.AllowedDomains = append(set.Network.AllowedDomains, proxy.RouteHost(r.Name))
+			set.Network.AllowedDomains = append(set.Network.AllowedDomains, policy.RouteHost(r.Name))
 		}
 		// The token keeps other local processes (a sandbox with local ports
 		// allowed) off our proxy; srt sends it as Proxy-Authorization.
 		u := "http://" + s.ProxyTCP
 		if s.ProxyToken != "" {
-			u = "http://" + proxy.User + ":" + s.ProxyToken + "@" + s.ProxyTCP
+			u = "http://" + policy.ProxyUser + ":" + s.ProxyToken + "@" + s.ProxyTCP
 		}
 		set.Network.ParentProxy = &srtParentProxy{HTTP: u, HTTPS: u}
 	}

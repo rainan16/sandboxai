@@ -18,7 +18,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 @docs/adr/key-decisions.md
 
 ## Layout
-- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude; `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token)
+- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token)
 - `internal/policy` — policy model, route presets (anthropic, openai), agent presets + sandbox note (`agents.go`), Claude session ID + sandboxed resume (`claude_session.go`), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`), git repos/routes/insteadOf (`git.go`), symlinked deny-write check (`linked.go`, G27)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check, git route filter (`git.go`)
 - `internal/gitpush` — receive-pack command parsing, fast-forward proof from hash-checked workdir objects, refusal report (ADR 0018)

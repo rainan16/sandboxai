@@ -108,7 +108,7 @@ func GitInsteadOf(routes []Route) []string {
 		if r.Source != "git-credential" {
 			continue
 		}
-		key := "url.http://" + r.Name + RouteDomain + "/.insteadOf"
+		key := "url.http://" + RouteHost(r.Name) + "/.insteadOf"
 		for _, from := range []string{"https://" + r.GitHost + "/", "git@" + r.GitHost + ":", "ssh://git@" + r.GitHost + "/"} {
 			kv = append(kv, [2]string{key, from})
 		}

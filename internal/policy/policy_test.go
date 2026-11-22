@@ -214,3 +214,20 @@ func TestDefaultHidesAccountHome(t *testing.T) {
 		}
 	}
 }
+
+// RouteName undoes RouteHost (any case); other hosts are no route.
+func TestRouteHostName(t *testing.T) {
+	for _, name := range []string{"anthropic", "git-github-com", "mcp-1"} {
+		if got, ok := RouteName(RouteHost(name)); !ok || got != name {
+			t.Errorf("RouteName(RouteHost(%q)) = %q, %v", name, got, ok)
+		}
+	}
+	if got, ok := RouteName("Anthropic.SandboxAI.Internal"); !ok || got != "anthropic" {
+		t.Errorf("mixed case: %q, %v", got, ok)
+	}
+	for _, host := range []string{"api.anthropic.com", "sandboxai.internal", "x.sandboxai.internal.evil.com"} {
+		if got, ok := RouteName(host); ok {
+			t.Errorf("RouteName(%q) = %q, want no route", host, got)
+		}
+	}
+}

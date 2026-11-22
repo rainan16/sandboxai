@@ -114,8 +114,8 @@ func Start(ctx context.Context, pol policy.Policy, argv []string, logger *log.Lo
 			continue // MCP routes: the URL is in the agent config, no key placeholder
 		}
 		s.Env = append(s.Env,
-			r.BaseURLEnv+"=http://"+proxy.RouteHost(r.Name)+r.BasePath,
-			r.SecretFrom+"="+proxy.Placeholder,
+			r.BaseURLEnv+"=http://"+policy.RouteHost(r.Name)+r.BasePath,
+			r.SecretFrom+"="+policy.Placeholder,
 		)
 	}
 	return s, func() { cancel(); l.Close() }, nil

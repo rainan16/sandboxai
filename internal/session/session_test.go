@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/rainan16/sandboxai/internal/policy"
-	"github.com/rainan16/sandboxai/internal/proxy"
 )
 
 func envMap(env []string) map[string]string {
@@ -43,10 +42,10 @@ func TestStartEnvHasNoSecret(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["ANTHROPIC_API_KEY"] != proxy.Placeholder {
+	if env["ANTHROPIC_API_KEY"] != policy.Placeholder {
 		t.Errorf("ANTHROPIC_API_KEY = %q, want placeholder", env["ANTHROPIC_API_KEY"])
 	}
-	if want := "http://" + proxy.RouteHost("anthropic"); !strings.HasPrefix(env["ANTHROPIC_BASE_URL"], want) {
+	if want := "http://" + policy.RouteHost("anthropic"); !strings.HasPrefix(env["ANTHROPIC_BASE_URL"], want) {
 		t.Errorf("ANTHROPIC_BASE_URL = %q, want prefix %q", env["ANTHROPIC_BASE_URL"], want)
 	}
 	if _, ok := env["HTTPS_PROXY"]; ok {
@@ -136,7 +135,7 @@ func TestClaudeSetupToken(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != policy.Placeholder {
 		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
 	}
 	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
