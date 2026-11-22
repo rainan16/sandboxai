@@ -202,7 +202,7 @@ func copilotWrap(argv []string, seed bool, login string) []string {
 	// before, so a failing logout cannot repeat forever) and stays only
 	// while it is still there or the store cannot be read. The agent can fake or remove either; that only costs
 	// its own Copilot.
-	step := `if [ -n "$` + CopilotReadyEnv + `" ]; then "$0" --standalone auth import ` + shellQuote(login) + ` </dev/null >/dev/null 2>&1 && : > ` + m + ` || ` + warn("setup") + `; fi`
+	step := `if [ -n "$` + CopilotReadyEnv + `" ]; then "$0" --standalone auth import ` + ShellQuote(login) + ` </dev/null >/dev/null 2>&1 && : > ` + m + ` || ` + warn("setup") + `; fi`
 	if !seed {
 		step = `"$0" --standalone auth logout ` + CopilotRoute + ` ` + copilotCredID + ` </dev/null >/dev/null 2>&1; ` +
 			`if out=$("$0" --standalone auth list --format json </dev/null 2>/dev/null) && ! printf '%s' "$out" | grep -q ` + copilotCredID + `; then rm -f ` + m + `; else ` + warn("cleanup") + `; fi`
@@ -210,8 +210,8 @@ func copilotWrap(argv []string, seed bool, login string) []string {
 	return append([]string{"/bin/sh", "-c", step + `; exec "$0" "$@"`}, argv...)
 }
 
-// shellQuote quotes s for sh.
-func shellQuote(s string) string {
+// ShellQuote quotes s for sh.
+func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 

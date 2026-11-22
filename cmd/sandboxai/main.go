@@ -449,7 +449,55 @@ func cmdRun(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
+	// Without a terminal on stdin Claude runs as -p: no session to resume.
+	if agent == "claude" && platform.IsTerminal(os.Stdin) {
+		home, _ := os.UserHomeDir()
+		saved := func(id string) bool { return policy.ClaudeSessionSaved(home, id) }
+		if hint := claudeResumeHint(runFlags(args, fs.Args()), policy.ClaudeResume(argv), saved, code); hint != "" {
+			fmt.Fprintln(os.Stderr, hint)
+		}
+	}
 	return code
+}
+
+// runFlags are the sandboxai flags of `run` (args before the command).
+func runFlags(args, cmd []string) []string {
+	flags := args[:len(args)-len(cmd)]
+	if len(flags) > 0 && flags[len(flags)-1] == "--" {
+		flags = flags[:len(flags)-1]
+	}
+	return flags
+}
+
+// claudeResumeHint follows Claude's own exit line, "claude --resume ID",
+// which would start Claude outside the sandbox (F53), with the command that
+// resumes inside, with this run's flags. An exact ID only once Claude saved
+// it (quitting before the first message saves nothing); --continue only
+// after a clean exit (a failed --continue found no session).
+func claudeResumeHint(flags []string, s policy.ClaudeSession, saved func(string) bool, code int) string {
+	var resume string
+	switch {
+	case s.ID != "" && saved(s.ID):
+		resume = "--resume " + s.ID
+	case s.Continue && code == 0:
+		resume = "--continue"
+	default:
+		return ""
+	}
+	words := []string{"sandboxai", "run"}
+	for _, f := range flags {
+		words = append(words, shellWord(f))
+	}
+	return fmt.Sprintf("sandboxai: resume in the sandbox: %s claude %s\n"+
+		"           (not `claude --resume` above: it runs without the sandbox)", strings.Join(words, " "), resume)
+}
+
+// shellWord quotes s for a POSIX shell when it needs it.
+func shellWord(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_=.,/:@+") == "" {
+		return s
+	}
+	return policy.ShellQuote(s)
 }
 
 // runSignals tracks the signal that stopped a run.

@@ -7,6 +7,11 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - Any host you allow can be used to send data out (no TLS inspection by design).
   On an allowed host, any port is reachable.
 - The agent can spend your API key or subscription through its route.
+- The project folder is writable, so anything from it you run on the host
+  (`npm …`, `make`, tests, git hooks that call project scripts, husky's
+  `core.hooksPath`) runs code the agent may have changed, outside the sandbox.
+  `.git/hooks` and `.git/config` themselves are protected. Review the diff
+  first, or run it inside the sandbox (gaps G2).
 - With local ports allowed, the agent can reach every service listening on your
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.
@@ -47,6 +52,7 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 
 | Issue | Possible solution |
 |---|---|
+| Claude Code's own exit line `claude --resume ID` would start Claude outside the sandbox; sandboxai can't hide it | Use the line sandboxai prints after it: `sandboxai run claude --resume ID` ([usage.md](usage.md#resuming-a-session)) |
 | Agent settings files can't be changed inside (e.g. Claude Code's `/model`, `/permissions` or memory edits last only for the session; Claude Code shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
 | A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
