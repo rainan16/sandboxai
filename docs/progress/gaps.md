@@ -86,6 +86,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | F43 | Low | Host `CLAUDE_CONFIG_DIR` is ignored: the sandbox reads `~/.claude/settings.json` while host changes go elsewhere | Use the host's `CLAUDE_CONFIG_DIR` when set, or `doctor` warns | `/code-review` 2026-11-18 |
 | F44 | Low | Only Claude is told its settings are read-only; OpenCode config changes end in a bare EPERM | Per-preset settings sentence via the agent hook | `/code-review` 2026-11-18 |
 | F49 | Low | Host `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` (gateway users) are ignored by the claude preset: the run goes to api.anthropic.com; banner and `doctor` only print a note | Route to the host's base URL with its token, if asked | F47 review 2026-11-21 |
+| F54 | High | OpenCode 2.3.0 `--standalone` starts a local server (`serve --stdio --port 0`); the bind is refused without local ports, so every `run opencode` fails ("Standalone server exited before reporting readiness"), Copilot setup warns too. Local ports on: starts | Find a mode without the server, or ask srt for loopback-only bind (G18); until then doctor/docs name the cause | real run 2026-11-22 |
 
 ## Closed
 One line each; details in git history (date) and the ADRs.
