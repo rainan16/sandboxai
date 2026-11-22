@@ -64,6 +64,9 @@ type Server struct {
 	token string
 	// workdir holds the repo whose objects prove a push is a fast-forward.
 	workdir string
+	// routeRT carries route requests upstream; nil is http.DefaultTransport.
+	// Tests point it at their TLS server.
+	routeRT http.RoundTripper
 }
 
 type route struct {
@@ -211,9 +214,56 @@ func (s *Server) proxyRoute(w http.ResponseWriter, r *http.Request, rt route, pa
 				}
 			}
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			if loc := resp.Header.Get("Location"); loc != "" {
+				resp.Header.Set("Location", routeLocation(loc, resp.Request.URL, rt.upstream, r.Host))
+			}
+			return nil
+		},
+		Transport:     s.routeRT,
 		FlushInterval: -1, // stream SSE responses immediately
 	}
 	rp.ServeHTTP(w, r)
+}
+
+// routeLocation keeps a redirect to the route's own upstream on the route:
+// GitLab answers a repo URL without ".git" with a 301 to
+// https://gitlab.com/…/repo.git/…, which git would follow straight to the
+// host, past the route's filter and without the credential. A relative
+// Location is resolved against the upstream request URL req first. Other
+// hosts stay as they are (the allow list decides there); an upstream path
+// outside the route's base becomes absolute, since the route cannot reach it.
+func routeLocation(loc string, req, up *url.URL, routeHost string) string {
+	ref, err := url.Parse(loc)
+	if err != nil {
+		return loc
+	}
+	u := req.ResolveReference(ref)
+	if !strings.EqualFold(u.Scheme, up.Scheme) || !strings.EqualFold(originHost(u), originHost(up)) {
+		return loc
+	}
+	// Escaped paths: decoding would turn a %2F into a path separator.
+	base, path := strings.TrimSuffix(up.EscapedPath(), "/"), u.EscapedPath()
+	rest, ok := strings.CutPrefix(path, base+"/")
+	switch {
+	case path == base:
+		rest = ""
+	case !ok:
+		return u.String()
+	}
+	out := "http://" + routeHost + "/" + rest
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
+}
+
+// originHost is u's host without the scheme's default port.
+func originHost(u *url.URL) string {
+	if p := u.Port(); (p == "443" && strings.EqualFold(u.Scheme, "https")) || (p == "80" && strings.EqualFold(u.Scheme, "http")) {
+		return u.Hostname()
+	}
+	return u.Host
 }
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {

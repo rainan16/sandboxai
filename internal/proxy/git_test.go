@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,9 +40,6 @@ func gitProxy(t *testing.T, allow ...string) (*Server, *[]string) {
 		io.WriteString(w, "ok")
 	}))
 	t.Cleanup(up.Close)
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = old })
 
 	pol := policy.Default(t.TempDir())
 	pol.Network.AllowDomains = allow
@@ -54,6 +52,7 @@ func gitProxy(t *testing.T, allow ...string) (*Server, *[]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.routeRT = up.Client().Transport
 	return srv, &got
 }
 
@@ -214,9 +213,6 @@ func TestGitRouteRealGit(t *testing.T) {
 		backend.ServeHTTP(w, r)
 	}))
 	defer up.Close()
-	old := http.DefaultTransport
-	http.DefaultTransport = up.Client().Transport
-	defer func() { http.DefaultTransport = old }()
 
 	repo := filepath.Join(work, "proj")
 	pol := policy.Default(repo)
@@ -229,6 +225,7 @@ func TestGitRouteRealGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	srv.routeRT = up.Client().Transport
 	px := httptest.NewServer(srv)
 	defer px.Close()
 	proxyEnv := append(policy.GitInsteadOf(pol.Network.Routes), "http_proxy="+px.URL)
@@ -305,5 +302,66 @@ func TestGitRouteRealGit(t *testing.T) {
 	}
 	if got, want := must(bare, "rev-parse", "main"), must(shallow, "rev-parse", "HEAD"); got != want {
 		t.Fatalf("server main %s, want %s", got, want)
+	}
+}
+
+// GitLab redirects a repo URL without ".git" to an absolute URL on its own
+// host; the redirect must stay on the route (filter and credential).
+func TestRouteRedirectStaysOnRoute(t *testing.T) {
+	up, _ := url.Parse("https://gitlab.com")
+	upReq, _ := url.Parse("https://gitlab.com/g/r/info/refs?service=git-upload-pack")
+	sub, _ := url.Parse("https://example.com/api")
+	subReq, _ := url.Parse("https://example.com/api/v1/messages")
+	rh := RouteHost("git-gitlab-com")
+	for _, c := range []struct {
+		loc     string
+		req, up *url.URL
+		want    string
+	}{
+		{"https://gitlab.com/g/sub/r.git/info/refs?service=git-upload-pack", upReq, up, "http://" + rh + "/g/sub/r.git/info/refs?service=git-upload-pack"},
+		{"https://GitLab.com/g/r.git/info/refs", upReq, up, "http://" + rh + "/g/r.git/info/refs"},
+		{"https://evil.com/g/r.git/info/refs", upReq, up, "https://evil.com/g/r.git/info/refs"},
+		{"//evil.com/x", upReq, up, "//evil.com/x"},
+		{"https://gitlab.com:443/g/r.git/info/refs", upReq, up, "http://" + rh + "/g/r.git/info/refs"},
+		{"https://gitlab.com:8443/g/r.git/info/refs", upReq, up, "https://gitlab.com:8443/g/r.git/info/refs"},
+		{"https://gitlab.com/g%2Fx/r%20s.git/info/refs", upReq, up, "http://" + rh + "/g%2Fx/r%20s.git/info/refs"},
+		{"http://gitlab.com/g/r", upReq, up, "http://gitlab.com/g/r"},
+		{"https://gitlab.com", upReq, up, "http://" + rh + "/"},
+		{"/g/r.git/info/refs", upReq, up, "http://" + rh + "/g/r.git/info/refs"},
+		{"refs?x=1", upReq, up, "http://" + rh + "/g/r/info/refs?x=1"},
+		// Upstream with a base path (no git route has one).
+		{"https://example.com/api/v1/x", subReq, sub, "http://" + rh + "/v1/x"},
+		{"https://example.com/api", subReq, sub, "http://" + rh + "/"},
+		{"/api/v1/x", subReq, sub, "http://" + rh + "/v1/x"},
+		{"/v1/x", subReq, sub, "https://example.com/v1/x"},
+		{"https://example.com/apix", subReq, sub, "https://example.com/apix"},
+		{"https://example.com/other", subReq, sub, "https://example.com/other"},
+	} {
+		if got := routeLocation(c.loc, c.req, c.up, rh); got != c.want {
+			t.Errorf("routeLocation(%q) = %q, want %q", c.loc, got, c.want)
+		}
+	}
+}
+
+func TestGitRouteRedirectThroughProxy(t *testing.T) {
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://"+r.Host+"/me/proj.git/info/refs?service=git-upload-pack", http.StatusMovedPermanently)
+	}))
+	t.Cleanup(up.Close)
+	pol := policy.Default(t.TempDir())
+	pol.Network.GitRepos = []string{"github.com/me/proj"}
+	pol.AddGitRoutes()
+	pol.Network.Routes[0].Upstream = up.URL
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: r.Prefix + "dXNlcjpwYXNz"}, nil
+	}, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.routeRT = up.Client().Transport
+	w := gitReq(srv, "GET", "/me/proj/info/refs?service=git-upload-pack", "")
+	want := "http://" + RouteHost("git-github-com") + "/me/proj.git/info/refs?service=git-upload-pack"
+	if w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != want {
+		t.Fatalf("got %d Location %q, want 301 %q", w.Code, w.Header().Get("Location"), want)
 	}
 }
