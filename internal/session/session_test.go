@@ -5,13 +5,13 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/rainan16/sandboxai/internal/policy"
-	"github.com/rainan16/sandboxai/internal/proxy"
 )
 
 func envMap(env []string) map[string]string {
@@ -43,10 +43,10 @@ func TestStartEnvHasNoSecret(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["ANTHROPIC_API_KEY"] != proxy.Placeholder {
+	if env["ANTHROPIC_API_KEY"] != policy.Placeholder {
 		t.Errorf("ANTHROPIC_API_KEY = %q, want placeholder", env["ANTHROPIC_API_KEY"])
 	}
-	if want := "http://" + proxy.RouteHost("anthropic"); !strings.HasPrefix(env["ANTHROPIC_BASE_URL"], want) {
+	if want := "http://" + policy.RouteHost("anthropic"); !strings.HasPrefix(env["ANTHROPIC_BASE_URL"], want) {
 		t.Errorf("ANTHROPIC_BASE_URL = %q, want prefix %q", env["ANTHROPIC_BASE_URL"], want)
 	}
 	if _, ok := env["HTTPS_PROXY"]; ok {
@@ -55,14 +55,16 @@ func TestStartEnvHasNoSecret(t *testing.T) {
 	if env["FIXED"] != "1" {
 		t.Errorf("SetEnv lost: %v", s.Env)
 	}
-	if !strings.HasPrefix(s.ProxyTCP, "127.0.0.1:") {
-		t.Errorf("ProxyTCP = %q, want loopback", s.ProxyTCP)
+	u, err := url.Parse(s.ProxyURL)
+	if err != nil || u.Scheme != "http" || !strings.HasPrefix(u.Host, "127.0.0.1:") {
+		t.Fatalf("ProxyURL = %q (%v), want http on loopback", s.ProxyURL, err)
 	}
-	if s.ProxyToken == "" {
-		t.Error("no proxy token: any local process could use the proxy")
+	token, _ := u.User.Password()
+	if token == "" {
+		t.Fatal("no proxy token: any local process could use the proxy")
 	}
 	for _, kv := range s.Env {
-		if strings.Contains(kv, s.ProxyToken) {
+		if strings.Contains(kv, token) {
 			t.Fatalf("proxy token in sandbox env: %s", kv)
 		}
 	}
@@ -93,7 +95,7 @@ func TestStartWithoutNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	if s.ProxyTCP != "" || len(s.Env) != 0 {
+	if s.ProxyURL != "" || len(s.Env) != 0 {
 		t.Fatalf("network not closed: %+v", s)
 	}
 }
@@ -136,7 +138,7 @@ func TestClaudeSetupToken(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != policy.Placeholder {
 		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
 	}
 	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {

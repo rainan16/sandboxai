@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/rainan16/sandboxai/internal/platform"
 )
@@ -114,7 +115,22 @@ type Route struct {
 }
 
 // RouteDomain is the fake domain for routes: http://<Name>.sandboxai.internal.
+// Requests reach our proxy through srt's proxy (ours is its parentProxy). It
+// never resolves; only our proxy answers for it.
 const RouteDomain = ".sandboxai.internal"
+
+// RouteHost returns the fake host name of a route.
+func RouteHost(name string) string { return name + RouteDomain }
+
+// RouteName is the reverse of RouteHost: the route name in host (any case),
+// and whether host is a route host at all.
+func RouteName(host string) (string, bool) {
+	return strings.CutSuffix(strings.ToLower(host), RouteDomain)
+}
+
+// Placeholder stands in for every real key inside the sandbox; our proxy
+// adds the real one on the route.
+const Placeholder = "sandboxai-injected-by-proxy"
 
 // Presets cover the common model APIs so `--secret anthropic` just works.
 var Presets = map[string]Route{

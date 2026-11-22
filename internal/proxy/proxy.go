@@ -38,18 +38,6 @@ import (
 	"github.com/rainan16/sandboxai/internal/policy"
 )
 
-const Placeholder = "sandboxai-injected-by-proxy"
-
-// User is the user name that goes with the token in the proxy URL.
-const User = "sandboxai"
-
-// RouteDomain is the fake domain for routes. Requests reach us through srt's
-// proxy (we are its parentProxy). It never resolves; only this proxy answers for it.
-const RouteDomain = policy.RouteDomain
-
-// RouteHost returns the fake host name of a route.
-func RouteHost(name string) string { return name + RouteDomain }
-
 type Server struct {
 	allow  []string
 	routes map[string]route
@@ -115,6 +103,13 @@ func New(pol policy.Policy, headers func(policy.Route) (map[string]string, error
 // URL only and must never reach the sandbox.
 func (s *Server) Token() string { return s.token }
 
+// user is the user name that goes with the token in the proxy URL.
+const user = "sandboxai"
+
+// URL is the proxy's URL with this run's credentials, for srt's parentProxy
+// setting (srt sends them as Proxy-Authorization). addr is the listener's.
+func (s *Server) URL(addr string) string { return "http://" + user + ":" + s.token + "@" + addr }
+
 // Serve accepts connections on l until ctx is done. Every request must carry
 // the token.
 func (s *Server) Serve(ctx context.Context, l net.Listener) {
@@ -127,7 +122,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) {
 // the host's localhost, where other local processes (a sandbox with local
 // ports allowed) can connect too.
 func (s *Server) authed(w http.ResponseWriter, r *http.Request) {
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(User+":"+s.token))
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+s.token))
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(want)) != 1 {
 		s.log.Printf("DENY %s (no proxy token: not from this run's sandbox)", r.Host)
 		w.Header().Set("Proxy-Authenticate", `Basic realm="sandboxai"`)
@@ -268,7 +263,7 @@ func originHost(u *url.URL) string {
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 	host, port, err := net.SplitHostPort(r.Host)
-	if name, ok := strings.CutSuffix(strings.ToLower(host), RouteDomain); ok && err == nil {
+	if name, ok := policy.RouteName(host); ok && err == nil {
 		// A route is not a host: it only answers plain requests, so a tunnel
 		// (e.g. OpenAI's Responses WebSocket over ws://) cannot work.
 		// Clients fall back to plain requests; no policy block, no DENY.
@@ -308,7 +303,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
-	if name, ok := strings.CutSuffix(strings.ToLower(r.URL.Hostname()), RouteDomain); ok {
+	if name, ok := policy.RouteName(r.URL.Hostname()); ok {
 		s.serveRoute(w, r, name, strings.TrimPrefix(r.URL.Path, "/"))
 		return
 	}

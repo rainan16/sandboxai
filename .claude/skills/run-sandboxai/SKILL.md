@@ -114,7 +114,7 @@ HOME=/tmp/sbx-home $SB allow net example.org                         # test `all
 
 ## Direct invocation (internals)
 
-Most commits touch `cmd/sandboxai/main.go`, `internal/policy`, `internal/backend`.
+Most commits touch `cmd/sandboxai/` (`main.go` run, `allow.go`, `doctor.go`), `internal/policy`, `internal/backend`.
 
 ```bash
 go test ./internal/policy -run SandboxNote -v

@@ -65,8 +65,8 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.routeRT = up.Client().Transport
-	req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
-	req.Header.Set("x-api-key", Placeholder)
+	req := httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
+	req.Header.Set("x-api-key", policy.Placeholder)
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if gotKey != "sk-real" || gotPath != "/v1/messages" {
@@ -75,7 +75,7 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 
 	// An unknown route host is refused, not forwarded.
 	w = httptest.NewRecorder()
-	srv.ServeHTTP(w, httptest.NewRequest("GET", "http://"+RouteHost("nope")+"/", nil))
+	srv.ServeHTTP(w, httptest.NewRequest("GET", "http://"+policy.RouteHost("nope")+"/", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unknown route host: status %d, want 404", w.Code)
 	}
@@ -102,8 +102,8 @@ func TestRouteOAuthHeaderAndRefresh(t *testing.T) {
 	}
 	srv.routeRT = up.Client().Transport
 	do := func(beta string) {
-		req := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
-		req.Header.Set("Authorization", "Bearer "+Placeholder)
+		req := httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+policy.Placeholder)
 		if beta != "" {
 			req.Header.Set("anthropic-beta", beta)
 		}
@@ -142,7 +142,7 @@ func TestRouteCredentialGone(t *testing.T) {
 	gone = errors.New("the Claude Code login on the host has expired")
 	do := func(route string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+RouteHost(route)+"/v1/messages", strings.NewReader("{}")))
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+policy.RouteHost(route)+"/v1/messages", strings.NewReader("{}")))
 		return w
 	}
 	w := do("anthropic")
@@ -206,7 +206,7 @@ func TestMCPRouteInjectsHeaders(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.routeRT = up.Client().Transport
-	req := httptest.NewRequest("POST", "http://"+RouteHost("mcp-1")+"/mcp", strings.NewReader("{}"))
+	req := httptest.NewRequest("POST", "http://"+policy.RouteHost("mcp-1")+"/mcp", strings.NewReader("{}"))
 	req.Header.Set("Authorization", "Bearer from-agent")
 	req.Header.Set("X-Team", "agent")
 	srv.ServeHTTP(httptest.NewRecorder(), req)
@@ -239,7 +239,7 @@ func TestServeRequiresToken(t *testing.T) {
 	get := func(userinfo string) int {
 		u, _ := url.Parse("http://" + userinfo + l.Addr().String())
 		c := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
-		resp, err := c.Get("http://" + RouteHost("nope") + "/")
+		resp, err := c.Get("http://" + policy.RouteHost("nope") + "/")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,9 +248,9 @@ func TestServeRequiresToken(t *testing.T) {
 	}
 	for userinfo, want := range map[string]int{
 		"":                             http.StatusProxyAuthRequired,
-		User + ":wrong@":               http.StatusProxyAuthRequired,
+		user + ":wrong@":               http.StatusProxyAuthRequired,
 		"other:" + srv.Token() + "@":   http.StatusProxyAuthRequired,
-		User + ":" + srv.Token() + "@": http.StatusNotFound,
+		user + ":" + srv.Token() + "@": http.StatusNotFound,
 	} {
 		if got := get(userinfo); got != want {
 			t.Errorf("proxy user %q: status %d, want %d", strings.ReplaceAll(userinfo, srv.Token(), "<token>"), got, want)
@@ -339,7 +339,7 @@ func TestStrictRoute(t *testing.T) {
 	}
 	post := func(srv *Server, route, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+RouteHost(route)+"/v1/messages", strings.NewReader(body)))
+		srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+policy.RouteHost(route)+"/v1/messages", strings.NewReader(body)))
 		return w
 	}
 	search := `{"tools":[{"type":"web_search_20250305","name":"web_search"}]}`
@@ -359,7 +359,7 @@ func TestStrictRoute(t *testing.T) {
 	if w := post(newSrv(true), "mcp-x", search); w.Code != http.StatusOK {
 		t.Errorf("strict MCP route: %d", w.Code)
 	}
-	r := httptest.NewRequest("POST", "http://"+RouteHost("anthropic")+"/v1/messages", strings.NewReader("x"))
+	r := httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("x"))
 	r.Header.Set("Content-Encoding", "gzip")
 	w = httptest.NewRecorder()
 	newSrv(true).ServeHTTP(w, r)
@@ -381,8 +381,8 @@ func TestConnectRouteRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodConnect, "http://"+RouteHost("openai")+":80", nil)
-	req.Host = RouteHost("openai") + ":80"
+	req := httptest.NewRequest(http.MethodConnect, "http://"+policy.RouteHost("openai")+":80", nil)
+	req.Host = policy.RouteHost("openai") + ":80"
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
@@ -408,7 +408,7 @@ func TestRouteUpgradeRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	called = false
-	req := httptest.NewRequest(http.MethodGet, "http://"+RouteHost("openai")+"/v1/responses", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://"+policy.RouteHost("openai")+"/v1/responses", nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	rec := httptest.NewRecorder()
@@ -443,7 +443,7 @@ func TestModelRouteRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv.routeRT = up.Client().Transport
-	rh := "http://" + RouteHost("anthropic")
+	rh := "http://" + policy.RouteHost("anthropic")
 	for path, want := range map[string]string{
 		"/v1/old": rh + "/v1/new?x=1",
 		"/v1/rel": rh + "/v1/new",

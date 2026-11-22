@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/rainan16/sandboxai/internal/policy"
-	"github.com/rainan16/sandboxai/internal/proxy"
 )
 
 // fakeSetupToken has the shape of a real one (prefix + 95 characters).
@@ -123,7 +122,7 @@ func TestStartWithSavedToken(t *testing.T) {
 		}
 	}
 	env := envMap(s.Env)
-	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != policy.Placeholder {
 		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
 	}
 	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {
@@ -164,7 +163,7 @@ func TestStartChecksClaudeLogin(t *testing.T) {
 	}
 	// The login shows as a subscription inside (F52), never as API billing.
 	env := envMap(s.Env)
-	if env["CLAUDE_CODE_OAUTH_TOKEN"] != proxy.Placeholder {
+	if env["CLAUDE_CODE_OAUTH_TOKEN"] != policy.Placeholder {
 		t.Errorf("CLAUDE_CODE_OAUTH_TOKEN = %q, want placeholder", env["CLAUDE_CODE_OAUTH_TOKEN"])
 	}
 	if v, ok := env["ANTHROPIC_AUTH_TOKEN"]; ok {

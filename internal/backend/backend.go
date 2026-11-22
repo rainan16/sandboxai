@@ -33,11 +33,10 @@ type Backend interface {
 type Session struct {
 	Policy policy.Policy
 	Argv   []string
-	// ProxyTCP is the host loopback address of our proxy (srt's parentProxy).
-	ProxyTCP string
-	// ProxyToken is our proxy's per-run password. It goes into srt's settings
-	// file only, never into the sandbox.
-	ProxyToken string
+	// ProxyURL is our proxy's loopback URL with the per-run credentials
+	// (srt's parentProxy), empty without a proxy. It goes into srt's
+	// settings file only, never into the sandbox.
+	ProxyURL string
 	// Env is added to the filtered environment: API base URLs and placeholder
 	// keys. Never contains real secrets.
 	Env []string

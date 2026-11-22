@@ -16,7 +16,8 @@ func TestSrtSettings(t *testing.T) {
 	if err := pol.AddRoute("anthropic"); err != nil {
 		t.Fatal(err)
 	}
-	set := (srt{}).settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234"}, "", "/private/settings")
+	const proxyURL = "http://sandboxai:tok@127.0.0.1:1234"
+	set := (srt{}).settings(&Session{Policy: pol, ProxyURL: proxyURL}, "", "/private/settings")
 
 	if !slices.Equal(set.Filesystem.AllowWrite, []string{"/work", "/extra"}) {
 		t.Fatalf("allowWrite %v", set.Filesystem.AllowWrite)
@@ -36,12 +37,8 @@ func TestSrtSettings(t *testing.T) {
 	if !slices.Equal(set.Network.AllowedDomains, []string{"example.com", "anthropic.sandboxai.internal"}) {
 		t.Fatalf("allowedDomains %v", set.Network.AllowedDomains)
 	}
-	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTPS != "http://127.0.0.1:1234" {
-		t.Fatalf("parentProxy %+v", set.Network.ParentProxy)
-	}
-	set = (srt{}).settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "tok"}, "")
-	if want := "http://sandboxai:tok@127.0.0.1:1234"; set.Network.ParentProxy.HTTP != want || set.Network.ParentProxy.HTTPS != want {
-		t.Fatalf("parentProxy %+v, want token in both URLs", set.Network.ParentProxy)
+	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTP != proxyURL || set.Network.ParentProxy.HTTPS != proxyURL {
+		t.Fatalf("parentProxy %+v, want the URL with token in both", set.Network.ParentProxy)
 	}
 
 	// No network granted: no parent proxy, empty allow list (srt denies all).
@@ -77,7 +74,7 @@ func TestSrtSettings(t *testing.T) {
 // the run's real proxy token.
 func TestSrtSettingsExport(t *testing.T) {
 	pol := policy.Default("/work")
-	js, err := (srt{}).Settings(&Session{Policy: pol, ProxyTCP: "127.0.0.1:1234", ProxyToken: "real-token"})
+	js, err := (srt{}).Settings(&Session{Policy: pol, ProxyURL: "http://sandboxai:real-token@127.0.0.1:1234"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +83,7 @@ func TestSrtSettingsExport(t *testing.T) {
 		t.Fatalf("not JSON: %v\n%s", err, js)
 	}
 	out := string(js)
-	if strings.Contains(out, "real-token") || !strings.Contains(out, "<per-run token>") || !strings.Contains(out, "<per-run runtime dir>") {
+	if strings.Contains(out, "real-token") || !strings.Contains(out, `"http://sandboxai:<per-run token>@127.0.0.1:1234"`) || !strings.Contains(out, "<per-run runtime dir>") {
 		t.Fatalf("placeholders: %s", js)
 	}
 }
@@ -136,5 +133,20 @@ func TestSrtSettingsSeccompHelper(t *testing.T) {
 	set := (srt{linux: true, seccompHelper: "/srt/vendor/seccomp/x64/apply-seccomp"}).settings(&Session{Policy: pol}, "")
 	if set.Seccomp == nil || set.Seccomp.ApplyPath != "/srt/vendor/seccomp/x64/apply-seccomp" {
 		t.Fatalf("seccomp %+v", set.Seccomp)
+	}
+}
+
+// The proxy URL's token is masked readably; a URL without one is kept.
+func TestMaskPassword(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://sandboxai:s3cr%2Ft@127.0.0.1:1": "http://sandboxai:<per-run token>@127.0.0.1:1",
+		"http://127.0.0.1:1":                    "http://127.0.0.1:1",
+	} {
+		if got, err := maskPassword(in); err != nil || got != want || strings.Contains(got, "s3cr") {
+			t.Errorf("maskPassword(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := maskPassword("http://[bad"); err == nil {
+		t.Error("bad URL accepted")
 	}
 }

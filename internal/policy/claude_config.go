@@ -201,7 +201,7 @@ func mcpRoute(scope, name string, raw json.RawMessage) (Route, json.RawMessage, 
 		return Route{}, nil, false
 	}
 	delete(entry, "headers")
-	in := url.URL{Scheme: "http", Host: r.Name + RouteDomain, Path: u.Path, RawPath: u.RawPath, RawQuery: u.RawQuery}
+	in := url.URL{Scheme: "http", Host: RouteHost(r.Name), Path: u.Path, RawPath: u.RawPath, RawQuery: u.RawQuery}
 	entry["url"], _ = json.Marshal(in.String())
 	b, err := json.Marshal(entry)
 	return r, b, err == nil
