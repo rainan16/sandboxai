@@ -143,3 +143,44 @@ func TestAllowAllOrNothing(t *testing.T) {
 		t.Errorf("after rm: %v, %v", err, cfg.AllowNet)
 	}
 }
+
+// rm removes a saved entry that is not in normalized form (hand-edited or an
+// older release), typed as Config.Validate's hint names it or normalized.
+func TestAllowRmUnnormalized(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = devNull, devNull
+	defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
+
+	path, _ := policy.ConfigPath()
+	dir := filepath.Join(t.TempDir(), "proj")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"rm", "git", "GitHub.com/o"},          // as the hint names it
+		{"rm", "git", "https://github.com/o/"}, // any form that normalizes the same
+		{"rm", "write", dir + "/"},
+		{"rm", "write", dir},
+	} {
+		saved := `{"allow_git":["GitHub.com/o"],"allow_write":["` + dir + `/"]}`
+		if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code := cmdAllow(args); code != 0 {
+			t.Errorf("allow %v: exit code %d", args, code)
+		}
+		cfg, err := policy.ReadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := cfg.List(args[1]); len(*l) != 0 {
+			t.Errorf("allow %v: left %v", args, *l)
+		}
+	}
+}

@@ -90,16 +90,26 @@ func cmdAllow(args []string) int {
 	}
 	// Normalize and validate every value before changing anything: one bad
 	// value (or, for rm, one entry that is not saved) changes nothing.
-	var norm []string
-	for _, v := range values {
+	normalize := func(v string) string {
 		switch kind {
 		case "read", "write":
-			v = absPath(v)
+			return absPath(v)
 		case "git":
-			v = policy.NormalizeGitRepo(v)
+			return policy.NormalizeGitRepo(v)
 		case "net":
-			v = strings.ToLower(v) // domains are case-insensitive
+			return strings.ToLower(v) // domains are case-insensitive
 		}
+		return v
+	}
+	// rm matches a saved entry also in its normalized form: an entry saved
+	// by hand or an older release ("GitHub.com/o", "/a/b/") stays removable
+	// with the value Config.Validate's hint names.
+	saved := func(v string) func(string) bool {
+		return func(x string) bool { return x == v || normalize(x) == v }
+	}
+	var norm []string
+	for _, v := range values {
+		v = normalize(v)
 		if !remove {
 			if err := validateAllow(kind, v); err != nil {
 				return fail(err)
@@ -112,7 +122,7 @@ func cmdAllow(args []string) int {
 	if remove {
 		missing := false
 		for _, v := range norm {
-			if !slices.Contains(*list, v) {
+			if !slices.ContainsFunc(*list, saved(v)) {
 				fmt.Fprintf(os.Stderr, "not saved: %s %s\n", kind, v)
 				missing = true
 			}
@@ -126,9 +136,15 @@ func cmdAllow(args []string) int {
 	for _, v := range norm {
 		switch {
 		case remove:
-			*list = slices.DeleteFunc(*list, func(x string) bool { return x == v })
-			report = append(report, "removed "+kind+" "+v)
-			changed = true
+			// Report each saved entry as written; a repeated value in
+			// another form has nothing left to remove.
+			for _, x := range *list {
+				if saved(v)(x) {
+					report = append(report, "removed "+kind+" "+x)
+					changed = true
+				}
+			}
+			*list = slices.DeleteFunc(*list, saved(v))
 		case slices.Contains(*list, v):
 			report = append(report, "already saved: "+kind+" "+v)
 		default:

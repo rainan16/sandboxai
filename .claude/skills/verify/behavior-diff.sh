@@ -23,12 +23,16 @@ proj="$work/proj"
 mkdir -p "$proj/sub" "$work/home/repo/.git" "$work/home/repo/sub" "$work/linked/skills" "$work/linked/.claude"
 ln -s ../skills "$work/linked/.claude/skills"
 cp -R "$work/home" "$work/home.clean" # each binary starts from this scratch HOME
+# A config saved by hand (or an older release), not in normalized form.
+mkdir -p "$work/hand.clean/.config/sandboxai"
+echo '{"allow_git":["GitHub.com/o"]}' >"$work/hand.clean/.config/sandboxai/config.json"
 real_home=$HOME
 
 # Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
 # (cwd = real HOME), scratch (HOME = empty scratch dir, cwd = project), subrepo
 # (HOME = scratch dir, cwd = subfolder of a git repo in it, F50), linked
-# (HOME = scratch dir, cwd = project with .claude/skills -> ../skills, G27). Real
+# (HOME = scratch dir, cwd = project with .claude/skills -> ../skills, G27),
+# hand (HOME = scratch dir with a hand-written config, cwd = project). Real
 # HOME on purpose for most: presets need it, and both binaries see the same
 # saved allowances.
 cases=(
@@ -76,6 +80,7 @@ cases=(
   # Write the scratch config (older binaries); last, so other cases see none.
   "scratch-allow-partly-invalid|scratch|allow net ok.example.com *.*.example.com"
   "scratch-allow-rm-unknown|scratch|allow rm net nope.example.com"
+  "hand-allow-rm-unnormalized|hand|allow rm git GitHub.com/o"
 )
 
 # Per-run values that legitimately differ between runs.
@@ -90,6 +95,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
   local out="$work/out/$1" c name where args dir home
   mkdir -p "$out"
   rm -rf "$work/home" && cp -R "$work/home.clean" "$work/home"
+  rm -rf "$work/hand" && cp -R "$work/hand.clean" "$work/hand"
   for c in "${cases[@]}"; do
     IFS='|' read -r name where args <<<"$c"
     dir=$proj home=$real_home
@@ -98,6 +104,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
       scratch) home=$work/home ;;
       subrepo) home=$work/home dir=$work/home/repo/sub ;;
       linked) home=$work/home dir=$work/linked ;;
+      hand) home=$work/hand ;;
     esac
     {
       echo "=== $name ($where): sandboxai $args"
