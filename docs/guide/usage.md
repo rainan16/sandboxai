@@ -190,6 +190,20 @@ sees them; local servers with `env` stay on the host. Folder trust is kept apart
 in both directions; delete `~/.claude/.claude.json` to start again from the
 host copy.
 
+### Developing skills
+
+Project `.claude/skills`, `hooks` and settings are read-only inside, because your
+agent also loads them outside the sandbox. To let the agent work on skills, keep
+them in an ordinary folder (e.g. `skills/`) and copy a reviewed version on the
+host:
+
+```bash
+cp -R skills/. .claude/skills/
+```
+
+Don't link `.claude/skills` to `skills/`: the agent could then plant a skill
+your agent runs outside the sandbox. sandboxai warns about such links (gaps G27).
+
 ## OpenCode
 
 `sandboxai run opencode` (OpenCode 2) routes the `anthropic` and `openai`

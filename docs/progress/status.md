@@ -20,7 +20,7 @@ Last updated: 2026-11-22. Snapshot only: open items in `gaps.md`, reasons in `..
 - **Shells** (`run bash|zsh`): own rc/history, private `TMPDIR` and `XDG_RUNTIME_DIR`.
 - **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused; real pushes verified on GitHub and GitLab (ADR 0018). A push runs that repo's CI: warning, docs say keep CI secrets protected (F51 won't fix).
 - **doctor:** checklist per requirement, Claude version/auth/expiry, unknown model IDs, settings-secret warnings, strict mode; inside a sandbox it only says it checks the host.
-- **Output:** warnings in `run` and `doctor` bold yellow, `doctor` failures and escape-test FAILs bold red (terminal only, off with `NO_COLOR` and on Windows). A run started below a hidden git repo root warns with the `cd` fix (F50).
+- **Output:** warnings in `run` and `doctor` bold yellow, `doctor` failures and escape-test FAILs bold red (terminal only, off with `NO_COLOR` and on Windows). A run started below a hidden git repo root warns with the `cd` fix (F50); agent config reached through a symlink the agent can write (project or `~/.claude`) warns in run and `doctor` (G27).
 - **Releases:** `make release` on a Mac → `release.yml` (darwin + linux tarballs, checksums, pre-release on `-`); pre-releases only (current version: README badge); unsigned. Repo private on github.com/rainan16/sandboxai.
 - **User's real config:** strict mode off (sandboxed Claude can use web search).
 

@@ -19,6 +19,11 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
   namespaces; the exposure is other programs on the host. No narrower
   AppArmor policy works: bubblewrap sets no_new_privs, so no profile can give
   srt's seccomp helper the capabilities it needs (ADR 0015).
+- Agent config you reach through a symlink (e.g. `.claude/skills -> ../skills`
+  in the project, or `~/.claude/skills` linked elsewhere) is not protected when
+  the agent can write the link's target: your agent loads it on its next start
+  outside the sandbox. sandboxai and `doctor` warn; copy the folder instead of
+  linking it (gaps G27).
 - On Linux, strict mode cannot switch off the sandbox's own private localhost
   (nothing outside can reach it); host localhost stays unreachable either way.
 - Without strict mode, the model API's own web search reaches any public site
