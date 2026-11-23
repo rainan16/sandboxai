@@ -50,7 +50,7 @@ func (s *Server) serveGit(w http.ResponseWriter, r *http.Request, name, path str
 		switch {
 		case push:
 			deny("git push to " + spec + " is not allowed; the user can allow it on the host with `sandboxai allow git " + spec + "`")
-		case !s.allowed(rt.gitHost):
+		case !s.allowed(rt.gitHost, "443"):
 			deny(spec + " is not an allowed git repo and " + rt.gitHost + " is not on the allow list; the user can allow it with `sandboxai allow git " + spec + "`")
 		default:
 			s.log.Printf("route %s %s /%s (no credential: repo not allowed)", name, r.Method, path)

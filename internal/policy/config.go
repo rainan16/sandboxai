@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rainan16/sandboxai/internal/platform"
@@ -183,17 +184,66 @@ func (c Config) Len() int {
 	return n
 }
 
-// ValidateDomain accepts what srt enforces: "example.com" or "*.example.com".
+// WebPorts are the ports an allow-list entry without ":PORT" opens (G5): a
+// host allowed for HTTPS is not also an SSH, SMTP or database endpoint.
+var WebPorts = []string{"443", "80"}
+
+// SplitDomainPort splits an allow-list entry "example.com:8443" into host
+// and port; port is "" when the entry has none.
+func SplitDomainPort(d string) (host, port string) {
+	if i := strings.LastIndexByte(d, ':'); i >= 0 {
+		return d[:i], d[i+1:]
+	}
+	return d, ""
+}
+
+// DomainAllows is the one matching rule for an allow-list entry: host is
+// lower case without a trailing dot. "*.example.com" matches subdomains
+// only; an entry without a port allows WebPorts only.
+func DomainAllows(entry, host, port string) bool {
+	h, p := SplitDomainPort(strings.ToLower(entry))
+	if (p == "" && !slices.Contains(WebPorts, port)) || (p != "" && p != port) {
+		return false
+	}
+	return h == host || (strings.HasPrefix(h, "*.") && strings.HasSuffix(host, h[1:]))
+}
+
+// SrtDomains is the allow list in srt's form: an entry without a port
+// becomes one entry per web port, so srt enforces the same ports as our
+// proxy (srt reads a portless entry as every port). Never nil: srt must get
+// an empty list ("allowedDomains": []), not null.
+func SrtDomains(ds []string) []string {
+	out := []string{}
+	for _, d := range ds {
+		if _, p := SplitDomainPort(d); p != "" {
+			out = append(out, d)
+			continue
+		}
+		for _, p := range WebPorts {
+			out = append(out, d+":"+p)
+		}
+	}
+	return out
+}
+
+// ValidateDomain accepts what srt enforces: "example.com" or "*.example.com",
+// optionally with ":PORT" (other ports than 443 and 80 need one, G5).
 // Anything broader ("*gitlab.*", "*.com", "*") is rejected: it would also
 // match hosts like gitlab.attacker.com.
 func ValidateDomain(d string) error {
 	bad := func(why string) error {
-		return fmt.Errorf("invalid domain %q: %s; use example.com or *.example.com", d, why)
+		return fmt.Errorf("invalid domain %q: %s; use example.com, *.example.com or example.com:8443", d, why)
 	}
-	if strings.Contains(d, "://") || strings.ContainsAny(d, "/:") {
-		return bad("no scheme, path or port")
+	if strings.Contains(d, "://") || strings.ContainsAny(d, "/[]") {
+		return bad("no scheme or path")
 	}
-	name := strings.TrimPrefix(d, "*.")
+	host, port := SplitDomainPort(d)
+	if strings.Contains(d, ":") {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port || strings.Contains(host, ":") {
+			return bad("port must be a number from 1 to 65535")
+		}
+	}
+	name := strings.TrimPrefix(host, "*.")
 	if strings.Contains(name, "*") {
 		return bad("wildcard only as a leading *.")
 	}

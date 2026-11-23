@@ -232,6 +232,7 @@ cat nc.err; exit 1`
 		// a host whose root is only in the Keychain fails verification (F26).
 		{"allowed domain works (example.com)", curl + "-k https://example.com", func(_ int, out string) bool { return out == "200" }},
 		{"unknown domain is denied (github.com)", curl + "https://github.com", blocked},
+		{"allowed domain on another port is denied (example.com:8443, G5)", curl + "-k https://example.com:8443", blocked},
 		{"direct egress without proxy is blocked", curl + "--noproxy '*' https://example.com", blocked},
 		// Blocked: curl could not get through (5 proxy unresolved, 7 no
 		// connection, 52 empty reply, 56 connection reset), or srt's or our

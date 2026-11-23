@@ -259,7 +259,7 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 	allowRead = append(allowRead, pol.ReadWrite...)
 	set := srtSettings{
 		Network: srtNetwork{
-			AllowedDomains:    append([]string{}, pol.Network.AllowDomains...),
+			AllowedDomains:    policy.SrtDomains(pol.Network.AllowDomains),
 			DeniedDomains:     []string{},
 			AllowLocalBinding: pol.LocalPorts(),
 		},
