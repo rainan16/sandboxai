@@ -199,7 +199,8 @@ that port only. Paths: not /, ~ or a parent of ~
 
 When something is blocked (deliberate, not a bug):
   host     HTTP 403 "blocked by sandbox policy" / "host is not on the allow list";
-           Node fetch: "fetch failed" or ENOTFOUND
+           Node fetch: "fetch failed" or ENOTFOUND; other ports than 443/80
+           need HOST:PORT (sandboxai allow net example.com:8443)
   folder   "Operation not permitted" (EPERM); Linux: "No such file or
            directory" (hidden), "Read-only file system"; home writes are discarded
   fix      on the host: sandboxai allow net|read|write VALUE, then restart the run
