@@ -33,7 +33,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -260,10 +259,26 @@ func routeLocation(loc string, req, up *url.URL, routeHost string) string {
 
 // originHost is u's host without the scheme's default port.
 func originHost(u *url.URL) string {
-	if p := u.Port(); (p == "443" && strings.EqualFold(u.Scheme, "https")) || (p == "80" && strings.EqualFold(u.Scheme, "http")) {
+	if u.Port() != "" && u.Port() == defaultPort(u.Scheme) {
 		return u.Hostname()
 	}
 	return u.Host
+}
+
+// defaultPort is the port a URL of this scheme uses when it names none.
+func defaultPort(scheme string) string {
+	if strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "wss") {
+		return "443"
+	}
+	return "80"
+}
+
+// urlPort is u's port, or its scheme's default.
+func urlPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	return defaultPort(u.Scheme)
 }
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
@@ -312,16 +327,17 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
+	port := urlPort(r.URL)
 	if name, ok := policy.RouteName(r.URL.Hostname()); ok {
+		// Routes are plain http://NAME.sandboxai.internal; srt passes
+		// them on port 80 only.
+		if port != "80" {
+			s.log.Printf("route %s: port %s refused", name, port)
+			blocked(w, "routes answer on port 80 only")
+			return
+		}
 		s.serveRoute(w, r, name, strings.TrimPrefix(r.URL.Path, "/"))
 		return
-	}
-	port := r.URL.Port()
-	if port == "" {
-		port = "80"
-		if strings.EqualFold(r.URL.Scheme, "https") || strings.EqualFold(r.URL.Scheme, "wss") {
-			port = "443"
-		}
 	}
 	if !s.allowed(r.URL.Hostname(), port) {
 		s.deny(w, r.URL.Hostname(), port)
@@ -346,7 +362,9 @@ func (s *Server) deny(w http.ResponseWriter, host, port string) {
 		target = net.JoinHostPort(host, port)
 	}
 	s.log.Printf("DENY %s (not in allow list; add with --allow-net or `sandboxai allow net`)", target)
-	if port == "" || (slices.Contains(policy.WebPorts, port) && !s.listedOnOtherPort(host)) {
+	// Name the port only when the host itself is listed (with another port):
+	// for an unlisted host the fix is the host, not one port of it.
+	if port == "" || !s.hostListed(host) {
 		blocked(w, host+" is not on the allow list; the user can allow it on the host with `sandboxai allow net "+host+"`")
 		return
 	}
@@ -510,12 +528,12 @@ func (e *blockedAddrError) Error() string {
 	return fmt.Sprintf("%s resolves to internal address %s", e.host, e.ip)
 }
 
-// listedOnOtherPort reports whether an entry allows host on some port, so a
+// hostListed reports whether an entry allows host on some port, so a
 // refusal names the port, not the host, as the reason.
-func (s *Server) listedOnOtherPort(host string) bool {
+func (s *Server) hostListed(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, a := range s.allow {
-		if h, p := policy.SplitDomainPort(a); p != "" && policy.DomainAllows(h, host, policy.WebPorts[0]) {
+		if policy.HostMatches(a, host) {
 			return true
 		}
 	}

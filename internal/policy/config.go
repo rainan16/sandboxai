@@ -201,10 +201,16 @@ func SplitDomainPort(d string) (host, port string) {
 // lower case without a trailing dot. "*.example.com" matches subdomains
 // only; an entry without a port allows WebPorts only.
 func DomainAllows(entry, host, port string) bool {
-	h, p := SplitDomainPort(strings.ToLower(entry))
+	_, p := SplitDomainPort(entry)
 	if (p == "" && !slices.Contains(WebPorts, port)) || (p != "" && p != port) {
 		return false
 	}
+	return HostMatches(entry, host)
+}
+
+// HostMatches reports whether entry's host part matches host on any port.
+func HostMatches(entry, host string) bool {
+	h, _ := SplitDomainPort(strings.ToLower(entry))
 	return h == host || (strings.HasPrefix(h, "*.") && strings.HasSuffix(host, h[1:]))
 }
 

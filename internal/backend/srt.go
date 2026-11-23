@@ -288,7 +288,8 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 		// srt checks its allow list first, then sends everything to our proxy,
 		// which checks again and adds real keys on route hosts.
 		for _, r := range pol.Network.Routes {
-			set.Network.AllowedDomains = append(set.Network.AllowedDomains, policy.RouteHost(r.Name))
+			// Routes are plain http on port 80 (G5: no other port).
+			set.Network.AllowedDomains = append(set.Network.AllowedDomains, policy.RouteHost(r.Name)+":80")
 		}
 		// The token in the URL keeps other local processes (a sandbox with
 		// local ports allowed) off our proxy; srt sends it as

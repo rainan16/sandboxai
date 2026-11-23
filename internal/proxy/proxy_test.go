@@ -53,6 +53,18 @@ func TestPortDenied(t *testing.T) {
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "port 443 of git.corp.example") {
 		t.Errorf("connect port-listed host on 443: %d %q", rec.Code, rec.Body.String())
 	}
+	// An unlisted host on a non-web port: the fix is the host, not the port.
+	rec = httptest.NewRecorder()
+	s.connect(rec, httptest.NewRequest(http.MethodConnect, "evil.example:22", nil))
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "port 22") || !strings.Contains(rec.Body.String(), "allow net evil.example`") {
+		t.Errorf("connect unlisted host :22: %d %q", rec.Code, rec.Body.String())
+	}
+	// Routes answer on port 80 only.
+	rec = httptest.NewRecorder()
+	s.forward(rec, httptest.NewRequest(http.MethodGet, "http://anthropic.sandboxai.internal:22/v1/models", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "port 80 only") {
+		t.Errorf("route on :22: %d %q", rec.Code, rec.Body.String())
+	}
 	// A CONNECT without a port keeps the host in the message.
 	rec = httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodConnect, "example.com:1", nil)

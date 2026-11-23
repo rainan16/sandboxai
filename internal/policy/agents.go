@@ -431,7 +431,7 @@ func SandboxNote(g Grants) string {
 		ports +
 		git +
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
-		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +
+		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST` (`HOST:PORT` for a port other than 443 and 80), " +
 		"`sandboxai allow read PATH` or `sandboxai allow write PATH` " +
 		"(or `sandboxai run --allow-net HOST` / `--allow-read PATH` / `--allow-write PATH` for one run) and then restart the session." + help
 }
