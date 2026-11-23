@@ -14,7 +14,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 - Policy (0009): JSON file plus add-only flags; saved allowances only in user-global `~/.config/sandboxai/config.json` (agent can't read it); repo config never auto-loaded (G10).
 - One validation, `Policy.Validate`, for flags, saved config and policy files (0009):
   - paths: absolute, not `/`, `$HOME` (also the account's home) or a parent, also through a symlink; no wildcards (srt would expand them); WSL2: no drive, `/mnt` or Windows profile;
-  - domains: `*.example.com` at most;
+  - domains: `*.example.com` at most; ports 443 and 80 unless the entry names one (`example.com:8443`, that port only; G5);
   - env and `set_env`: no secret-looking names (hard block, no override);
   - route names (policy file): valid host labels, unique; route names and domains lower-cased where they enter.
 - Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap + socat. One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).

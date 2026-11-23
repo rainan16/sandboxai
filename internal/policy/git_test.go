@@ -13,7 +13,7 @@ func TestValidateGitRepo(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"github.com/me", "github.com", "me/proj", "*.github.com/me/proj", "github.com/me/*",
-		"github.com/../proj", "github.com/me//proj", "github.com:22/me/proj", "github.com/me/pr oj", "localhost/me/proj"} {
+		"github.com/../proj", "github.com/me//proj", "github.com:22/me/proj", "github.com:443/me/proj", "github.com/me/pr oj", "localhost/me/proj"} {
 		if err := ValidateGitRepo(bad); err == nil {
 			t.Errorf("%s: accepted", bad)
 		}

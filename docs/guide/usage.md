@@ -25,7 +25,7 @@ sandboxai help                           # also -h/--help on any command; works 
 
 | Flag | Effect |
 |---|---|
-| `--allow-net HOST` | HTTPS to `HOST` (`example.com` or `*.example.com`), repeatable |
+| `--allow-net HOST` | HTTPS to `HOST` (`example.com`, `*.example.com`, `example.com:8443`), repeatable |
 | `--allow-read PATH` | extra readable path (not `/`, `~` or a parent of `~`; on WSL2 not a Windows drive, `/mnt` or a Windows user profile), repeatable |
 | `--allow-write PATH` | extra writable path (same limits as `--allow-read`), repeatable |
 | `--secret NAME` | API via the proxy without the key: `anthropic`, `openai` |
@@ -136,6 +136,9 @@ sandboxai allow rm net gitlab.mycorp.com
 - Domains are `example.com` or `*.example.com` (subdomains only, not the
   domain itself). Broader patterns like `*gitlab.*` are rejected: they would
   also match `gitlab.attacker.com`.
+- A domain opens ports 443 and 80 only. For another port add it with the
+  port: `sandboxai allow net git.mycorp.com:8443` opens that port only (list
+  the plain domain too if you also need 443).
 - Paths are absolute (`~`, `~/` and relative paths are expanded). `/`, your
   home directory and its parents (e.g. `/Users`) are rejected: they would
   unhide all of your home. The same goes for the folder you start sandboxai in.

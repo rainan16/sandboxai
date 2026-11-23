@@ -134,7 +134,7 @@ Step by step, side-by-side table and architecture: [how it works](docs/guide/how
 |---|---|
 | Run Claude Code | `sandboxai run` |
 | Run OpenCode, a shell, any command | `sandboxai run opencode` · `sandboxai run zsh` · `sandboxai run -- npm test` |
-| Allow a host for this run | `sandboxai run --allow-net github.com` |
+| Allow a host for this run (ports 443/80; others as `host:8443`) | `sandboxai run --allow-net github.com` |
 | Allow a host or folder for every run | `sandboxai allow net gitlab.com` · `sandboxai allow read ~/datasets` |
 | Show or remove saved allowances | `sandboxai allow list` · `sandboxai allow rm net gitlab.com` |
 | Dev server on localhost (macOS) | `sandboxai allow local-ports` |

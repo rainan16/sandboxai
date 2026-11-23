@@ -11,7 +11,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | G1 | Low | Home is hidden (closed part, see below), but system dirs outside it (`/etc`, `/Users/Shared`, `/opt`) stay readable | Narrow reads outside home (ADR 0008) | self-test 2026-11-14 |
 | G2 | Med | Writable project lets the agent plant code that runs later on the host. `.git/hooks`, `.git/config` (srt's mandatory denies) and project `.claude/settings*.json`, `hooks`, `skills` (default `deny_write`) are blocked, escape tests on macOS, Linux and WSL2. Open: build scripts (Makefile, package.json scripts) and git hook targets (scripts a protected hook calls, husky's `core.hooksPath` folder) stay writable by design; symlinked agent config is not protected (G27) | Warn on changed build scripts |  |
 | G3 | Med | Agent config dirs with logins: done for claude and opencode (own state, keys injected); open for codex (W5) | Codex preset with token routes |  |
-| G5 | Med | Proxy refuses private, CGNAT, ULA, multicast and IPv4-mapped addresses. Open: NAT64 (64:ff9b::/96) not decoded; CONNECT allows any port on an allowed host | NAT64 decoding; port hard-deny | omac |
+| G5 | Low | NAT64 and IPv4-mapped addresses are decoded (closed part, see below), but 6to4 (2002::/16) and Teredo (2001::/32) addresses that embed a private IPv4 are not | Decode both in `blockedIP`, or refuse the prefixes | `/code-review` 2026-11-23 |
 | G6 | Med | Any allowed host is an exfiltration channel (no TLS inspection by design, ADR 0007) | Interactive approval (W9), audit log (W10), minimal default allow list | omac |
 | G7 | Med | Routes let the agent spend the user's API key or subscription freely | Per-route method/path allow list, budget limits |  |
 | G8 | Med | `.env` hiding uses globs; under srt on Linux globs only match files that exist at start | Mid-session watch or deny by directory | omac |
@@ -91,6 +91,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 One line each; details in git history (date) and the ADRs.
 
 - G1 (home part) — 2026-11-14: home hidden, only workdir + grants readable; 2026-11-20 account home too. Open rest: row G1.
+- G5 (NAT64, ports) — 2026-11-23: NAT64 addresses decoded (64:ff9b::/96; local-use 64:ff9b:1::/48 refused); allowed hosts open ports 443/80 only, other ports per `HOST:PORT` entry, enforced by srt and our proxy (ADR 0009). Open rest: row G5.
 - G15 — 2026-11-14: own Claude config via `CLAUDE_CONFIG_DIR=~/.claude`; host `~/.claude.json` hidden.
 - G19 — 2026-11-15: per-run proxy token (`Proxy-Authorization`), only in srt's settings file.
 - G25 — 2026-11-21: symlinked workdir/grants checked resolved.

@@ -61,8 +61,11 @@ key on the way out. Secrets never enter the sandbox.
 - `--secret anthropic|openai` and agent presets point the agent's `*_BASE_URL`
   at a SandboxAI route (fake host `NAME.sandboxai.internal`); the proxy on the
   host adds the real key.
+- Allowed hosts: ports 443 and 80 only, unless the entry names a port
+  (`example.com:8443`, that port only). srt and the proxy both check it.
 - Always blocked: loopback, link-local, cloud metadata and private addresses
-  (RFC1918, CGNAT/Tailscale `100.64/10`, IPv6 ULA, multicast).
+  (RFC1918, CGNAT/Tailscale `100.64/10`, IPv6 ULA, multicast), also as
+  IPv4-mapped or NAT64 (`64:ff9b::/96`) IPv6 addresses.
 
 ## Files
 

@@ -17,14 +17,66 @@ import (
 )
 
 func TestAllowList(t *testing.T) {
-	s := &Server{allow: []string{"github.com", "*.npmjs.org"}}
-	for host, want := range map[string]bool{
-		"github.com": true, "registry.npmjs.org": true, "npmjs.org": false,
-		"evil.com": false, "github.com.evil.com": false,
+	s := &Server{allow: []string{"github.com", "*.npmjs.org", "git.corp.example:8443", "*.dev.example:8080"}}
+	for hostPort, want := range map[string]bool{
+		"github.com:443": true, "GitHub.com.:443": true, "registry.npmjs.org:443": true, "npmjs.org:443": false,
+		"evil.com:443": false, "github.com.evil.com:443": false,
+		// G5: a portless entry opens 443 and 80 only; a port entry only its port.
+		"github.com:80": true, "github.com:22": false, "registry.npmjs.org:8443": false,
+		"git.corp.example:8443": true, "git.corp.example:443": false,
+		"a.dev.example:8080": true, "a.dev.example:443": false, "dev.example:8080": false,
 	} {
-		if got := s.allowed(host); got != want {
-			t.Errorf("allowed(%q) = %v, want %v", host, got, want)
+		host, port, _ := net.SplitHostPort(hostPort)
+		if got := s.allowed(host, port); got != want {
+			t.Errorf("allowed(%q) = %v, want %v", hostPort, got, want)
 		}
+	}
+}
+
+// A CONNECT to an allowed host on another port is refused with the
+// HOST:PORT fix; the plain-HTTP path takes the scheme's default port.
+func TestPortDenied(t *testing.T) {
+	s, err := New(policy.Policy{Network: policy.Network{AllowDomains: []string{"example.com"}}},
+		func(policy.Route) (map[string]string, error) { return nil, nil }, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	s.connect(rec, httptest.NewRequest(http.MethodConnect, "example.com:22", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "sandboxai allow net example.com:22") {
+		t.Errorf("connect :22: %d %q", rec.Code, rec.Body.String())
+	}
+	// Listed only with a port: a request on 443 is refused for its port.
+	s.allow = append(s.allow, "git.corp.example:8443")
+	rec = httptest.NewRecorder()
+	s.connect(rec, httptest.NewRequest(http.MethodConnect, "git.corp.example:443", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "port 443 of git.corp.example") {
+		t.Errorf("connect port-listed host on 443: %d %q", rec.Code, rec.Body.String())
+	}
+	// An unlisted host on a non-web port: the fix is the host, not the port.
+	rec = httptest.NewRecorder()
+	s.connect(rec, httptest.NewRequest(http.MethodConnect, "evil.example:22", nil))
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "port 22") || !strings.Contains(rec.Body.String(), "allow net evil.example`") {
+		t.Errorf("connect unlisted host :22: %d %q", rec.Code, rec.Body.String())
+	}
+	// Routes answer on port 80 only.
+	rec = httptest.NewRecorder()
+	s.forward(rec, httptest.NewRequest(http.MethodGet, "http://anthropic.sandboxai.internal:22/v1/models", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "port 80 only") {
+		t.Errorf("route on :22: %d %q", rec.Code, rec.Body.String())
+	}
+	// A CONNECT without a port keeps the host in the message.
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodConnect, "example.com:1", nil)
+	req.Host = "example.com"
+	s.connect(rec, req)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "allow net example.com`") {
+		t.Errorf("connect without port: %d %q", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	s.forward(rec, httptest.NewRequest(http.MethodGet, "http://example.com:8080/x", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "sandboxai allow net example.com:8080") {
+		t.Errorf("forward :8080: %d %q", rec.Code, rec.Body.String())
 	}
 }
 
@@ -33,12 +85,14 @@ func TestBlockedIPs(t *testing.T) {
 		"127.0.0.1", "169.254.169.254", "::1", "100.100.100.200",
 		"10.0.0.1", "172.16.5.4", "192.168.1.1", "100.64.0.1", "100.127.255.254",
 		"fd00::1", "::ffff:192.168.1.1", "::ffff:127.0.0.1", "224.0.0.251", "0.0.0.0",
+		"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "64:ff9b::c0a8:101", "64:ff9b::6464:64c8",
+		"64:ff9b:1::8c52:7003",
 	} {
 		if !blockedIP(net.ParseIP(ip)) {
 			t.Errorf("%s should be blocked", ip)
 		}
 	}
-	for _, ip := range []string{"140.82.112.3", "100.128.0.1", "2606:4700::1111"} {
+	for _, ip := range []string{"140.82.112.3", "100.128.0.1", "2606:4700::1111", "64:ff9b::8c52:7003"} {
 		if blockedIP(net.ParseIP(ip)) {
 			t.Errorf("public IP %s blocked", ip)
 		}
@@ -265,7 +319,7 @@ func TestServeRequiresToken(t *testing.T) {
 func TestDenyIsExplicitPolicyBlock(t *testing.T) {
 	s := &Server{log: log.New(io.Discard, "", 0)}
 	rec := httptest.NewRecorder()
-	s.deny(rec, "github.com:443")
+	s.deny(rec, "github.com", "443")
 	if rec.Code != http.StatusForbidden || rec.Header().Get("X-Proxy-Error") != "blocked-by-sandboxai-policy" ||
 		!strings.Contains(rec.Body.String(), "blocked by sandbox policy") || !strings.Contains(rec.Body.String(), "sandboxai allow net") {
 		t.Errorf("deny: %d %q %q", rec.Code, rec.Header(), rec.Body.String())

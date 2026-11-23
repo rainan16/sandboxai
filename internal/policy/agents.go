@@ -421,7 +421,7 @@ func SandboxNote(g Grants) string {
 		help = " Run `sandboxai help` for the sandbox defaults and options; it works inside, but changing allowances only works on the host."
 	}
 	return "You are running inside sandboxai, a sandbox the user set up. Network and file access are limited to allow lists. " +
-		"Allowed hosts: " + list(g.Hosts) + " (plus your model API). " +
+		"Allowed hosts: " + list(g.Hosts) + " (plus your model API; ports 443 and 80 unless a host lists its port). " +
 		"Requests to any other host are blocked on purpose by this policy; it is not an outage or a bug. " + strict +
 		"A block can show up as HTTP 403 (\"blocked by sandbox policy\", \"host is not on the allow list\", X-Proxy-Error header), " +
 		"\"CONNECT tunnel failed, response 403\", or a generic fetch/DNS error such as \"fetch failed\" or ENOTFOUND for that host. " +
@@ -431,7 +431,7 @@ func SandboxNote(g Grants) string {
 		ports +
 		git +
 		"When a host or folder is blocked, do not retry it or try other tools, URLs or paths to get around the block. " +
-		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST`, " +
+		"Tell the user what was blocked and that they can allow it on the host with `sandboxai allow net HOST` (`HOST:PORT` for a port other than 443 and 80), " +
 		"`sandboxai allow read PATH` or `sandboxai allow write PATH` " +
 		"(or `sandboxai run --allow-net HOST` / `--allow-read PATH` / `--allow-write PATH` for one run) and then restart the session." + help
 }
