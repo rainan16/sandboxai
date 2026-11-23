@@ -24,10 +24,14 @@ check: fmt lint vet test
 clean:
 	rm -rf bin
 
-# make release RELEASE=X.Y.Z[-alpha.N] (on a Mac): escape tests, README version, tag, push.
+# make release RELEASE=X.Y.Z (on a Mac): escape tests, README version, tag, push.
+# Versions are SemVer 2.0.0 (ADR 0019); no build metadata. 0.x is a GitHub pre-release.
 # The release workflow builds and publishes on Linux.
+SEMVER_ID := (0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)
+SEMVER := ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-$(SEMVER_ID)(\.$(SEMVER_ID))*)?$$
 release:
-	@case "$(RELEASE)" in ""|v*) echo "usage: make release RELEASE=X.Y.Z[-alpha.N]"; exit 1;; esac
+	@printf '%s\n' "$(RELEASE)" | grep -Eq '$(SEMVER)' || { echo "usage: make release RELEASE=X.Y.Z (SemVer, no 'v')"; exit 1; }
+	@! git rev-parse -q --verify "refs/tags/v$(RELEASE)" >/dev/null || { echo "tag v$(RELEASE) exists"; exit 1; }
 	@test "$$(git branch --show-current)" = main || { echo "not on main"; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "working tree not clean"; exit 1; }
 	$(MAKE) check
