@@ -83,7 +83,9 @@ unset ANTHROPIC_API_KEY FAKE_SECRET_TOKEN
 
 echo "== network (scratch HOME)"
 # The proxy's 403, not curl's exit code: 56 on older curl, 7 on newer (Ubuntu 26.04).
-contains "unlisted host blocked"         'response 403' -- scratch "$SB" run -- curl -sS -o /dev/null https://example.com
+# Wording too: "Received HTTP code 403 from proxy" (curl 7.81), "response 403" (newer).
+# Without -f, a 403 from the host itself prints nothing.
+contains "unlisted host blocked"         ' 403' -- scratch "$SB" run -- curl -sS -o /dev/null https://example.com
 check  "--allow-net host reachable"      0  -- scratch "$SB" run --allow-net example.com -- curl -sS -o /dev/null https://example.com
 
 # A canary in the real home: a hidden folder and a missing one look alike to

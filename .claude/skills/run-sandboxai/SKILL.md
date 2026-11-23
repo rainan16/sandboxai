@@ -69,6 +69,9 @@ podman machine start                                   # if not running (Rancher
 - The podman VM's kernel is Fedora, not Ubuntu: **no AppArmor userns
   restriction**, so the Ubuntu 24.04+ `doctor` path (ADR 0015) is not
   exercised here; use the Ubuntu VM below.
+- On a WSL2 host the container shares the WSL2 kernel: `linux.sh` masks
+  its release (root bind mount, then back to `node`) so it tests plain
+  Linux; WSL2 itself is tested by `smoke.sh --escape` on the host.
 - Not covered: WSL2 (`/mnt` hiding, drive refusal), the claude/opencode
   presets (no login in the container). arm64 only on this Mac.
 - Bump `SRT_VERSION` in `linux/Containerfile` with `backend.SrtVersion`.
@@ -104,7 +107,7 @@ make build
 SB=$PWD/bin/sandboxai
 mkdir -p /tmp/sbx-proj && cd /tmp/sbx-proj
 $SB run --dry-run --secret anthropic --allow-net example.com -- env   # env, srt settings JSON
-$SB run -- curl -sS -o /dev/null https://example.com                 # CONNECT tunnel failed, response 403
+$SB run -- curl -sS -o /dev/null https://example.com                 # proxy 403 (wording: see gotchas)
 $SB run --allow-net example.com -- curl -sS -o /dev/null -w '%{http_code}\n' https://example.com   # 200
 $SB run -- sh -c 'ls ~/.ssh'                                          # Operation not permitted
 printf 'echo SANDBOX=$SANDBOX_RUNTIME\n' | $SB run bash               # interactive presets accept piped stdin
@@ -149,7 +152,9 @@ sandbox. Needs a TTY.
 - **The `--dry-run` env line is not the full env.** srt adds its own proxy
   vars (`HTTPS_PROXY`, `GIT_SSH_COMMAND`, `JAVA_TOOL_OPTIONS`, `SANDBOX_RUNTIME=1`, ...)
   at runtime; run `-- env` to see the real one.
-- **Blocked host = `CONNECT tunnel failed, response 403`**, not a DNS error;
+- **Blocked host = the proxy's 403**: `CONNECT tunnel failed, response 403`
+  (curl 7.81, Ubuntu 22.04: `Received HTTP code 403 from proxy after CONNECT`),
+  not a DNS error;
   check the 403, not curl's exit code (56 on older curl, 7 on newer, e.g.
   Ubuntu 26.04). Blocked file on macOS = `Operation not permitted`; Linux says
   `No such file or directory` for hidden paths, the same as a missing one, so
