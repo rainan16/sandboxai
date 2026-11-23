@@ -17,7 +17,7 @@ The OS-level engine is [Anthropic sandbox-runtime](https://github.com/anthropics
 
 > One Go CLI, no daemon, fail closed.  
 >
-> **Alpha:** macOS, Linux and WSL2; presets for Claude Code and OpenCode.
+> **Pre-1.0 (0.x):** macOS, Linux and WSL2; presets for Claude Code and OpenCode.
 > Native Windows is planned.
 
 ## 🚀 Quick Start
