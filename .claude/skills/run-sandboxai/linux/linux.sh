@@ -28,5 +28,18 @@ shell) inner="$prep && make -s build && exec bash" ;;
 exec)  shift; inner="$prep && make -s build && $(q "$@")" ;;
 *)     inner="$prep && .claude/skills/run-sandboxai/smoke.sh $(q "$@")" ;;
 esac
+run=(bash -c "$inner")
+# On a WSL2 host the container shares its kernel, so sandboxai would detect
+# WSL2 and fail the drive tests (no Windows drives in a container). Mask the
+# release as root, then drop to node: the container tests plain Linux, as
+# from a Mac. WSL2 itself is covered by smoke.sh on the host.
+if uname -r | grep -qi microsoft; then
+	mask='sed "s/-microsoft[^ ]*//I" /proc/sys/kernel/osrelease >/tmp/osrelease &&
+mount --bind /tmp/osrelease /proc/sys/kernel/osrelease &&
+exec setpriv --reuid=node --regid=node --init-groups env HOME=/home/node USER=node bash -c "$1"'
+	run=(--user root "$IMAGE" bash -c "$mask" _ "$inner")
+else
+	run=("$IMAGE" "${run[@]}")
+fi
 # --privileged: bwrap needs user/mount/net namespaces inside the container.
-exec "$ENGINE" run --rm ${tty[@]+"${tty[@]}"} --privileged -v "$PWD:/src:ro" "$IMAGE" bash -c "$inner"
+exec "$ENGINE" run --rm ${tty[@]+"${tty[@]}"} --privileged -v "$PWD:/src:ro" "${run[@]}"

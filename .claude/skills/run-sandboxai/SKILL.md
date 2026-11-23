@@ -69,6 +69,9 @@ podman machine start                                   # if not running (Rancher
 - The podman VM's kernel is Fedora, not Ubuntu: **no AppArmor userns
   restriction**, so the Ubuntu 24.04+ `doctor` path (ADR 0015) is not
   exercised here; use the Ubuntu VM below.
+- On a WSL2 host the container shares the WSL2 kernel: `linux.sh` masks
+  its release (root bind mount, then back to `node`) so it tests plain
+  Linux; WSL2 itself is tested by `smoke.sh --escape` on the host.
 - Not covered: WSL2 (`/mnt` hiding, drive refusal), the claude/opencode
   presets (no login in the container). arm64 only on this Mac.
 - Bump `SRT_VERSION` in `linux/Containerfile` with `backend.SrtVersion`.
