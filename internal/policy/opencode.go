@@ -489,6 +489,12 @@ func writeAtomic(path string, data []byte) error {
 		f.Close()
 		return err
 	}
+	// On disk before the rename: a crash then never leaves an empty file in
+	// place of the old one (~/.claude.json holds the login).
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
 	if err := f.Close(); err != nil {
 		return err
 	}

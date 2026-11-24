@@ -80,6 +80,7 @@ cases=(
   "scratch-claude-auth-banner|scratch|run --dry-run claude -p hi"
   "subrepo-hint|subrepo|run --dry-run -- true"
   "linked-config|linked|run --dry-run -- true"
+  "linked-claude-settings|linked|run --dry-run claude -p hi"
   # Write the scratch config (older binaries); last, so other cases see none.
   "scratch-allow-partly-invalid|scratch|allow net ok.example.com *.*.example.com"
   "scratch-allow-rm-unknown|scratch|allow rm net nope.example.com"

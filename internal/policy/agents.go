@@ -548,7 +548,229 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	// the TUI falls back to the classic renderer and offers fullscreen, which
 	// fails inside (gaps F14; doctor warns). Let the host's explicit choice through.
 	p.Env = append(p.Env, "CLAUDE_CODE_NO_FLICKER")
+	if detect().OS == "linux" {
+		// ~/.claude/settings.local.json is not read, so it may stay missing.
+		p.addMissingSettings(filepath.Join(dir, "settings.json"),
+			filepath.Join(p.Workdir, ".claude", "settings.json"),
+			filepath.Join(p.Workdir, ".claude", "settings.local.json"),
+			filepath.Join(p.Workdir, ".mcp.json"))
+	}
 	return addClaudeSessionID(argv, newUUID)
+}
+
+// addMissingSettings records the settings files (and .mcp.json) that are
+// missing in an existing folder. They are deny-write inside, and on Linux srt blocks a
+// missing one by mounting /dev/null there; Claude Code (2.1.331) refuses a
+// settings file that is not a regular file and skips it with a Settings
+// Error (F55). A missing folder is fine: srt mounts an empty folder there.
+func (p *Policy) addMissingSettings(files ...string) {
+	for _, f := range files {
+		if fi, err := os.Stat(filepath.Dir(f)); err != nil || !fi.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(f); errors.Is(err, os.ErrNotExist) && !slices.Contains(p.AgentFiles, f) {
+			p.AgentFiles = append(p.AgentFiles, f)
+		}
+	}
+}
+
+// emptyConfig is the content of a created file: an empty JSON object, but
+// for .mcp.json, where Claude Code reports `{}` as invalid.
+func emptyConfig(f string) string {
+	if filepath.Base(f) == ".mcp.json" {
+		return "{\"mcpServers\":{}}\n"
+	}
+	return "{}\n"
+}
+
+// AgentFiles is what MakeAgentFiles did.
+type AgentFiles struct {
+	Created  []string // created with an empty config (emptyConfig)
+	Excluded []string // of Created: settings.local.json added to the repo's .git/info/exclude
+	// NotExcluded: settings.local.json created in a worktree or submodule
+	// (.git is a file naming a folder the agent may have written): no line.
+	NotExcluded []string
+}
+
+// MakeAgentFiles creates the files the preset recorded, each with an empty
+// config (emptyConfig). Called by `run` right before the sandbox starts, never
+// for a dry run. A file that appeared meanwhile (another run, the user) is
+// kept; O_EXCL refuses a link at the file itself (a linked folder above it
+// is the user's, G27). A created settings.local.json below the workdir goes
+// into the local .git/info/exclude of the repo it is in, so it is not
+// committed by accident: it would later share the user's own permission
+// rules (F55). settings.json and .mcp.json are meant to be committed once
+// they hold something, so an exclude line would hide them later; they show
+// as untracked instead. One failure does not stop the other files.
+func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
+	var res AgentFiles
+	var errs []error
+	root, gitFile := repoRoot(p.Workdir)
+	for _, f := range p.AgentFiles {
+		fh, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err == nil {
+			_, err = fh.WriteString(emptyConfig(f))
+			if cerr := fh.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				_ = os.Remove(f) // an empty file is refused as well, and kept by later runs
+			}
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cannot create %s: %w", f, err))
+			continue
+		}
+		res.Created = append(res.Created, f)
+		if filepath.Base(f) != "settings.local.json" {
+			continue
+		}
+		if gitFile && Within(f, p.Workdir) {
+			res.NotExcluded = append(res.NotExcluded, f)
+			continue
+		}
+		// Through a linked .claude the file lands in the link's target, which
+		// this repo's git never sees: no line then.
+		realF, err1 := filepath.EvalSymlinks(f)
+		realRoot, err2 := filepath.EvalSymlinks(root)
+		if root == "" || !Within(f, p.Workdir) || err1 != nil || err2 != nil || !Within(realF, realRoot) {
+			continue
+		}
+		rel, err := filepath.Rel(realRoot, realF)
+		if err != nil {
+			continue
+		}
+		if err := gitExclude(root, gitPattern(filepath.ToSlash(rel))); err != nil {
+			errs = append(errs, fmt.Errorf("cannot add %s to %s/.git/info/exclude: %w", f, root, err))
+			continue
+		}
+		res.Excluded = append(res.Excluded, f)
+	}
+	return res, errors.Join(errs...)
+}
+
+// repoRoot returns the nearest folder at or above dir holding a .git
+// directory, or "". A .git file (worktree, submodule) is not followed: the
+// folder it names may be the agent's; gitFile reports it.
+func repoRoot(dir string) (root string, gitFile bool) {
+	for d := filepath.Clean(dir); ; {
+		if fi, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			if fi.IsDir() {
+				return d, false
+			}
+			return "", true
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", false
+		}
+		d = parent
+	}
+}
+
+// gitExclude adds pattern to root/.git/info/exclude unless it is there. No
+// git runs: the agent can write files in .git (e.g. commondir, which points
+// git at another config), and host git would then run the agent's config.
+// Nothing on the way may be a link, checked again after opening (a parallel
+// run's agent may swap them), so the line lands only in this repo's file.
+func gitExclude(root, pattern string) error {
+	if strings.ContainsAny(pattern, "\r\n") {
+		return errors.New("the path holds a line break")
+	}
+	gitDir := filepath.Join(root, ".git")
+	git, err := os.Lstat(gitDir)
+	if err != nil || !git.IsDir() {
+		return fmt.Errorf("%s is not a folder", gitDir)
+	}
+	info := filepath.Join(gitDir, "info")
+	if err := os.Mkdir(info, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	dir, err := os.Lstat(info)
+	if err != nil || !dir.IsDir() {
+		return fmt.Errorf("%s is not a folder", info)
+	}
+	file := filepath.Join(info, "exclude")
+	fh, err := os.OpenFile(file, os.O_RDWR|os.O_CREATE|os.O_APPEND|oNoFollow, 0o644)
+	if err != nil {
+		return err
+	}
+	err = appendOnce(fh, pattern, func(open os.FileInfo) error {
+		for _, d := range []struct {
+			path string
+			was  os.FileInfo
+		}{{gitDir, git}, {info, dir}} {
+			if now, err := os.Lstat(d.path); err != nil || !os.SameFile(d.was, now) {
+				return fmt.Errorf("%s changed while opening it", d.path)
+			}
+		}
+		now, err := os.Lstat(file)
+		if err != nil || !now.Mode().IsRegular() || !os.SameFile(now, open) {
+			return fmt.Errorf("%s is not a regular file", file)
+		}
+		// A hard link the agent made would take the line to another file.
+		if linkCount(open) > 1 {
+			return fmt.Errorf("%s has other hard links: not written", file)
+		}
+		return nil
+	})
+	if cerr := fh.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// appendOnce appends line to fh unless a line already says it (ignoring
+// CR and trailing blanks), after check accepted the opened file. Of a file
+// over 1 MiB only the last 4 KiB are read for the line.
+func appendOnce(fh *os.File, line string, check func(os.FileInfo) error) error {
+	open, err := fh.Stat()
+	if err != nil {
+		return err
+	}
+	if err := check(open); err != nil {
+		return err
+	}
+	// The agent can write the file (G28): read a bounded amount only; of an
+	// oversized one the tail, where an earlier run appended the line.
+	const maxExclude, tail = 1 << 20, 4 << 10
+	var old []byte
+	if open.Size() > maxExclude {
+		old = make([]byte, tail)
+		n, err := fh.ReadAt(old, open.Size()-tail)
+		if err != nil && err != io.EOF {
+			return err
+		}
+		old = old[:n]
+	} else if old, err = io.ReadAll(io.LimitReader(fh, maxExclude)); err != nil {
+		return err
+	}
+	for _, l := range strings.Split(string(old), "\n") {
+		if strings.TrimRight(l, " \t\r") == line {
+			return nil
+		}
+	}
+	if len(old) > 0 && old[len(old)-1] != '\n' {
+		line = "\n" + line
+	}
+	_, err = fh.WriteString(line + "\n")
+	return err
+}
+
+// gitPattern matches exactly the repo-relative path rel in a gitignore file.
+func gitPattern(rel string) string {
+	var b strings.Builder
+	b.WriteByte('/')
+	for _, r := range rel {
+		if strings.ContainsRune(`\*?[!# `, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // claudeSubcommands take no session flags; the note is only added to sessions.

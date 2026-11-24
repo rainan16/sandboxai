@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,8 +23,18 @@ import (
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	test := fs.Bool("test", false, "run escape tests")
+	fixMCPFlag := fs.Bool("fix-mcp", false, "re-add MCP servers doctor can fix (mcp-remote wrappers) so they work inside; asks first")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
+	}
+	if *fixMCPFlag {
+		if *test {
+			return fail(errors.New("--fix-mcp and --test: run them one at a time"))
+		}
+		if os.Getenv("SANDBOX_RUNTIME") != "" {
+			return fail(errors.New("--fix-mcp changes your host Claude config: run it outside the sandbox"))
+		}
+		return fixMCP(os.Stdin, os.Stdout, platform.IsTerminal(os.Stdin))
 	}
 	p := platform.Detect()
 	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
@@ -73,6 +84,7 @@ func cmdDoctor(args []string) int {
 		doctorLine(status, "auth", n.text)
 	}
 	warnClaudeSettingsSecrets()
+	doctorMCP()
 	// Read once: the opencode and linked-config checks need the saved
 	// allowances too, and say "not checked" without them.
 	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
@@ -371,6 +383,38 @@ func doctorLine(status, name, detail string) {
 		line = platform.Red(os.Stdout, line)
 	}
 	fmt.Println(line)
+}
+
+// doctorMCP names the MCP servers the claude preset keeps on the host and,
+// for an mcp-remote wrapper, the commands that make it work inside (G16).
+func doctorMCP() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	for _, s := range policy.ClaudeMCPHostOnly(home) {
+		where := "user scope"
+		if s.Scope != "" {
+			where = "project " + s.Scope
+		}
+		status, detail := "info", fmt.Sprintf("%q (%s) stays on the host: its env, headers or args may hold secrets", s.Name, where)
+		if s.Inside {
+			detail = fmt.Sprintf("%q (%s) is copied in but cannot authenticate there: its header variables are not set inside", s.Name, where)
+		}
+		if len(s.Fix) > 0 {
+			status, detail = "warn", detail+"; it only wraps a remote server (mcp-remote), which works inside with the token kept on the host after:"
+		}
+		doctorLine(status, "mcp", detail)
+		if len(s.Fix) > 0 {
+			fmt.Println("                      `sandboxai doctor --fix-mcp` does it for you (asks first, backs up, checks, rolls back), or by hand:")
+		}
+		for _, c := range s.Fix {
+			fmt.Println("                      " + c)
+		}
+		for _, n := range s.Notes {
+			fmt.Println("                      note: " + n)
+		}
+	}
 }
 
 // warnClaudeSettingsSecrets flags secrets stored in ~/.claude/settings*.json.

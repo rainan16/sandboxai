@@ -294,12 +294,14 @@ func stripMCP(cfg map[string]json.RawMessage) {
 	}
 }
 
+// mcpHasSecrets: the server stays on the host (env or headers it cannot
+// route, or an mcp-remote wrapper with a literal secret in its args).
 func mcpHasSecrets(server json.RawMessage) bool {
 	var s struct {
 		Env     map[string]any `json:"env"`
 		Headers map[string]any `json:"headers"`
 	}
-	return json.Unmarshal(server, &s) != nil || len(s.Env) > 0 || len(s.Headers) > 0
+	return json.Unmarshal(server, &s) != nil || len(s.Env) > 0 || len(s.Headers) > 0 || mcpRemoteLiteral(server)
 }
 
 func sameServers(a, b map[string]json.RawMessage) bool {

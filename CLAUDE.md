@@ -18,8 +18,8 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 @docs/adr/key-decisions.md
 
 ## Layout
-- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token)
-- `internal/policy` — policy model, route presets (anthropic, openai), route host/name + key placeholder, agent presets + sandbox note (`agents.go`), Claude session ID + sandboxed resume (`claude_session.go`), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`), git repos/routes/insteadOf (`git.go`), symlinked deny-write check (`linked.go`, G27)
+- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `doctor_mcp.go` = `doctor --fix-mcp`; `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token)
+- `internal/policy` — policy model, route presets (anthropic, openai), route host/name + key placeholder, agent presets + sandbox note (`agents.go`), Claude session ID + sandboxed resume (`claude_session.go`), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`), git repos/routes/insteadOf (`git.go`), symlinked deny-write check (`linked.go`, G27), host-only MCP servers + `mcp-remote` fix for doctor (`mcp_fix.go`, G16)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check, git route filter (`git.go`)
 - `internal/gitpush` — receive-pack command parsing, fast-forward proof from hash-checked workdir objects, refusal report (ADR 0018)
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, `git credential fill`, Claude login, saved Claude token `claude_token.go`, `opencode auth export`), git identity + global ignore (`git.go`)

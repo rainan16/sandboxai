@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -132,6 +134,79 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 	srv.ServeHTTP(w, httptest.NewRequest("GET", "http://"+policy.RouteHost("nope")+"/", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unknown route host: status %d, want 404", w.Code)
+	}
+}
+
+// An upstream that drops mid-stream makes ReverseProxy log "read error
+// during body copy". That must go to the run's logger (hidden unless -v), not
+// the global one: its stderr lands in the agent's TUI.
+func TestRouteErrorsStayOffGlobalLog(t *testing.T) {
+	// Promises 100 bytes, sends 7, then closes: the body copy fails.
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+		conn.Close()
+	}))
+	defer up.Close()
+
+	var global, run strings.Builder
+	old, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&global)
+	defer func() { log.SetOutput(old); log.SetFlags(oldFlags) }()
+
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "x-api-key", SecretFrom: "K"}}
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: "sk-real"}, nil
+	}, log.New(&run, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.routeRT = up.Client().Transport
+	srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}")))
+	if global.Len() != 0 {
+		t.Fatalf("global log got %q", global.String())
+	}
+	if !strings.Contains(run.String(), "body copy") {
+		t.Fatalf("run log got %q, want the body copy error", run.String())
+	}
+
+	// An unreachable upstream: the agent gets the reason in the 502 body.
+	up.Close()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}")))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "sandboxai proxy: upstream ") {
+		t.Fatalf("unreachable upstream: %d %q", w.Code, w.Body.String())
+	}
+	if global.Len() != 0 {
+		t.Fatalf("global log got %q", global.String())
+	}
+}
+
+// http.Server's own messages: a panic shows on stderr, the rest only in the
+// run's log (not over the agent's TUI).
+func TestServerLog(t *testing.T) {
+	var run, stderr strings.Builder
+	l := serverLog{log.New(&run, "", 0), &stderr, new(atomic.Bool)}
+	fmt.Fprint(l, "http: URL query contains semicolon\n")
+	line := "http: panic serving 1.2.3.4: boom\n"
+	if n, err := fmt.Fprint(l, line); err != nil || n != len(line) {
+		t.Fatalf("panic line: wrote %d, %v", n, err)
+	}
+	fmt.Fprint(l, "http: Accept error: too many open files; retrying\n")
+	fmt.Fprint(l, "http: Accept error: too many open files; retrying again\n")
+	if !strings.Contains(run.String(), "semicolon") || strings.Contains(run.String(), "panic") {
+		t.Fatalf("run log %q", run.String())
+	}
+	if !strings.Contains(stderr.String(), "panic serving") || !strings.Contains(stderr.String(), "Accept error") || strings.Contains(stderr.String(), "semicolon") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "again") || !strings.Contains(run.String(), "again") {
+		t.Fatalf("repeated accept error on stderr: %q", stderr.String())
 	}
 }
 

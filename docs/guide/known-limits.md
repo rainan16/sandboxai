@@ -44,7 +44,10 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - A file passed with `--policy` can add writable folders, hosts and routes
   (not `/`, your home, or secret-looking names in `env`/`set_env`). Only use policy files you trust.
 - Local MCP servers that need `env` (tokens) are not available inside; a token
-  in an MCP server's `args` or URL is copied in.
+  in an MCP server's `args` or URL is copied in. An `mcp-remote` wrapper can be
+  re-added as an `http` server that works inside: `sandboxai doctor` prints the
+  commands ([usage.md](usage.md#claude-code-config-and-mcp-servers)), for a
+  POSIX shell only; on Windows native use `sandboxai doctor --fix-mcp`.
 - The saved Claude token (`sandboxai login claude`) is a plain file: programs
   outside the sandbox can read it, and a copy stays valid for its year even
   after `logout` ([usage.md](usage.md#claude-code-login)).
@@ -55,6 +58,7 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 |---|---|
 | Claude Code's own exit line `claude --resume ID` would start Claude outside the sandbox; sandboxai can't hide it | Use the line sandboxai prints after it: `sandboxai run claude --resume ID` ([usage.md](usage.md#resuming-a-session)) |
 | Agent settings files can't be changed inside (e.g. Claude Code's `/model`, `/permissions` or memory edits last only for the session; Claude Code shows EPERM on `settings.json`) | Run the agent once on the host and set them there; for one run `sandboxai run claude --model NAME` |
+| Linux, claude preset: a missing `.claude/settings.json`, `settings.local.json` (project, or `~/.claude/settings.json`) or project `.mcp.json` would be a device inside, which Claude Code refuses, so sandboxai creates it on the host with `{}` (`.mcp.json`: `{"mcpServers":{}}`) and says so (gaps F55) | Nothing to do. In a git repo the created `settings.local.json` goes into `.git/info/exclude` (local, never committed); a created `settings.json` or `.mcp.json` shows as untracked `{}`: commit or delete it. A tracked one you deleted comes back as `{}` (commit the deletion first); a created `~/.claude/settings.json` lands in your dotfiles repo if `~/.claude` is one; in a git worktree or submodule `settings.local.json` is not excluded (sandboxai warns: add it to `.gitignore`); if srt then fails to start, the created files stay |
 | A `model` in your Claude settings newer than the installed Claude Code: inside, Claude says "isn't recognized" and assumes a 200k window (it only knows its built-in models behind the proxy) | Update Claude Code; `sandboxai doctor` warns and names the command |
 | `~/.claude/settings.json` is readable inside (Claude Code needs it) | Keep secrets out of it; `sandboxai doctor` warns about an `env` block or `apiKeyHelper` |
 | git inside gets only your `user.name`, `user.email` and global ignore patterns, not aliases, signing or other settings from `~/.gitconfig` (commits inside are unsigned) | `sandboxai allow read ~/.gitconfig` opens the whole file, including credential settings and token URLs in it |

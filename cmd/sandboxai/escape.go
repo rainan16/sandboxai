@@ -443,6 +443,23 @@ cat nc.err; exit 1`
 	}
 	run(portsPol, portsTests)
 	run(strictPol, strictTests)
+	// F55: on Linux a real claude run first creates missing settings files
+	// (and .mcp.json); they must be read-only inside like the user's own.
+	// Created here, after the plain tests: those probe the missing ones.
+	if res, err := claudePol.MakeAgentFiles(); err != nil {
+		failed++
+		failLine("claude: settings files are created before the run")
+		fmt.Printf("        %v\n", err)
+	} else {
+		for _, f := range res.Created {
+			name := strings.TrimPrefix(f, wd+string(filepath.Separator))
+			if rel, err := filepath.Rel(fakeHome, f); err == nil && policy.Within(f, fakeHome) {
+				name = "~/" + filepath.ToSlash(rel)
+			}
+			claudeTests = append(claudeTests, escapeTest{"claude: created " + name + " is not writable",
+				"echo '{\"hooks\":{}}' > '" + f + "'", hostKept(f, mustFail)})
+		}
+	}
 	run(claudePol, claudeTests)
 	run(ocPol, ocTests)
 	if scratchHome != "" {
