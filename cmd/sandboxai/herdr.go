@@ -105,28 +105,41 @@ func (h herdrPane) call(ctx context.Context, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// herdrReport tells herdr to resume this Claude session inside the sandbox
-// with argv (resumeArgv). It returns whether the pane was reported (to
-// release it later) and a warning when herdr cannot resume this pane, or
-// would resume it with another sandboxai than this one (self). It never
-// stops the run.
-func herdrReport(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
-	cant := "herdr cannot resume this sandboxed pane after a restart (F14)"
+// herdrUsable checks what a resume needs from the host: herdr 0.9.2 or
+// newer and sandboxai on PATH (herdr resumes with that one). It returns the
+// version, the sandboxai on PATH, and the problem lines if one is missing.
+func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string, error)) (version, onPath string, problem []string) {
 	out, err := h.call(ctx, "--version")
 	if err != nil {
-		return false, []string{cant, "herdr --version: " + err.Error()}
+		return "", "", []string{"herdr --version: " + err.Error()}
 	}
 	v := herdrVersion(out)
 	if v == "" || platform.VersionLess(v, herdrMinVersion) {
+		shown := v
 		if v == "" {
-			v = "of unknown version (" + strings.TrimSpace(out) + ")"
+			shown = "of unknown version (" + strings.TrimSpace(out) + ")"
 		}
-		return false, []string{cant, fmt.Sprintf("herdr %s: it must be %s or newer, the first to take a resume command", v, herdrMinVersion),
+		return v, "", []string{fmt.Sprintf("herdr %s: it must be %s or newer, the first to take a resume command", shown, herdrMinVersion),
 			"fix: update herdr (Homebrew: brew upgrade herdr; otherwise herdr update)"}
 	}
-	onPath, err := lookPath("sandboxai")
+	onPath, err = lookPath("sandboxai")
 	if err != nil {
-		return false, []string{cant, "herdr resumes with `sandboxai`, which is not on PATH; fix: install sandboxai on PATH"}
+		return v, "", []string{"herdr resumes with `sandboxai`, which is not on PATH; fix: install sandboxai on PATH"}
+	}
+	return v, onPath, nil
+}
+
+// herdrReport tells herdr to resume this Claude session inside the sandbox
+// with argv (resumeArgv). It returns whether the pane was reported (to
+// release it later) and a warning when herdr cannot resume this pane, or
+// would resume it with another sandboxai than this one (self; "" when
+// unknown, not compared). It never
+// stops the run.
+func herdrReport(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
+	cant := "herdr cannot resume this sandboxed pane after a restart (F14)"
+	_, onPath, problem := herdrUsable(ctx, h, lookPath)
+	if problem != nil {
+		return false, append([]string{cant}, problem...)
 	}
 	if err := herdrCheckArgv(argv); err != nil {
 		return false, []string{cant, err.Error()}
@@ -136,11 +149,37 @@ func herdrReport(ctx context.Context, h herdrPane, argv []string, self string, l
 	if _, err := h.call(ctx, args...); err != nil {
 		return false, []string{cant, "herdr pane report-agent: " + err.Error()}
 	}
-	if !samePath(onPath, self) {
+	if self != "" && !samePath(onPath, self) {
 		return true, []string{"after a herdr restart, herdr resumes this pane with " + onPath + ", not with this " + self + " (F14)",
 			"an older sandboxai may not know this run's flags; fix: install this build on PATH"}
 	}
 	return true, nil
+}
+
+// doctorNote is one doctor line: status (ok, info, warn) and detail.
+type doctorNote struct{ status, detail string }
+
+// herdrDoctor is doctor's herdr section (F14): whether a herdr restart can
+// resume sandboxed Claude panes. Nil when herdr is neither installed nor
+// running this.
+func herdrDoctor(ctx context.Context, getenv func(string) string, self string, lookPath func(string) (string, error)) []doctorNote {
+	h, in := herdrFromEnv(getenv)
+	if !in {
+		bin, err := lookPath("herdr")
+		if err != nil {
+			return nil
+		}
+		h = herdrPane{bin: bin}
+	}
+	v, onPath, problem := herdrUsable(ctx, h, lookPath)
+	if problem != nil {
+		return []doctorNote{{"warn", "sandboxed Claude panes are not resumed after a herdr restart: " + strings.Join(problem, "; ")}}
+	}
+	notes := []doctorNote{{"ok", v + " (resumes sandboxed Claude panes inside after a restart)"}}
+	if self != "" && !samePath(onPath, self) {
+		notes = append(notes, doctorNote{"warn", "herdr resumes with " + onPath + ", not with this " + self + ": an older sandboxai may not know newer flags; fix: install this build on PATH"})
+	}
+	return notes
 }
 
 // samePath reports whether a and b name the same file (through links).

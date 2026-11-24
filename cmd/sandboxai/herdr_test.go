@@ -184,3 +184,63 @@ func TestHerdrVersionStderr(t *testing.T) {
 		t.Errorf("got %q, %v", out, err)
 	}
 }
+
+// F14: doctor's herdr section: nothing without herdr, ok from 0.9.2, a
+// warning below it, without sandboxai on PATH or with another one there.
+func TestHerdrDoctor(t *testing.T) {
+	ctx := context.Background()
+	none := func(string) string { return "" }
+	if got := herdrDoctor(ctx, none, self, offPath); got != nil {
+		t.Errorf("no herdr: %v", got)
+	}
+	in := func(bin string) func(string) string {
+		return func(k string) string {
+			return map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": bin}[k]
+		}
+	}
+	other := filepath.Join(t.TempDir(), "sandboxai")
+	if err := os.WriteFile(other, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, version string
+		look          func(string) (string, error)
+		want          string // statuses and a detail part
+	}{
+		{"current", "0.9.5", onPath, "ok 0.9.5"},
+		{"old", "0.9.1", onPath, "warn sandboxed Claude panes are not resumed after a herdr restart: herdr 0.9.1: it must be 0.9.2 or newer"},
+		{"no sandboxai", "0.9.5", offPath, "warn sandboxed Claude panes are not resumed after a herdr restart: herdr resumes with `sandboxai`, which is not on PATH"},
+		{"other sandboxai", "0.9.5", func(string) (string, error) { return other, nil }, "ok 0.9.5 (resumes sandboxed Claude panes inside after a restart)|warn herdr resumes with " + other},
+	} {
+		h, _ := fakeHerdr(t, c.version, false)
+		var got []string
+		for _, n := range herdrDoctor(ctx, in(h.bin), self, c.look) {
+			got = append(got, n.status+" "+n.detail)
+		}
+		want := strings.Split(c.want, "|")
+		if len(got) != len(want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, want)
+			continue
+		}
+		for i := range want {
+			if !strings.HasPrefix(got[i], want[i]) {
+				t.Errorf("%s: line %d = %q, want prefix %q", c.name, i, got[i], want[i])
+			}
+		}
+	}
+	// Installed but not running in it: herdr from PATH.
+	h, _ := fakeHerdr(t, "0.9.5", false)
+	look := func(name string) (string, error) {
+		if name == "herdr" {
+			return h.bin, nil
+		}
+		return self, nil
+	}
+	if got := herdrDoctor(ctx, none, self, look); len(got) != 1 || got[0].status != "ok" {
+		t.Errorf("herdr on PATH: %v", got)
+	}
+	// The running binary unknown: no comparison, no false warning.
+	if got := herdrDoctor(ctx, none, "", look); len(got) != 1 {
+		t.Errorf("self unknown: %v", got)
+	}
+}

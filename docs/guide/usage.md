@@ -97,7 +97,8 @@ closed session does not come back; a crash or signal keeps it. sandboxai
 warns and herdr does not resume the pane with an older herdr, no `sandboxai`
 on `PATH`, or flags herdr refuses (an apostrophe or control character, more
 than 64 words or 8 KiB). It warns too when the `sandboxai` on `PATH` is not
-the one running (herdr resumes with the one on `PATH`).
+the one running (herdr resumes with the one on `PATH`). `sandboxai doctor`
+checks the same.
 
 ## Granting access
 
