@@ -109,7 +109,7 @@ func TestClaudeCredential(t *testing.T) {
 }
 
 // F55: on Linux the preset creates missing settings files in existing
-// .claude folders (inside they would be /dev/null, which Claude refuses);
+// .claude folders and a missing project .mcp.json (inside they would be /dev/null, which Claude refuses);
 // existing ones and missing folders stay untouched; macOS needs none.
 func TestClaudeAgentMissingSettings(t *testing.T) {
 	old := detect
@@ -130,7 +130,7 @@ func TestClaudeAgentMissingSettings(t *testing.T) {
 		}
 		p := Default(wd)
 		claudeAgent(&p, home, nil)
-		want := []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(wd, ".claude", "settings.local.json")}
+		want := []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(wd, ".claude", "settings.local.json"), filepath.Join(wd, ".mcp.json")}
 		if osName != "linux" {
 			want = nil
 		}
@@ -142,7 +142,11 @@ func TestClaudeAgentMissingSettings(t *testing.T) {
 			t.Fatalf("%s: created %q, %v; want %q", osName, res.Created, err, want)
 		}
 		for _, f := range want {
-			if b, err := os.ReadFile(f); err != nil || string(b) != "{}\n" {
+			content := "{}\n"
+			if filepath.Base(f) == ".mcp.json" {
+				content = "{\"mcpServers\":{}}\n" // Claude reports {} as invalid there
+			}
+			if b, err := os.ReadFile(f); err != nil || string(b) != content {
 				t.Fatalf("%s: %s = %q, %v", osName, f, b, err)
 			}
 		}
@@ -153,11 +157,11 @@ func TestClaudeAgentMissingSettings(t *testing.T) {
 		if res, err := p.MakeAgentFiles(); err != nil || len(res.Created) != 0 {
 			t.Fatalf("second call created %q, %v", res.Created, err)
 		}
-		// No .claude folder in the workdir: nothing to create there.
+		// No .claude folder in the workdir: only .mcp.json (project root).
 		p = Default(bare)
 		claudeAgent(&p, home, nil)
-		if slices.ContainsFunc(p.AgentFiles, func(f string) bool { return Within(f, bare) }) {
-			t.Fatalf("%s: files in a workdir without .claude: %q", osName, p.AgentFiles)
+		if slices.ContainsFunc(p.AgentFiles, func(f string) bool { return Within(f, bare) && filepath.Base(f) != ".mcp.json" }) {
+			t.Fatalf("%s: .claude files in a workdir without .claude: %q", osName, p.AgentFiles)
 		}
 	}
 }
@@ -735,6 +739,20 @@ func TestMakeAgentFilesGit(t *testing.T) {
 	}
 	if err := gitExclude(repo2, gitPattern("a\nb/.claude/settings.json")); err == nil {
 		t.Fatal("pattern with a line break written")
+	}
+
+	// A linked .claude: the file lands in the link's target, which this
+	// repo's git never sees; no line in its exclude file.
+	repo4 := t.TempDir()
+	git(repo4, "init", "-q")
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(repo4, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	local4 := filepath.Join(repo4, ".claude", "settings.local.json")
+	p = Policy{Workdir: repo4, AgentFiles: []string{local4}}
+	if res, err := p.MakeAgentFiles(); err != nil || !slices.Equal(res.Created, []string{local4}) || len(res.Excluded) != 0 {
+		t.Fatalf("linked .claude: %+v, %v", res, err)
 	}
 
 	// A .git file (worktree, submodule) names a folder the agent may have

@@ -411,7 +411,7 @@ func cmdRun(args []string) int {
 	defer cleanup()
 	if *dry {
 		if len(pol.AgentFiles) > 0 {
-			fmt.Fprintf(info, "sandboxai: a real run creates %s with {} (F55)\n", strings.Join(pol.AgentFiles, ", "))
+			fmt.Fprintf(info, "sandboxai: a real run creates %s with an empty config (F55)\n", strings.Join(pol.AgentFiles, ", "))
 		}
 	} else {
 		// After Start: a run that cannot start leaves no files behind.
@@ -471,14 +471,14 @@ func cmdRun(args []string) int {
 // printAgentFiles reports what MakeAgentFiles did (F55).
 func printAgentFiles(info io.Writer, res policy.AgentFiles, err error) {
 	if len(res.Created) > 0 {
-		fmt.Fprintf(info, "sandboxai: created %s with {} (inside, a missing settings file is not a regular file and Claude Code refuses it, F55)\n", strings.Join(res.Created, ", "))
+		fmt.Fprintf(info, "sandboxai: created %s with an empty config ({}; .mcp.json: {\"mcpServers\":{}}) (inside, a missing settings file is not a regular file and Claude Code refuses it, F55)\n", strings.Join(res.Created, ", "))
 	}
 	if len(res.Excluded) > 0 {
 		fmt.Fprintf(info, "sandboxai: kept out of git status with .git/info/exclude: %s\n", strings.Join(res.Excluded, ", "))
 	}
 	if err != nil {
 		platform.Warn(os.Stderr, err.Error(),
-			"Claude Code shows a Settings Error for these files and created ones may show up in git status; fix: create them on the host with the content {}")
+			"Claude Code shows a Settings Error for these files and created ones may show up in git status; fix: create them on the host with the content {} ({\"mcpServers\":{}} for .mcp.json)")
 	}
 }
 

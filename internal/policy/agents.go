@@ -552,13 +552,14 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 		// ~/.claude/settings.local.json is not read, so it may stay missing.
 		p.addMissingSettings(filepath.Join(dir, "settings.json"),
 			filepath.Join(p.Workdir, ".claude", "settings.json"),
-			filepath.Join(p.Workdir, ".claude", "settings.local.json"))
+			filepath.Join(p.Workdir, ".claude", "settings.local.json"),
+			filepath.Join(p.Workdir, ".mcp.json"))
 	}
 	return addClaudeSessionID(argv, newUUID)
 }
 
-// addMissingSettings records the settings files that are missing in an
-// existing folder. They are deny-write inside, and on Linux srt blocks a
+// addMissingSettings records the settings files (and .mcp.json) that are
+// missing in an existing folder. They are deny-write inside, and on Linux srt blocks a
 // missing one by mounting /dev/null there; Claude Code (2.1.331) refuses a
 // settings file that is not a regular file and skips it with a Settings
 // Error (F55). A missing folder is fine: srt mounts an empty folder there.
@@ -573,16 +574,26 @@ func (p *Policy) addMissingSettings(files ...string) {
 	}
 }
 
+// emptyConfig is the content of a created file: an empty JSON object, but
+// for .mcp.json, where Claude Code reports `{}` as invalid.
+func emptyConfig(f string) string {
+	if filepath.Base(f) == ".mcp.json" {
+		return "{\"mcpServers\":{}}\n"
+	}
+	return "{}\n"
+}
+
 // AgentFiles is what MakeAgentFiles did.
 type AgentFiles struct {
-	Created  []string // created with {}
+	Created  []string // created with an empty config (emptyConfig)
 	Excluded []string // of Created: added to the repo's .git/info/exclude
 }
 
-// MakeAgentFiles creates the files the preset recorded, each holding an
-// empty JSON object. Called by `run` right before the sandbox starts, never
+// MakeAgentFiles creates the files the preset recorded, each with an empty
+// config (emptyConfig). Called by `run` right before the sandbox starts, never
 // for a dry run. A file that appeared meanwhile (another run, the user) is
-// kept; O_EXCL also never follows a link. Created files below the workdir go
+// kept; O_EXCL refuses a link at the file itself (a linked folder above it
+// is the user's, G27). Created files below the workdir go
 // into the local .git/info/exclude of the repo it is in, so they are not
 // committed by accident: a committed settings.local.json would later share
 // the user's own permission rules (F55). One failure does not stop the
@@ -597,7 +608,7 @@ func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
 			continue
 		}
 		if err == nil {
-			_, err = fh.WriteString("{}\n")
+			_, err = fh.WriteString(emptyConfig(f))
 			if cerr := fh.Close(); err == nil {
 				err = cerr
 			}
@@ -610,10 +621,14 @@ func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
 			continue
 		}
 		res.Created = append(res.Created, f)
-		if root == "" || !Within(f, p.Workdir) {
+		// Through a linked .claude the file lands in the link's target, which
+		// this repo's git never sees: no line then.
+		realF, err1 := filepath.EvalSymlinks(f)
+		realRoot, err2 := filepath.EvalSymlinks(root)
+		if root == "" || !Within(f, p.Workdir) || err1 != nil || err2 != nil || !Within(realF, realRoot) {
 			continue
 		}
-		rel, err := filepath.Rel(root, f)
+		rel, err := filepath.Rel(realRoot, realF)
 		if err != nil {
 			continue
 		}
@@ -654,7 +669,12 @@ func gitExclude(root, pattern string) error {
 	if strings.ContainsAny(pattern, "\r\n") {
 		return errors.New("the path holds a line break")
 	}
-	info := filepath.Join(root, ".git", "info")
+	gitDir := filepath.Join(root, ".git")
+	git, err := os.Lstat(gitDir)
+	if err != nil || !git.IsDir() {
+		return fmt.Errorf("%s is not a folder", gitDir)
+	}
+	info := filepath.Join(gitDir, "info")
 	if err := os.Mkdir(info, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -668,9 +688,13 @@ func gitExclude(root, pattern string) error {
 		return err
 	}
 	err = appendOnce(fh, pattern, func(open os.FileInfo) error {
-		dirNow, err := os.Lstat(info)
-		if err != nil || !os.SameFile(dir, dirNow) {
-			return fmt.Errorf("%s changed while opening it", info)
+		for _, d := range []struct {
+			path string
+			was  os.FileInfo
+		}{{gitDir, git}, {info, dir}} {
+			if now, err := os.Lstat(d.path); err != nil || !os.SameFile(d.was, now) {
+				return fmt.Errorf("%s changed while opening it", d.path)
+			}
 		}
 		now, err := os.Lstat(file)
 		if err != nil || !now.Mode().IsRegular() || !os.SameFile(now, open) {
