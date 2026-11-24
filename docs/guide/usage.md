@@ -5,11 +5,11 @@
 ```
 sandboxai run [flags] -- CMD [ARGS...]   # any command
 sandboxai run [flags]                    # no command: runs Claude Code
-sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key, setup-token or host login, never visible inside)
+sandboxai run [flags] claude [ARGS...]   # Claude Code preset (API key, setup-token, saved token or host login, never visible inside)
 sandboxai run [flags] opencode [ARGS...] # OpenCode preset (anthropic/openai key from env or `opencode auth login`, GitHub Copilot login)
 sandboxai run [flags] zsh|bash [ARGS...] # shell preset (own rc + history in ~/.local/state/sandboxai/shell/)
 sandboxai allow [list]                   # show saved allowances
-sandboxai allow KIND VALUE...            # save for every run; KIND: net|read|write|env
+sandboxai allow KIND VALUE...            # save for every run; KIND: net|read|write|env|git
 sandboxai allow rm KIND VALUE...         # remove (an entry that is not saved: nothing removed, exit 1)
 sandboxai allow [rm] web-search          # strict mode: still allow the model API's web search
 sandboxai allow [rm] local-ports         # dev servers may listen; the agent can reach localhost
@@ -29,6 +29,7 @@ sandboxai help                           # also -h/--help on any command; works 
 | `--allow-net HOST` | HTTPS to `HOST` (`example.com`, `*.example.com`, `example.com:8443`), repeatable |
 | `--allow-read PATH` | extra readable path (not `/`, `~` or a parent of `~`; on WSL2 not a Windows drive, `/mnt` or a Windows user profile), repeatable |
 | `--allow-write PATH` | extra writable path (same limits as `--allow-read`), repeatable |
+| `--allow-git REPO` | git push/fetch to `HOST/OWNER/REPO` with your host git login (see [git push](#git-push)), repeatable |
 | `--secret NAME` | API via the proxy without the key: `anthropic`, `openai` |
 | `--env NAME` | pass a non-secret env var through (`*_TOKEN`, `*_KEY`, … refused; use `--secret`), repeatable |
 | `--strict` | strict mode for this run (see below) |
@@ -167,6 +168,43 @@ sandboxai allow rm net gitlab.mycorp.com
 - The file is host-only: the agent can neither read nor change it, and a repo
   cannot add to it.
 - Changes take effect on the next start.
+
+### Policy files
+
+For a setup you want to review or share, put it in a JSON file and pass it
+with `--policy FILE` (flags and saved allowances add to it). A route gives
+the agent any HTTP API the same way as `--secret`: the agent gets a base URL
+and a placeholder key, and the proxy adds the real key from your host env.
+
+```json
+{
+  "read_only": ["/home/me/datasets"],
+  "read_write": ["/home/me/scratch"],
+  "network": {
+    "allow_domains": ["registry.npmjs.org"],
+    "routes": [
+      {"name": "mistral", "upstream": "https://api.mistral.ai",
+       "header": "Authorization", "prefix": "Bearer ",
+       "secret_from": "MISTRAL_API_KEY", "base_url_env": "MISTRAL_BASE_URL"}
+    ]
+  },
+  "env": ["PATH", "HOME", "LANG", "TERM", "USER", "LOGNAME", "SHELL", "TMPDIR", "NODE_ENV"],
+  "set_env": {"CI": "1"}
+}
+```
+
+Inside, this run sees `MISTRAL_BASE_URL=http://mistral.sandboxai.internal`
+and `MISTRAL_API_KEY=sandboxai-injected-by-proxy`. Other keys: `strict`,
+`allow_web_search`, `allow_local_ports`, `network.git_repos`, `deny`,
+`deny_write`, `hide_read`.
+
+- Paths must be absolute (no `~`); the same checks as for flags apply.
+- `env` replaces the default pass-through list, so list `PATH`, `HOME`, …
+  too (gaps F56).
+- A file can add to the built-in denies and the hidden home but never drop them.
+- A policy file is trusted: it can widen access within those checks. Only
+  use files you wrote or reviewed; sandboxai never loads one from the
+  project by itself (ADR 0009).
 
 ### Strict mode
 

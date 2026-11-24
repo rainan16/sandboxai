@@ -32,4 +32,4 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
   - macOS: its standalone server needs local ports; never turned on by the preset, a run without them stops with the fix (F54);
   - GitHub Copilot: placeholder login imported inside the sandbox (never by the host binary), proxy adds the host login's token; optional route; cleanup protects parallel runs.
 - No extra layers, no telemetry (0017): no context layers, code maps, learnings stores or third-party hooks/MCP without a new ADR; tools/deps with telemetry on by default are rejected.
-- Releases (0019): SemVer 2.0.0 is mandatory, plain `X.Y.Z` (alpha tags ended with 0.1.0-alpha.10, next 0.2.0); `make release` refuses anything else; 0.x minor = features/breaking, patch = fixes; 0.x are GitHub pre-releases.
+- Releases (0019): SemVer 2.0.0 is mandatory, plain `X.Y.Z` (no alpha tags since 0.2.0); `make release` refuses anything else; 0.x minor = features/breaking, patch = fixes; 0.x are GitHub pre-releases.
