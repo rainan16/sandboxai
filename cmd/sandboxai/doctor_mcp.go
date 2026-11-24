@@ -42,6 +42,14 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 	if err != nil {
 		return fail(errors.New("claude not found in PATH: --fix-mcp checks the connection with `claude mcp get`"))
 	}
+	// SetClaudeMCPEntry refuses a link (the rename would replace it): say so
+	// before the backup, a copy of the login no change follows.
+	cfg := filepath.Join(home, ".claude.json")
+	if fi, err := os.Lstat(cfg); err != nil {
+		return fail(err)
+	} else if !fi.Mode().IsRegular() {
+		return fail(fmt.Errorf("%s is not a regular file (a link?): --fix-mcp would replace it; run the commands `sandboxai doctor` prints instead", cfg))
+	}
 	// Claude Code 2.1.331 re-reads ~/.claude.json before it saves, so an open
 	// session keeps the change (tested), but it runs the old server until
 	// restarted; other versions are untested.
@@ -63,7 +71,8 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 		return def
 	}
 	// A user-scope server is checked outside every project: Claude ranks a
-	// project or local server of the same name above it.
+	// project or local server of the same name above it. `claude mcp get`
+	// adds no projects entry for it to ~/.claude.json (tested, 2.1.331).
 	neutral, err := os.MkdirTemp("", "sandboxai-mcp-")
 	if err != nil {
 		return fail(err)
@@ -72,7 +81,7 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 	backup := ""
 	failed := 0
 	for _, s := range todo {
-		fmt.Fprintf(out, "\nMCP server %q (%s scope): mcp-remote -> %s server, token kept on the host\n", s.Name, s.ClaudeScope, mcpType(s.New))
+		fmt.Fprintf(out, "\nMCP server %q (%s scope): mcp-remote -> %s server, headers kept on the host\n", s.Name, s.ClaudeScope, mcpType(s.New))
 		for _, n := range s.Notes {
 			if !strings.HasPrefix(n, "test it on the host") { // this command tests itself
 				fmt.Fprintln(out, "  note: "+n)
@@ -137,15 +146,14 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 }
 
 // backupClaudeConfig copies ~/.claude.json next to itself (owner-only: it
-// holds the login) under a name no earlier backup has.
+// holds the login) under a new unique name, like the printed fix's mktemp.
 func backupClaudeConfig(home string) (string, error) {
 	src := filepath.Join(home, ".claude.json")
 	b, err := os.ReadFile(src)
 	if err != nil {
 		return "", fmt.Errorf("cannot back up %s: %w", src, err)
 	}
-	dst := src + ".sandboxai-bak-" + time.Now().Format("20060102-150405")
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(home, ".claude.json.sandboxai-bak-*") // 0600
 	if err != nil {
 		return "", fmt.Errorf("cannot back up %s: %w", src, err)
 	}
@@ -154,10 +162,10 @@ func backupClaudeConfig(home string) (string, error) {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(dst)
+		_ = os.Remove(f.Name())
 		return "", fmt.Errorf("cannot back up %s: %w", src, err)
 	}
-	return dst, nil
+	return f.Name(), nil
 }
 
 // mcpStatus is the Status line of `claude mcp get`, or a placeholder.

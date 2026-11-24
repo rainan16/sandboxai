@@ -213,15 +213,19 @@ host copy.
 A local server that only wraps a remote one (`npx mcp-remote https://… --header
 'Authorization: Bearer ${TOKEN}'`) does not work inside: with an `env` block
 it stays on the host, without one it is copied in but `${TOKEN}` is not set
-there. A literal token in its args keeps it on the host. `sandboxai doctor`
+there. A literal token in its args keeps it on the host: any header not set
+from `${VAR}` counts as one, except `Accept`, `Content-Type`, `User-Agent`,
+`Cache-Control` and `MCP-Protocol-Version` with a plain value. `sandboxai doctor`
 names such servers; `sandboxai doctor --fix-mcp` re-adds one as an `http`
 server with the same headers (it asks first, backs up `~/.claude.json`, checks
 the connection and offers to put the old entry back), or doctor prints the
 `claude mcp` commands to do it by hand. The server then works inside with the
 token kept on the host. Close other Claude Code sessions first: they run the
 old server until restarted (2.1.331 keeps the change when it saves
-`~/.claude.json`; other versions untested). The header must read its secret from `${VAR}` set in
-your shell; doctor prints no command that would show a literal secret.
+`~/.claude.json`; other versions untested). A header with a secret must read
+it from `${VAR}` set in your shell; doctor prints no command that would
+show a literal secret. `--fix-mcp` refuses a linked `~/.claude.json` (it would
+replace the link); use the printed commands there.
 
 ### Developing skills
 

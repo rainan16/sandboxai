@@ -51,7 +51,7 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 		t.Fatalf("host-only %q, want %q (routed and plain servers are not host-only)", order, want)
 	}
 	if f := got["|hub"].Fix; !slices.Equal(f, []string{
-		"cp -n ~/.claude.json ~/.claude.json.sandboxai-bak",
+		`b=$(mktemp ~/.claude.json.sandboxai-bak-XXXXXX) && cp ~/.claude.json "$b" && echo "undo: cp '$b' ~/.claude.json"`,
 		"claude mcp remove --scope user 'hub'",
 		"claude mcp add --transport http --scope user 'hub' 'https://hub.example.com/mcp' --header 'Authorization: Bearer ${MCP_FIX_TOKEN}'",
 	}) {
@@ -103,6 +103,41 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 	}
 	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/mcp","--transport","http-only","--header","A: Bearer ${T}"]}`)) {
 		t.Fatal("${VAR} header counted as a literal secret")
+	}
+	// Fail closed: only known plain headers with no token-like value pass.
+	for raw, want := range map[string]bool{
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Accept: application/json"]}`:                              false,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","mcp-protocol-version: 2025-06-18"]}`:                      false,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","X-Tenant: abc123"]}`:                                      true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","X-Api-Key: abc"]}`:                                        true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","User-Agent: a1b2c3d4e5f6g7h8i9j0k1"]}`:                    true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","no colon"]}`:                                              true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Cache-Control: dGhpc2lzYXZlcnlzZWNyZXRrZXk9PQ=="]}`:       true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","User-Agent: ${UA:-sk-live}"]}`:                            true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Accept-Token: abc"]}`:                                     true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","User-Agent: 48213977561203984471"]}`:                      true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Cache-Control: ab12cd34ef56"]}`:                           true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","User-Agent: Zx8kQ2pL9vR4tY7wB1n+Hc5Jm3Df6Gs0Ka2/Pq8Wr"]}`: true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Accept: zx8kq2pl9vr4ty7w"]}`:                              true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","User-Agent: Mozilla/5.0"]}`:                               true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Accept: application/vnd.api+json"]}`:                      false,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--header","Cache-Control: no-cache, max-age=0"]}`:                    false,
+	} {
+		if mcpHasSecrets([]byte(raw)) != want {
+			t.Fatalf("mcpHasSecrets(%s) = %v, want %v", raw, !want, want)
+		}
+	}
+	// A plain header comes along in the printed command; the ${VAR} checks
+	// apply to the others.
+	var plain MCPHostOnly
+	mcpRemoteFix(&plain, []byte(`{"command":"npx","args":["mcp-remote","https://a.example.com/mcp","--header","Accept: application/json","--header","Authorization: Bearer ${MCP_FIX_TOKEN}"],"env":{"N":"1"}}`))
+	var works MCPHostOnly
+	mcpRemoteFix(&works, []byte(`{"command":"npx","args":["mcp-remote","https://a.example.com/mcp","--header","Accept: application/json"]}`))
+	if works.Fix != nil {
+		t.Fatalf("plain headers, no env (works inside) but a fix: %+v", works)
+	}
+	if len(plain.Fix) != 3 || !strings.Contains(plain.Fix[2], "--header 'Accept: application/json' --header 'Authorization: Bearer ${MCP_FIX_TOKEN}'") {
+		t.Fatalf("plain header fix %q, notes %q", plain.Fix, plain.Notes)
 	}
 	if s := got["|noenvliteral"]; s.Inside {
 		t.Fatalf("noenvliteral: %+v, want kept on the host", s)

@@ -135,10 +135,13 @@ func TestFixMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if code := fixMCP(strings.NewReader("y\n"), &out, true); code == 0 || !strings.Contains(out.String(), "not a regular file") {
+	if code := fixMCP(strings.NewReader("y\n"), &out, true); code == 0 || strings.Contains(out.String(), "close other") {
 		t.Fatalf("linked config: exit %d\n%s", code, out.String())
 	}
 	if fi, _ := os.Lstat(filepath.Join(home, ".claude.json")); fi.Mode()&os.ModeSymlink == 0 || hubEntry(t, home) != fixMCPOld {
 		t.Fatal("linked config replaced or changed")
+	}
+	if b, _ := filepath.Glob(filepath.Join(home, ".claude.json.sandboxai-bak-*")); len(b) != 0 {
+		t.Fatalf("backup %q left although nothing changed", b)
 	}
 }

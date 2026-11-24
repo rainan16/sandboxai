@@ -152,6 +152,33 @@ var tokenLike = regexp.MustCompile(`^[A-Za-z0-9_\-.~]{20,}$`)
 // secretParam: a query parameter named like a credential.
 var secretParam = regexp.MustCompile(`(?i)key|token|secret|pass|auth|sig|cred`)
 
+// plainHeader: headers known to carry no secret. Fail closed (hard
+// requirement 3): any other name counts as one, X-Tenant: abc123 too.
+var plainHeader = regexp.MustCompile(`(?i)^(accept|content-type|user-agent|cache-control|mcp-protocol-version)$`)
+
+// plainValue: what such a header plainly holds (application/json,
+// 2025-06-18, no-cache, max-age=0): lower case, short, no ${ (a default
+// could be a secret). Mixed case (base64, Mozilla/5.0) counts as a secret.
+var plainValue = regexp.MustCompile(`^[a-z0-9.*/+;=, -]{0,64}$`)
+
+// headerLiteral: a "Name: value" header that may hold a literal secret:
+// anything but [Scheme ]${VAR} or a plainHeader with a plainValue whose
+// words (at space , ;) over 10 characters have no digit (2025-06-18 has 10).
+// No colon counts: it cannot be read.
+func headerLiteral(h string) bool {
+	k, v, ok := strings.Cut(h, ":")
+	if !ok {
+		return true
+	}
+	v = strings.TrimSpace(v)
+	if headerRef.MatchString(v) {
+		return false
+	}
+	mixed := func(w string) bool { return len(w) > 10 && strings.ContainsAny(w, "0123456789") }
+	return !plainHeader.MatchString(strings.TrimSpace(k)) || !plainValue.MatchString(v) ||
+		slices.ContainsFunc(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(" ,;", r) }), mixed)
+}
+
 // isToken: long, letters and digits mixed (an API key, not a word).
 func isToken(s string) bool {
 	return tokenLike.MatchString(s) && strings.ContainsAny(s, "0123456789") &&
@@ -159,9 +186,9 @@ func isToken(s string) bool {
 }
 
 // literalSecret names where an mcp-remote wrapper may hold a literal secret
-// (URL user, token-like path segment or query value; a header value that is
-// not just [Scheme ]${VAR}), or "". strict (a command doctor prints) also
-// counts any query or fragment.
+// (URL user, token-like path segment or query value; a header per
+// headerLiteral), or "". strict (a command doctor prints) also counts any
+// query or fragment.
 func (r mcpRemote) literalSecret(strict bool) string {
 	if r.url.User != nil {
 		return "its URL has a user"
@@ -179,17 +206,15 @@ func (r mcpRemote) literalSecret(strict bool) string {
 			return "its URL path has a token-like part"
 		}
 	}
-	for _, h := range r.headers {
-		if _, v, ok := strings.Cut(h, ":"); !ok || !headerRef.MatchString(strings.TrimSpace(v)) {
-			return "a header value is not just [Scheme ]${VAR}"
-		}
+	if slices.ContainsFunc(r.headers, headerLiteral) {
+		return "a header value is not just [Scheme ]${VAR} (only Accept, Content-Type, User-Agent, Cache-Control and MCP-Protocol-Version may hold a short plain value)"
 	}
 	return ""
 }
 
 // mcpRemoteLiteral: an mcp-remote wrapper with a literal secret in its args;
 // the sync keeps it on the host (hard requirement 3). Looser than
-// parseMCPRemote: any launcher and options, every --header value and URL.
+// parseMCPRemote: any launcher and options, every --header and URL.
 func mcpRemoteLiteral(raw json.RawMessage) bool {
 	var s struct {
 		Args []string `json:"args"`
@@ -228,6 +253,13 @@ func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
 	if !ok || r.url.Scheme != "https" || len(r.headers) == 0 || strings.Contains(r.rawURL, "${") {
 		return // no headers: nothing to keep on the host, no route
 	}
+	token := func(hd string) bool {
+		_, v, _ := strings.Cut(hd, ":")
+		return headerRef.MatchString(strings.TrimSpace(v)) || headerLiteral(hd)
+	}
+	if len(r.env) == 0 && !slices.ContainsFunc(r.headers, token) {
+		return // plain headers, no env: copied in and works as it is
+	}
 	if where := r.literalSecret(true); where != "" {
 		h.Notes = []string{where + ", which may be a secret: no command printed; move the secret into an environment variable (${VAR} in a header), then run doctor again"}
 		return
@@ -242,7 +274,11 @@ func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
 			return
 		}
 		headers[k] = strings.TrimSpace(v)
-		v2 := headerRef.FindStringSubmatch(strings.TrimSpace(v))[1]
+		m := headerRef.FindStringSubmatch(strings.TrimSpace(v))
+		if m == nil {
+			continue // a plain value such as Accept: application/json
+		}
+		v2 := m[1]
 		if _, inServer := r.env[v2]; inServer {
 			h.Notes = []string{"header variable " + v2 + " is set in the server's env: Claude takes header variables from its own environment, so export " + v2 + " in your shell instead, then run doctor again"}
 			return
@@ -274,12 +310,16 @@ func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
 		sort.Strings(keys)
 		notes = append(notes, "its env ("+strings.Join(keys, ", ")+") no longer applies: Claude Code connects itself, without mcp-remote")
 	}
-	notes = append(notes, "test it on the host with `claude mcp list`; to undo: cp ~/.claude.json.sandboxai-bak ~/.claude.json")
+	// A new backup file per run (mktemp: unique, owner-only), named by the
+	// command itself: a fixed name would keep an old backup (cp -n) or lose
+	// the good one on a re-run, and the undo would bring back the wrong file
+	// (projects, servers, login).
+	notes = append(notes, "test it on the host with `claude mcp list`; to undo, run the `cp` line the first command printed")
 	entry, err := json.Marshal(map[string]any{"type": transport, "url": r.rawURL, "headers": headers})
 	if err != nil {
 		return
 	}
-	h.Fix = []string{"cp -n ~/.claude.json ~/.claude.json.sandboxai-bak", cd + "claude mcp remove --scope " + claudeScope + " " + ShellQuote(name), add}
+	h.Fix = []string{`b=$(mktemp ~/.claude.json.sandboxai-bak-XXXXXX) && cp ~/.claude.json "$b" && echo "undo: cp '$b' ~/.claude.json"`, cd + "claude mcp remove --scope " + claudeScope + " " + ShellQuote(name), add}
 	h.Notes, h.Old, h.New, h.ClaudeScope, h.Dir = notes, raw, entry, claudeScope, scope
 }
 
