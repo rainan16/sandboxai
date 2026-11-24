@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -89,6 +90,13 @@ func cmdDoctor(args []string) int {
 	// allowances too, and say "not checked" without them.
 	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
 	doctorOpenCode(cfg, cfgErr)
+	self, _ := os.Executable()
+	if notes := herdrDoctor(context.Background(), os.Getenv, self, exec.LookPath); notes != nil {
+		fmt.Println("\nmultiplexer: herdr")
+		for _, n := range notes {
+			doctorLine(n.status, "herdr", n.detail)
+		}
+	}
 
 	fmt.Println("\nconfig")
 	if cfgErr != nil {

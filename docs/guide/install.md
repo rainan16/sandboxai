@@ -74,6 +74,9 @@ sandboxai doctor --test   # also runs the escape tests (45 on macOS, 37 on Linux
   the update command, when no TUI renderer is chosen on the host, and about
   secrets in Claude settings; the OpenCode version when installed, and
   secrets in its config
+- herdr, when installed or running sandboxai: its version (warns below 0.9.2,
+  which can't resume sandboxed Claude panes after a restart) and whether the
+  `sandboxai` on `PATH`, which herdr resumes with, is this one
 - your saved allowances, strict mode and local ports (on Linux, saved local
   ports are a FAIL: runs refuse them); a `HOME` other than your account's
   home (both stay hidden, so tools on `PATH` under your real home fail inside)
