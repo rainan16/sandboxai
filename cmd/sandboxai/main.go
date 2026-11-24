@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -450,8 +451,31 @@ func cmdRun(args []string) int {
 		}
 		return 0
 	}
+	// F14: in herdr, report this pane so a herdr restart resumes the session
+	// inside the sandbox, not with herdr's own `claude --resume`.
+	flags := runFlags(args, fs.Args())
+	herdr, inHerdr := herdrFromEnv(os.Getenv)
+	herdrHeld := false
+	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && id != "" && platform.IsTerminal(os.Stdin) {
+		self, _ := os.Executable()
+		var warn []string
+		herdrHeld, warn = herdrReport(ctx, herdr, resumeArgv(flags, "--resume", id), self, exec.LookPath)
+		if warn != nil {
+			platform.Warn(os.Stderr, warn...)
+		}
+	}
+	if herdrHeld && ctx.Err() != nil { // a signal during the report: Claude never starts
+		herdrRelease(herdr)
+		herdrHeld = false
+	}
 	sigs.running.Store(true)
 	code, err := b.Run(ctx, sess)
+	// Keep the pane resumable after a signal (herdr stopping ends the run
+	// that way) and a crash; release it after a normal exit or a start that
+	// failed (no session saved).
+	if _, stopped := sigs.exitCode(); herdrHeld && !stopped && (err != nil || code == 0) {
+		herdrRelease(herdr)
+	}
 	// srt exits 0 when a signal killed the command, so 0 can't tell a stop
 	// from success; an exit code the command chose itself (e.g. a TERM trap)
 	// is kept.
@@ -465,7 +489,7 @@ func cmdRun(args []string) int {
 	if agent == "claude" && platform.IsTerminal(os.Stdin) {
 		home, _ := os.UserHomeDir()
 		saved := func(id string) bool { return policy.ClaudeSessionSaved(home, id) }
-		if hint := claudeResumeHint(runFlags(args, fs.Args()), policy.ClaudeResume(argv), saved, code); hint != "" {
+		if hint := claudeResumeHint(flags, policy.ClaudeResume(argv), saved, code); hint != "" {
 			fmt.Fprintln(os.Stderr, hint)
 		}
 	}
@@ -510,21 +534,28 @@ func runFlags(args, cmd []string) []string {
 // it (quitting before the first message saves nothing); --continue only
 // after a clean exit (a failed --continue found no session).
 func claudeResumeHint(flags []string, s policy.ClaudeSession, saved func(string) bool, code int) string {
-	var resume string
+	var argv []string
 	switch {
 	case s.ID != "" && saved(s.ID):
-		resume = "--resume " + s.ID
+		argv = resumeArgv(flags, "--resume", s.ID)
 	case s.Continue && code == 0:
-		resume = "--continue"
+		argv = resumeArgv(flags, "--continue")
 	default:
 		return ""
 	}
-	words := []string{"sandboxai", "run"}
-	for _, f := range flags {
-		words = append(words, shellWord(f))
+	words := make([]string, len(argv))
+	for i, w := range argv {
+		words[i] = shellWord(w)
 	}
-	return fmt.Sprintf("sandboxai: resume in the sandbox: %s claude %s\n"+
-		"           (not `claude --resume` above: it runs without the sandbox)", strings.Join(words, " "), resume)
+	return fmt.Sprintf("sandboxai: resume in the sandbox: %s\n"+
+		"           (not `claude --resume` above: it runs without the sandbox)", strings.Join(words, " "))
+}
+
+// resumeArgv is the command that resumes Claude inside the sandbox with this
+// run's sandboxai flags: printed after Claude exits, and herdr's resume
+// command (F14).
+func resumeArgv(flags []string, resume ...string) []string {
+	return slices.Concat([]string{"sandboxai", "run"}, flags, []string{"claude"}, resume)
 }
 
 // shellWord quotes s for a POSIX shell when it needs it.
