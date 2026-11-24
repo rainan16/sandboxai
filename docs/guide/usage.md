@@ -215,7 +215,9 @@ names such servers; `sandboxai doctor --fix-mcp` re-adds one as an `http`
 server with the same headers (it asks first, backs up `~/.claude.json`, checks
 the connection and offers to put the old entry back), or doctor prints the
 `claude mcp` commands to do it by hand. The server then works inside with the
-token kept on the host. The header must read its secret from `${VAR}` set in
+token kept on the host. Close other Claude Code sessions first: they run the
+old server until restarted (2.1.331 keeps the change when it saves
+`~/.claude.json`; other versions untested). The header must read its secret from `${VAR}` set in
 your shell; doctor prints no command that would show a literal secret.
 
 ### Developing skills

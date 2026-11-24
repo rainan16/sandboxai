@@ -88,6 +88,9 @@ func TestFixMCP(t *testing.T) {
 			if code := fixMCP(strings.NewReader(c.answers), &out, true); code != c.wantCode {
 				t.Fatalf("exit %d, want %d\n%s", code, c.wantCode, out.String())
 			}
+			if !strings.Contains(out.String(), "close other Claude Code sessions first") {
+				t.Fatalf("no warning about open sessions\n%s", out.String())
+			}
 			if got := hubEntry(t, home); got != c.wantEntry {
 				t.Fatalf("hub entry %s, want %s\n%s", got, c.wantEntry, out.String())
 			}

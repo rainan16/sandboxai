@@ -42,6 +42,10 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 	if err != nil {
 		return fail(errors.New("claude not found in PATH: --fix-mcp checks the connection with `claude mcp get`"))
 	}
+	// Claude Code 2.1.331 re-reads ~/.claude.json before it saves, so an open
+	// session keeps the change (tested), but it runs the old server until
+	// restarted; other versions are untested.
+	fmt.Fprintln(out, "close other Claude Code sessions first: they keep the old server until restarted, and a Claude Code version other than the tested 2.1.331 may save its copy of ~/.claude.json over the change")
 	r := bufio.NewReader(in)
 	ask := func(q string, def bool) bool {
 		fmt.Fprint(out, q)
