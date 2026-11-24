@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,8 +23,18 @@ import (
 func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	test := fs.Bool("test", false, "run escape tests")
+	fixMCPFlag := fs.Bool("fix-mcp", false, "re-add MCP servers doctor can fix (mcp-remote wrappers) so they work inside; asks first")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
+	}
+	if *fixMCPFlag {
+		if *test {
+			return fail(errors.New("--fix-mcp and --test: run them one at a time"))
+		}
+		if os.Getenv("SANDBOX_RUNTIME") != "" {
+			return fail(errors.New("--fix-mcp changes your host Claude config: run it outside the sandbox"))
+		}
+		return fixMCP(os.Stdin, os.Stdout, platform.IsTerminal(os.Stdin))
 	}
 	p := platform.Detect()
 	fmt.Printf("sandboxai %s  %s/%s\n\n", version, p.OS, p.Arch)
@@ -394,6 +405,9 @@ func doctorMCP() {
 			status, detail = "warn", detail+"; it only wraps a remote server (mcp-remote), which works inside with the token kept on the host after:"
 		}
 		doctorLine(status, "mcp", detail)
+		if len(s.Fix) > 0 {
+			fmt.Println("                      `sandboxai doctor --fix-mcp` does it for you (asks first, backs up, checks, rolls back), or by hand:")
+		}
 		for _, c := range s.Fix {
 			fmt.Println("                      " + c)
 		}

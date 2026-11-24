@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +32,7 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 	    "noenvliteral": {"command": "npx", "args": ["mcp-remote", "https://nl.example.com/mcp", "--header", "Authorization: Bearer sk-nl"]},
 	    "pathtoken": {"command": "npx", "args": ["mcp-remote", "https://p.example.com/s/a1b2c3d4e5f6g7h8i9j0k1/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
 	    "win": {"command": "cmd", "args": ["/c", "npx", "-y", "mcp-remote", "https://w.example.com/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "dup": {"command": "npx", "args": ["mcp-remote", "https://dup.example.com/mcp", "--header", "X: ${MCP_FIX_TOKEN}", "--header", "X: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
 	    "sse": {"command": "npx", "args": ["mcp-remote", "https://s.example.com/v1/sse", "--header", "Authorization: Bearer ${MCP_FIX_TOKEN}"], "env": {"N": "1"}}
 	  },
 	  "projects": {"/work/p'1": {"mcpServers": {"hub": {"command": "npx", "args": ["-y", "mcp-remote", "https://hub.example.com/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"X": "1"}}}}}
@@ -44,22 +46,32 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 		got[s.Scope+"|"+s.Name] = s
 		order = append(order, s.Scope+"|"+s.Name)
 	}
-	want := []string{"|default", "|hub", "|literal", "|local", "|mixed", "|noenv", "|noenvliteral", "|otherflag", "|pathtoken", "|query", "|serverenv", "|sse", "|unset", "|win", "/work/p'1|hub"}
+	want := []string{"|default", "|dup", "|hub", "|literal", "|local", "|mixed", "|noenv", "|noenvliteral", "|otherflag", "|pathtoken", "|query", "|serverenv", "|sse", "|unset", "|win", "/work/p'1|hub"}
 	if !slices.Equal(order, want) {
 		t.Fatalf("host-only %q, want %q (routed and plain servers are not host-only)", order, want)
 	}
 	if f := got["|hub"].Fix; !slices.Equal(f, []string{
-		"cp ~/.claude.json ~/.claude.json.sandboxai-bak",
+		"cp -n ~/.claude.json ~/.claude.json.sandboxai-bak",
 		"claude mcp remove --scope user 'hub'",
 		"claude mcp add --transport http --scope user 'hub' 'https://hub.example.com/mcp' --header 'Authorization: Bearer ${MCP_FIX_TOKEN}'",
 	}) {
 		t.Fatalf("hub fix %q", f)
 	}
+	// --fix-mcp writes New: it must be the routable entry; Old is the
+	// current one, for rollback.
+	if h := got["|hub"]; h.ClaudeScope != "user" || h.Dir != "" || !strings.Contains(string(h.Old), "mcp-remote") {
+		t.Fatalf("hub plan %+v", h)
+	} else if _, _, ok := mcpRoute("", "hub", h.New); !ok {
+		t.Fatalf("hub new entry %s is not routable", h.New)
+	}
+	if h := got["/work/p'1|hub"]; h.ClaudeScope != "local" || h.Dir != "/work/p'1" {
+		t.Fatalf("project plan %+v", h)
+	}
 	if n := got["|hub"].Notes; len(n) != 3 || !strings.Contains(n[1], "NODE_OPTIONS") || !strings.Contains(n[2], "undo") {
 		t.Fatalf("hub notes %q", n)
 	}
 	// No fix wherever printing it could show a secret.
-	for _, k := range []string{"|literal", "|serverenv", "|query", "|mixed", "|default", "|pathtoken", "|noenvliteral"} {
+	for _, k := range []string{"|literal", "|serverenv", "|query", "|mixed", "|default", "|pathtoken", "|noenvliteral", "|dup"} {
 		s := got[k]
 		if len(s.Fix) != 0 || len(s.Notes) != 1 {
 			t.Fatalf("%s: %+v, want no fix and one note", k, s)
@@ -103,5 +115,46 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 	}
 	if f := got["/work/p'1|hub"].Fix; len(f) != 3 || !strings.HasPrefix(f[2], `cd '/work/p'\''1' && claude mcp add --transport http --scope local 'hub' `) {
 		t.Fatalf("project fix %q", f)
+	}
+}
+
+// --fix-mcp's write: only when the entry is still what doctor read, in the
+// right scope, the rest of the file kept.
+func TestSetClaudeMCPEntry(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".claude.json")
+	cfg := `{"keep":1,"mcpServers":{"a":{"command":"x"}},"projects":{"/p":{"mcpServers":{"a":{"command":"y"}},"trust":true},"/odd":"not an object"}}`
+	if err := os.WriteFile(path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetClaudeMCPEntry(home, "/p", "a", []byte(`{"command":"x"}`), []byte(`{"type":"http"}`)); err == nil {
+		t.Fatal("wrote although the project entry differs from the one given")
+	}
+	if err := SetClaudeMCPEntry(home, "/p", "a", []byte(`{"command": "y"}`), []byte(`{"type":"http"}`)); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	var got map[string]any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	proj := got["projects"].(map[string]any)["/p"].(map[string]any)
+	if got["keep"] != 1.0 || got["mcpServers"].(map[string]any)["a"].(map[string]any)["command"] != "x" ||
+		proj["trust"] != true || proj["mcpServers"].(map[string]any)["a"].(map[string]any)["type"] != "http" {
+		t.Fatalf("after the write: %s", b)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v, want 0600", fi.Mode())
+	}
+	if got["trust"] != nil || got["projects"].(map[string]any)["/odd"] != "not an object" {
+		t.Fatalf("project keys leaked to the top or another project changed: %s", b)
+	}
+	// Harmless query, no headers: copied in as before; a token-like query
+	// value keeps it on the host.
+	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse?client=myapp"]}`)) {
+		t.Fatal("harmless query kept on the host")
+	}
+	if !mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse?key=a1b2c3d4e5f6g7h8i9j0k1"]}`)) {
+		t.Fatal("token in the query copied in")
 	}
 }

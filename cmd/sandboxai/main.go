@@ -139,6 +139,7 @@ Usage:
   sandboxai login claude                     save a one-year Claude token (runs claude setup-token) for long runs
   sandboxai logout claude                    delete the saved token
   sandboxai doctor [--test]                  check the host; --test also runs escape tests
+  sandboxai doctor --fix-mcp                 make MCP servers doctor flags work inside (asks first)
   sandboxai version                          print the version
 
 Run flags (before the command; anything after it goes to the command,

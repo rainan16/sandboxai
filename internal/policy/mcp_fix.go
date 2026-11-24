@@ -1,7 +1,10 @@
 package policy
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,6 +30,12 @@ type MCPHostOnly struct {
 	Fix []string
 	// Notes: what changes with the fix or what is missing for it.
 	Notes []string
+	// For `doctor --fix-mcp`, set with Fix: the server's current entry (for
+	// rollback), the routable one replacing it, and where Claude keeps it
+	// (ClaudeScope "user" or "local"; Dir is the project for "local").
+	Old, New    json.RawMessage
+	ClaudeScope string
+	Dir         string
 }
 
 // ClaudeMCPHostOnly lists the MCP servers that do not work inside as
@@ -48,8 +57,8 @@ func ClaudeMCPHostOnly(home string) []MCPHostOnly {
 				continue
 			}
 			h := MCPHostOnly{Scope: scope, Name: name, Inside: !mcpHasSecrets(raw)}
-			h.Fix, h.Notes = mcpRemoteFix(scope, name, raw)
-			if h.Inside && len(h.Fix) == 0 {
+			mcpRemoteFix(&h, raw)
+			if h.Inside && len(h.Fix) == 0 && len(h.Notes) == 0 {
 				continue // copied in and nothing known to be wrong with it
 			}
 			out = append(out, h)
@@ -140,16 +149,33 @@ var headerRef = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9-]* )?\$\{([A-Za-z_][A
 // digits mixed), as some servers take one in the path.
 var tokenLike = regexp.MustCompile(`^[A-Za-z0-9_\-.~]{20,}$`)
 
+// secretParam: a query parameter named like a credential.
+var secretParam = regexp.MustCompile(`(?i)key|token|secret|pass|auth|sig|cred`)
+
+// isToken: long, letters and digits mixed (an API key, not a word).
+func isToken(s string) bool {
+	return tokenLike.MatchString(s) && strings.ContainsAny(s, "0123456789") &&
+		strings.ContainsAny(strings.ToLower(s), "abcdefghijklmnopqrstuvwxyz")
+}
+
 // literalSecret names where an mcp-remote wrapper may hold a literal secret
-// (URL user, query, fragment or token-like path segment; a header value
-// that is not just [Scheme ]${VAR}), or "".
-func (r mcpRemote) literalSecret() string {
-	if r.url.User != nil || r.url.RawQuery != "" || r.url.Fragment != "" {
-		return "its URL has a user, query or fragment"
+// (URL user, token-like path segment or query value; a header value that is
+// not just [Scheme ]${VAR}), or "". strict (a command doctor prints) also
+// counts any query or fragment.
+func (r mcpRemote) literalSecret(strict bool) string {
+	if r.url.User != nil {
+		return "its URL has a user"
+	}
+	if strict && (r.url.RawQuery != "" || r.url.Fragment != "") {
+		return "its URL has a query or fragment"
+	}
+	for k, vs := range r.url.Query() {
+		if secretParam.MatchString(k) || slices.ContainsFunc(vs, isToken) {
+			return "its URL query has a key or token"
+		}
 	}
 	for _, seg := range strings.Split(r.url.Path, "/") {
-		if tokenLike.MatchString(seg) && strings.ContainsAny(seg, "0123456789") &&
-			strings.ContainsAny(strings.ToLower(seg), "abcdefghijklmnopqrstuvwxyz") {
+		if isToken(seg) {
 			return "its URL path has a token-like part"
 		}
 	}
@@ -183,12 +209,12 @@ func mcpRemoteLiteral(raw json.RawMessage) bool {
 			if err != nil {
 				return true
 			}
-			if (mcpRemote{url: u}).literalSecret() != "" {
+			if (mcpRemote{url: u}).literalSecret(false) != "" {
 				return true
 			}
 		}
 	}
-	return r.literalSecret() != ""
+	return r.literalSecret(false) != ""
 }
 
 // mcpRemoteFix returns the commands that re-add an mcp-remote wrapper as an
@@ -196,20 +222,30 @@ func mcpRemoteLiteral(raw json.RawMessage) bool {
 // that would print a literal secret; each header variable must come from
 // the host environment: Claude expands headers from its own environment,
 // not from the server's env.
-func mcpRemoteFix(scope, name string, raw json.RawMessage) ([]string, []string) {
+func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
+	scope, name := h.Scope, h.Name
 	r, ok := parseMCPRemote(raw)
 	if !ok || r.url.Scheme != "https" || len(r.headers) == 0 || strings.Contains(r.rawURL, "${") {
-		return nil, nil // no headers: nothing to keep on the host, no route
+		return // no headers: nothing to keep on the host, no route
 	}
-	if where := r.literalSecret(); where != "" {
-		return nil, []string{where + ", which may be a secret: no command printed; move the secret into an environment variable (${VAR} in a header), then run doctor again"}
+	if where := r.literalSecret(true); where != "" {
+		h.Notes = []string{where + ", which may be a secret: no command printed; move the secret into an environment variable (${VAR} in a header), then run doctor again"}
+		return
 	}
 	var notes []string
-	for _, h := range r.headers {
-		_, v, _ := strings.Cut(h, ":")
+	headers := map[string]string{}
+	for _, hd := range r.headers {
+		k, v, _ := strings.Cut(hd, ":")
+		k = strings.TrimSpace(k)
+		if slices.ContainsFunc(slices.Collect(maps.Keys(headers)), func(o string) bool { return strings.EqualFold(o, k) }) {
+			h.Notes = []string{"header " + k + " is given twice: no command printed; re-add it by hand as an http server"}
+			return
+		}
+		headers[k] = strings.TrimSpace(v)
 		v2 := headerRef.FindStringSubmatch(strings.TrimSpace(v))[1]
 		if _, inServer := r.env[v2]; inServer {
-			return nil, []string{"header variable " + v2 + " is set in the server's env: Claude takes header variables from its own environment, so export " + v2 + " in your shell instead, then run doctor again"}
+			h.Notes = []string{"header variable " + v2 + " is set in the server's env: Claude takes header variables from its own environment, so export " + v2 + " in your shell instead, then run doctor again"}
+			return
 		}
 		if _, set := os.LookupEnv(v2); !set {
 			notes = append(notes, v2+" is not set here: it must be in the environment you start claude and sandboxai from")
@@ -239,5 +275,88 @@ func mcpRemoteFix(scope, name string, raw json.RawMessage) ([]string, []string) 
 		notes = append(notes, "its env ("+strings.Join(keys, ", ")+") no longer applies: Claude Code connects itself, without mcp-remote")
 	}
 	notes = append(notes, "test it on the host with `claude mcp list`; to undo: cp ~/.claude.json.sandboxai-bak ~/.claude.json")
-	return []string{"cp ~/.claude.json ~/.claude.json.sandboxai-bak", cd + "claude mcp remove --scope " + claudeScope + " " + ShellQuote(name), add}, notes
+	entry, err := json.Marshal(map[string]any{"type": transport, "url": r.rawURL, "headers": headers})
+	if err != nil {
+		return
+	}
+	h.Fix = []string{"cp -n ~/.claude.json ~/.claude.json.sandboxai-bak", cd + "claude mcp remove --scope " + claudeScope + " " + ShellQuote(name), add}
+	h.Notes, h.Old, h.New, h.ClaudeScope, h.Dir = notes, raw, entry, claudeScope, scope
+}
+
+// SetClaudeMCPEntry replaces the MCP server name in the host's
+// ~/.claude.json (scope as in MCPHostOnly) with entry, in one atomic write
+// (owner-only), if it is still was. Only that entry changes: other keys and
+// projects are kept as raw JSON. Claude sessions write this file too: if it
+// changed between the read and the write, the edit is redone on the new
+// content (a few tries), so their change is not lost. A linked
+// ~/.claude.json is refused: the rename would replace the link. Host side
+// only (doctor).
+func SetClaudeMCPEntry(home, scope, name string, was, entry json.RawMessage) error {
+	path := filepath.Join(home, ".claude.json")
+	for try := 0; try < 5; try++ {
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !fi.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file (a link?): change it with `claude mcp` instead", path)
+		}
+		before, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out, err := setMCPEntry(before, scope, name, was, entry)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		// Re-read right before the rename: a write in between means redo.
+		if now, err := os.ReadFile(path); err != nil || !bytes.Equal(now, before) {
+			continue
+		}
+		return writeAtomic(path, out)
+	}
+	return fmt.Errorf("%s keeps changing (a Claude session writing it?): close Claude and run it again", path)
+}
+
+// setMCPEntry is SetClaudeMCPEntry's edit of the file content: user scope
+// in mcpServers, project scope in projects[scope].mcpServers.
+func setMCPEntry(content []byte, scope, name string, was, entry json.RawMessage) ([]byte, error) {
+	var cfg map[string]json.RawMessage
+	if err := json.Unmarshal(content, &cfg); err != nil {
+		return nil, err
+	}
+	// holder is the object with the mcpServers key: the file or one project.
+	holder := cfg
+	var projects map[string]json.RawMessage
+	if scope != "" {
+		if err := json.Unmarshal(cfg["projects"], &projects); err != nil {
+			return nil, fmt.Errorf("projects: %w", err)
+		}
+		holder = nil // a fresh map: decoding into cfg would merge the project into it
+		if err := json.Unmarshal(projects[scope], &holder); err != nil || holder == nil {
+			return nil, fmt.Errorf("project %s: not an object", scope)
+		}
+	}
+	var servers map[string]json.RawMessage
+	if err := json.Unmarshal(holder["mcpServers"], &servers); err != nil {
+		return nil, fmt.Errorf("mcpServers: %w", err)
+	}
+	if !sameJSON(servers[name], was) {
+		return nil, fmt.Errorf("MCP server %q changed meanwhile: run doctor again", name)
+	}
+	servers[name] = entry
+	var err error
+	if holder["mcpServers"], err = json.Marshal(servers); err != nil {
+		return nil, err
+	}
+	if scope != "" {
+		if projects[scope], err = json.Marshal(holder); err != nil {
+			return nil, err
+		}
+		if cfg["projects"], err = json.Marshal(projects); err != nil {
+			return nil, err
+		}
+	}
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	return append(out, '\n'), err
 }

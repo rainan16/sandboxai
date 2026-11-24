@@ -17,6 +17,7 @@ sandboxai strict [on|off]                # strict mode (default off): web conten
 sandboxai login claude                   # save a one-year Claude token for long runs (runs claude setup-token)
 sandboxai logout claude                  # delete the saved token
 sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
+sandboxai doctor --fix-mcp               # re-add mcp-remote MCP servers so they work inside (asks first)
 sandboxai version                        # print the version
 sandboxai help                           # also -h/--help on any command; works inside if installed outside ~
 ```
@@ -210,8 +211,10 @@ A local server that only wraps a remote one (`npx mcp-remote https://… --heade
 'Authorization: Bearer ${TOKEN}'`) does not work inside: with an `env` block
 it stays on the host, without one it is copied in but `${TOKEN}` is not set
 there. A literal token in its args keeps it on the host. `sandboxai doctor`
-names such servers and prints a backup of `~/.claude.json` and the two
-`claude mcp` commands that re-add one as an `http` server with the same headers, which then works inside with the
+names such servers; `sandboxai doctor --fix-mcp` re-adds one as an `http`
+server with the same headers (it asks first, backs up `~/.claude.json`, checks
+the connection and offers to put the old entry back), or doctor prints the
+`claude mcp` commands to do it by hand. The server then works inside with the
 token kept on the host. The header must read its secret from `${VAR}` set in
 your shell; doctor prints no command that would show a literal secret.
 
