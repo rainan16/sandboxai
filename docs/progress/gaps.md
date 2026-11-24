@@ -1,6 +1,6 @@
 # Known gaps
 
-Last updated: 2026-11-21 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
+Last updated: 2026-11-24 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
 
 Severity: High = agent can reach secrets or escape policy today; Med = weaker than intended or missing platform; Low = UX/robustness.
 Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache-2.0, code reusable with attribution; see `../research/landscape-2026-11.md`).
@@ -9,7 +9,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | ID | Sev | Gap | Plan | Source |
 |---|---|---|---|---|
 | G1 | Low | Home is hidden (closed part, see below), but system dirs outside it (`/etc`, `/Users/Shared`, `/opt`) stay readable | Narrow reads outside home (ADR 0008) | self-test 2026-11-14 |
-| G2 | Med | Writable project lets the agent plant code that runs later on the host. `.git/hooks`, `.git/config` (srt's mandatory denies) and project `.claude/settings*.json`, `hooks`, `skills` (default `deny_write`) are blocked, escape tests on macOS, Linux and WSL2. Open: build scripts (Makefile, package.json scripts) and git hook targets (scripts a protected hook calls, husky's `core.hooksPath` folder) stay writable by design; symlinked agent config is not protected (G27) | Warn on changed build scripts |  |
+| G2 | Med | Writable project lets the agent plant code that runs later on the host. `.git/hooks`, `.git/config` (srt's mandatory denies) and project `.claude/settings*.json`, `hooks`, `skills` (default `deny_write`) are blocked, escape tests on macOS, Linux and WSL2. Open: build scripts (Makefile, package.json scripts) and git hook targets (scripts a protected hook calls, husky's `core.hooksPath` folder) stay writable by design; symlinked agent config is not protected (G27); other `.git` files are writable (G28) | Warn on changed build scripts |  |
 | G3 | Med | Agent config dirs with logins: done for claude and opencode (own state, keys injected); open for codex (W5) | Codex preset with token routes |  |
 | G5 | Med | Proxy refuses private, CGNAT, ULA, multicast and IPv4-mapped addresses. Open: NAT64 (64:ff9b::/96) not decoded; CONNECT allows any port on an allowed host | NAT64 decoding; port hard-deny | omac |
 | G6 | Med | Any allowed host is an exfiltration channel (no TLS inspection by design, ADR 0007) | Interactive approval (W9), audit log (W10), minimal default allow list | omac |
@@ -30,6 +30,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | G23 | Low | Hiding the account home under another `HOME` relies on `os/user`; cgo-free Linux builds read only `/etc/passwd`, so an LDAP/sssd account silently falls back to `$HOME` | `getent passwd UID` fallback, or `doctor` warns when the lookup fails | code review 2026-11-20 |
 | G24 | Low | srt's proxy variables inside carry the username `srt.<base64 of the command>` and srt's per-run proxy password in plain text; tools that log proxy URLs record both. Harmless by design (keys never on the command line; password allows only what the sandbox may), but a secret typed into `-- CMD` args would be logged | Ask srt to drop the command from the username; document "no secrets in `-- CMD` args" | agent inside sandboxai, 2026-11-20 |
 | G27 | Med | Agent config reached through a symlink (`.claude/skills -> ../skills`, a linked `.claude`, `~/.claude/skills`): deny-write (G2) does not hold (macOS: writes via link and target succeed), so the host agent loads planted skills/hooks. Warned by design (`Policy.LinkedConfig`, run + `doctor`). Open: nested `**/.opencode` links (macOS) unchecked; Linux not tried | Optional deny-write of link targets if asked | agent inside sandboxai, 2026-11-22 |
+| G28 | High | Only `.git/config` and `hooks` are deny-write; `commondir`, `config.worktree`, `info/*`, `index`, `HEAD`, `objects/info/alternates` are writable inside. A path in `commondir` makes host git read an agent-written config (confirmed), whose `core.pager`/`core.fsmonitor` run on the user's next `git` | Deny-write `.git` except objects, refs, logs, index, HEAD; escape tests for `commondir`, `config.worktree`, `modules/*/config` | F55 review 2026-11-24 |
 
 ## Platform
 | ID | Sev | Gap | Plan | Source |

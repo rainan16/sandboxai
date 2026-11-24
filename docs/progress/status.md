@@ -26,11 +26,12 @@ Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. Longer real `run claude` session (incl. a push).
-2. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
-3. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
-4. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
-5. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
+1. **G28:** deny-write the rest of `.git` (host git can be redirected to an agent-written config).
+2. Longer real `run claude` session (incl. a push).
+3. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
+4. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
+5. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
+6. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
 
 ## Packaging
 - Now: srt unbundled (npm + Node). Later: pre-bundle srt so users need no Node (ADR 0002, 0010).
