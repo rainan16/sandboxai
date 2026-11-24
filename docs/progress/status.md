@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-22. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -8,7 +8,7 @@ Last updated: 2026-11-22. Snapshot only: open items in `gaps.md`, reasons in `..
 3. Later: native Windows (srt Windows backend, alpha, P1).
 
 ## Where things stand
-- **Engine:** srt 0.0.83 pinned (Node + ripgrep; Linux also bubblewrap >= 0.5 + socat). Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → `doctor` warns); 2.1.323 runs too, but refuses repo-root settings hidden by a subfolder start (F50: warning). Code is srt-only (other backends in `misc/removed-non-srt/`).
+- **Engine:** srt 0.0.83 pinned (Node + ripgrep; Linux also bubblewrap >= 0.5 + socat). Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → `doctor` warns); 2.1.323 runs too, but refuses repo-root settings hidden by a subfolder start (F50: warning); 2.1.331 refuses a missing settings file that is `/dev/null` inside on Linux (F55: the preset creates it with `{}`). Code is srt-only (other backends in `misc/removed-non-srt/`).
 - **Escape tests:** macOS 46/46, Linux 0 failed (`doctor --test`). CI: `make check` and Linux escape tests on every push (ubuntu-24.04/26.04); macOS escape tests manual (`gh workflow run ci`).
 - **Isolation:** home hidden except workdir + grants (also the account home under another `HOME`); credential deny list; scrubbed env; keys injected by our proxy on routes (`NAME.sandboxai.internal` → srt proxy → our `parentProxy`, per-run token). One validation for flags, saved config and policy files (`Policy.Validate`: no `/`, home or parents, symlinks resolved, no wildcards, no secret-looking env names).
 - **Linux/WSL2:** preflight (kernel, arch, bwrap + namespace probe, socat, srt, Node, ripgrep; missing seccomp helper blocks the run); seccomp helper pinned. Ubuntu 24.04+: `doctor` names srt's userns sysctl (25.04+: also Ubuntu's bwrap profile off; ADR 0015). WSL2 hides `/mnt`, `/run/WSL` and drive mounts. Differences from macOS: local ports refused, all Unix sockets blocked, home writes discarded (P6, P7).

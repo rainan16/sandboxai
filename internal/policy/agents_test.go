@@ -1,12 +1,16 @@
 package policy
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rainan16/sandboxai/internal/platform"
 )
 
 func TestClaudeAgent(t *testing.T) {
@@ -101,6 +105,60 @@ func TestClaudeCredential(t *testing.T) {
 	p := Default(t.TempDir())
 	if !slices.ContainsFunc(p.Deny, func(d string) bool { return Within(saved, d) }) {
 		t.Fatalf("saved token %s not on the deny list", saved)
+	}
+}
+
+// F55: on Linux the preset creates missing settings files in existing
+// .claude folders (inside they would be /dev/null, which Claude refuses);
+// existing ones and missing folders stay untouched; macOS needs none.
+func TestClaudeAgentMissingSettings(t *testing.T) {
+	old := detect
+	t.Cleanup(func() { detect = old })
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ANTHROPIC_API_KEY", "sk-x")
+	for _, osName := range []string{"linux", "darwin"} {
+		detect = func() platform.Info { return platform.Info{OS: osName} }
+		home, wd, bare := t.TempDir(), t.TempDir(), t.TempDir()
+		for _, d := range []string{filepath.Join(home, ".claude"), filepath.Join(wd, ".claude")} {
+			if err := os.Mkdir(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		kept := filepath.Join(wd, ".claude", "settings.json")
+		if err := os.WriteFile(kept, []byte(`{"model":"x"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := Default(wd)
+		claudeAgent(&p, home, nil)
+		want := []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(wd, ".claude", "settings.local.json")}
+		if osName != "linux" {
+			want = nil
+		}
+		if !slices.Equal(p.AgentFiles, want) {
+			t.Fatalf("%s: AgentFiles %q, want %q", osName, p.AgentFiles, want)
+		}
+		res, err := p.MakeAgentFiles()
+		if err != nil || !slices.Equal(res.Created, want) {
+			t.Fatalf("%s: created %q, %v; want %q", osName, res.Created, err, want)
+		}
+		for _, f := range want {
+			if b, err := os.ReadFile(f); err != nil || string(b) != "{}\n" {
+				t.Fatalf("%s: %s = %q, %v", osName, f, b, err)
+			}
+		}
+		if b, _ := os.ReadFile(kept); string(b) != `{"model":"x"}` {
+			t.Fatalf("existing settings changed: %q", b)
+		}
+		// Created meanwhile: kept, not reported.
+		if res, err := p.MakeAgentFiles(); err != nil || len(res.Created) != 0 {
+			t.Fatalf("second call created %q, %v", res.Created, err)
+		}
+		// No .claude folder in the workdir: nothing to create there.
+		p = Default(bare)
+		claudeAgent(&p, home, nil)
+		if slices.ContainsFunc(p.AgentFiles, func(f string) bool { return Within(f, bare) }) {
+			t.Fatalf("%s: files in a workdir without .claude: %q", osName, p.AgentFiles)
+		}
 	}
 }
 
@@ -571,5 +629,136 @@ func TestOpenAgentBinaryAccountHome(t *testing.T) {
 	real := realPath(filepath.Join(bin, "claude"))
 	if link := filepath.Join(agentLinkDir(scratch, real), "claude"); argv[0] != link || !slices.Contains(p.ReadOnly, real) {
 		t.Fatalf("argv %q, grants %q: want %s opened via %s", argv, p.ReadOnly, real, link)
+	}
+}
+
+// F55: created settings files go into the local exclude file of the repo
+// the workdir is in, so git status stays clean; odd folder names are matched
+// literally, a pattern is added once; no line lands through a link or a .git
+// file (the agent can write both).
+func TestMakeAgentFilesGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	git := func(dir string, args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	mkClaude := func(wd string) (string, string) {
+		if err := os.MkdirAll(filepath.Join(wd, ".claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Join(wd, ".claude", "settings.json"), filepath.Join(wd, ".claude", "settings.local.json")
+	}
+	repo := t.TempDir()
+	git(repo, "init", "-q")
+	if err := os.Remove(filepath.Join(repo, ".git", "info", "exclude")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	wd := filepath.Join(repo, "sub #1", "[x] !")
+	settings, local := mkClaude(wd)
+	p := Policy{Workdir: wd, AgentFiles: []string{settings, local}}
+	for range 2 { // the second run finds both missing again: no second line
+		for _, f := range p.AgentFiles {
+			_ = os.Remove(f)
+		}
+		res, err := p.MakeAgentFiles()
+		if err != nil || !slices.Equal(res.Created, p.AgentFiles) || !slices.Equal(res.Excluded, p.AgentFiles) {
+			t.Fatalf("got %+v, %v; want both created and excluded", res, err)
+		}
+	}
+	if st := git(repo, "status", "--porcelain", "--untracked-files=all"); st != "" {
+		t.Fatalf("git status:\n%s", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); strings.Count(string(b), "\n") != 2 {
+		t.Fatalf("exclude file:\n%s", b)
+	}
+	// A sibling with a similar name is not caught by the pattern.
+	if err := os.WriteFile(settings+"2", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := git(repo, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(st, "settings.json2") {
+		t.Fatalf("pattern too broad, git status:\n%s", st)
+	}
+
+	// An exclude file replaced by a link: refused, its target untouched.
+	repo2 := t.TempDir()
+	git(repo2, "init", "-q")
+	target := filepath.Join(t.TempDir(), "bashrc")
+	if err := os.WriteFile(target, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exclude := filepath.Join(repo2, ".git", "info", "exclude")
+	_ = os.Remove(exclude)
+	if err := os.Symlink(target, exclude); err != nil {
+		t.Fatal(err)
+	}
+	_, local2 := mkClaude(repo2)
+	p = Policy{Workdir: repo2, AgentFiles: []string{local2}}
+	if res, err := p.MakeAgentFiles(); err == nil || !slices.Equal(res.Created, []string{local2}) || len(res.Excluded) != 0 {
+		t.Fatalf("linked exclude: %+v, %v; want created, not excluded, an error", res, err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "x\n" {
+		t.Fatalf("link target changed: %q", b)
+	}
+	// A link to a missing file: not created either.
+	missing := filepath.Join(t.TempDir(), "new")
+	_ = os.Remove(exclude)
+	if err := os.Symlink(missing, exclude); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(local2)
+	if res, err := p.MakeAgentFiles(); err == nil || len(res.Excluded) != 0 {
+		t.Fatalf("dangling exclude link: %+v, %v", res, err)
+	}
+	if _, err := os.Lstat(missing); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("link target created")
+	}
+	// A line saved with CRLF counts as there; a path with a line break is
+	// never written (it would become two patterns).
+	_ = os.Remove(exclude)
+	if err := os.WriteFile(exclude, []byte("/.claude/settings.local.json \r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(local2)
+	if res, err := p.MakeAgentFiles(); err != nil || len(res.Excluded) != 1 {
+		t.Fatalf("CRLF exclude: %+v, %v", res, err)
+	}
+	if b, _ := os.ReadFile(exclude); string(b) != "/.claude/settings.local.json \r\n" {
+		t.Fatalf("CRLF line added again: %q", b)
+	}
+	if err := gitExclude(repo2, gitPattern("a\nb/.claude/settings.json")); err == nil {
+		t.Fatal("pattern with a line break written")
+	}
+
+	// A .git file (worktree, submodule) names a folder the agent may have
+	// written: not followed.
+	wt := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(repo2, ".git")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, local3 := mkClaude(wt)
+	p = Policy{Workdir: wt, AgentFiles: []string{local3}}
+	if res, err := p.MakeAgentFiles(); err != nil || !slices.Equal(res.Created, []string{local3}) || len(res.Excluded) != 0 {
+		t.Fatalf(".git file: %+v, %v", res, err)
+	}
+}
+
+// A failed write leaves no empty file (Claude refuses that too, and later
+// runs would keep it); the other files are still created.
+func TestMakeAgentFilesContinues(t *testing.T) {
+	wd := t.TempDir()
+	bad := filepath.Join(wd, "missing", "settings.json")
+	good := filepath.Join(wd, "settings.json")
+	p := Policy{Workdir: wd, AgentFiles: []string{bad, good}}
+	res, err := p.MakeAgentFiles()
+	if err == nil || !strings.Contains(err.Error(), bad) || !slices.Equal(res.Created, []string{good}) {
+		t.Fatalf("got %+v, %v; want an error for %s and %s created", res, err, bad, good)
 	}
 }

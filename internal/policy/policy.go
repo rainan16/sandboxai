@@ -59,6 +59,10 @@ type Policy struct {
 	// AgentLinks: link -> agent binary, recorded by the agent preset and
 	// created by MakeAgentLinks before a real run. Never from a policy file.
 	AgentLinks map[string]string `json:"-"`
+	// AgentFiles: missing settings files the preset needs as regular files,
+	// recorded by the preset and created by MakeAgentFiles before a real run
+	// (F55). Never from a policy file.
+	AgentFiles []string `json:"-"`
 }
 
 // Network is the egress part of a Policy. Nothing is reachable unless
