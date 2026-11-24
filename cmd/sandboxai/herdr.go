@@ -20,11 +20,11 @@ import (
 // resume, `claude --resume ID`, would start Claude outside the sandbox. So
 // sandboxai reports the pane from the host, under its own source, with a
 // resume command that starts sandboxai again with this run's flags. The agent
-// never gets the socket (it could drive herdr). Resume commands need herdr
-// 0.9.2 or later.
+// never gets the socket (it could drive herdr). Resume commands came in herdr
+// 0.9.2; sandboxai needs 0.9.5, the first tested with its session report.
 
 const (
-	herdrMinVersion = "0.9.2"
+	herdrMinVersion = "0.9.5"
 	herdrSource     = "sandboxai" // the integration's ID; never "herdr:..."
 	// herdr sees claude running in the pane and keeps (saves) a resume
 	// command only under the agent it detects; under "sandboxai" it was
@@ -105,7 +105,7 @@ func (h herdrPane) call(ctx context.Context, args ...string) (string, error) {
 	return string(out), nil
 }
 
-// herdrUsable checks what a resume needs from the host: herdr 0.9.2 or
+// herdrUsable checks what a resume needs from the host: herdr 0.9.5 or
 // newer and sandboxai on PATH (herdr resumes with that one). It returns the
 // version, the sandboxai on PATH, and the problem lines if one is missing.
 func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string, error)) (version, onPath string, problem []string) {
@@ -119,7 +119,7 @@ func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string
 		if v == "" {
 			shown = "of unknown version (" + strings.TrimSpace(out) + ")"
 		}
-		return v, "", []string{fmt.Sprintf("herdr %s: it must be %s or newer, the first to take a resume command", shown, herdrMinVersion),
+		return v, "", []string{fmt.Sprintf("herdr %s: it must be %s or newer, the first tested with sandboxai's resume report", shown, herdrMinVersion),
 			"fix: update herdr (Homebrew: brew upgrade herdr; otherwise herdr update)"}
 	}
 	onPath, err = lookPath("sandboxai")
@@ -129,31 +129,71 @@ func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string
 	return v, onPath, nil
 }
 
-// herdrReport tells herdr to resume this Claude session inside the sandbox
-// with argv (resumeArgv). It returns whether the pane was reported (to
-// release it later) and a warning when herdr cannot resume this pane, or
-// would resume it with another sandboxai than this one (self; "" when
-// unknown, not compared). It never
-// stops the run.
-func herdrReport(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
-	cant := "herdr cannot resume this sandboxed pane after a restart (F14)"
+// herdrCheck checks, before the run, that herdr can take this run's resume
+// command (argv, from resumeArgv). It returns whether to report it (see
+// herdrReport) and a warning when herdr cannot resume this pane, or would
+// resume it with another sandboxai than this one (self; "" when unknown, not
+// compared). It never stops the run.
+func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
 	_, onPath, problem := herdrUsable(ctx, h, lookPath)
 	if problem != nil {
-		return false, append([]string{cant}, problem...)
+		return false, append([]string{herdrCant}, problem...)
 	}
 	if err := herdrCheckArgv(argv); err != nil {
-		return false, []string{cant, err.Error()}
-	}
-	args := append([]string{"pane", "report-agent", h.id, "--source", herdrSource, "--agent", herdrAgent,
-		"--state", "unknown", "--"}, argv...)
-	if _, err := h.call(ctx, args...); err != nil {
-		return false, []string{cant, "herdr pane report-agent: " + err.Error()}
+		return false, []string{herdrCant, err.Error()}
 	}
 	if self != "" && !samePath(onPath, self) {
 		return true, []string{"after a herdr restart, herdr resumes this pane with " + onPath + ", not with this " + self + " (F14)",
 			"an older sandboxai may not know this run's flags; fix: install this build on PATH"}
 	}
 	return true, nil
+}
+
+const herdrCant = "herdr cannot resume this sandboxed pane after a restart (F14)"
+
+// How often and how long herdrReport retries until herdr sees Claude.
+var (
+	herdrRetry = 500 * time.Millisecond
+	herdrWait  = time.Minute
+)
+
+// herdrReport tells herdr to resume this Claude session inside the sandbox
+// with argv. It reports only the session (report-agent-session): with
+// report-agent sandboxai would hold the pane's state, and herdr would show
+// that instead of the working/idle/blocked it reads from Claude's screen.
+// Without holding the pane, herdr takes the resume command only once it
+// sees Claude running there (it answers resume_not_accepted before), so
+// this retries until then (herdrReportAsync), on any error (a busy herdr
+// times out), for herdrWait at most. It stops with ctx.
+func herdrReport(ctx context.Context, h herdrPane, argv []string) error {
+	args := append([]string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", herdrAgent, "--"}, argv...)
+	deadline := time.Now().Add(herdrWait)
+	for {
+		_, err := h.call(ctx, args...)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if time.Now().After(deadline) {
+			return errors.New("herdr pane report-agent-session: " + err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(herdrRetry):
+		}
+	}
+}
+
+// herdrReportAsync runs herdrReport beside the agent. The returned stop
+// ends it (the run is over) and returns its error.
+func herdrReportAsync(ctx context.Context, h herdrPane, argv []string) (stop func() error) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- herdrReport(ctx, h, argv) }()
+	return func() error { cancel(); return <-done }
 }
 
 // doctorNote is one doctor line: status (ok, info, warn) and detail.
@@ -189,8 +229,9 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
-// herdrRelease gives the pane back, so herdr does not bring back a session
-// the user closed (exit 0) or one that never started.
+// herdrRelease drops the resume command, so herdr does not bring back a
+// session the user closed (exit 0) or one that never started. Safe when
+// nothing was reported.
 func herdrRelease(h herdrPane) {
 	if _, err := h.call(context.Background(), "pane", "release-agent", h.id, "--source", herdrSource, "--agent", herdrAgent); err != nil {
 		platform.Warn(os.Stderr, "herdr pane release-agent: "+err.Error(),

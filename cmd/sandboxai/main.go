@@ -455,26 +455,31 @@ func cmdRun(args []string) int {
 	// inside the sandbox, not with herdr's own `claude --resume`.
 	flags := runFlags(args, fs.Args())
 	herdr, inHerdr := herdrFromEnv(os.Getenv)
-	herdrHeld := false
+	var stopHerdr func() error // ends the report; nil when none was sent
 	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && id != "" && platform.IsTerminal(os.Stdin) {
 		self, _ := os.Executable()
-		var warn []string
-		herdrHeld, warn = herdrReport(ctx, herdr, resumeArgv(flags, "--resume", id), self, exec.LookPath)
+		resume := resumeArgv(flags, "--resume", id)
+		ok, warn := herdrCheck(ctx, herdr, resume, self, exec.LookPath)
 		if warn != nil {
 			platform.Warn(os.Stderr, warn...)
 		}
-	}
-	if herdrHeld && ctx.Err() != nil { // a signal during the report: Claude never starts
-		herdrRelease(herdr)
-		herdrHeld = false
+		if ok {
+			stopHerdr = herdrReportAsync(ctx, herdr, resume)
+		}
 	}
 	sigs.running.Store(true)
 	code, err := b.Run(ctx, sess)
-	// Keep the pane resumable after a signal (herdr stopping ends the run
-	// that way) and a crash; release it after a normal exit or a start that
-	// failed (no session saved).
-	if _, stopped := sigs.exitCode(); herdrHeld && !stopped && (err != nil || code == 0) {
-		herdrRelease(herdr)
+	if stopHerdr != nil {
+		// A failed report shows after the run, not over Claude's screen.
+		if rerr := stopHerdr(); rerr != nil && !errors.Is(rerr, context.Canceled) {
+			platform.Warn(os.Stderr, herdrCant, rerr.Error())
+		}
+		// Keep the pane resumable after a signal (herdr stopping ends the
+		// run that way) and a crash; release it after a normal exit or a
+		// start that failed (no session saved).
+		if _, stopped := sigs.exitCode(); !stopped && (err != nil || code == 0) {
+			herdrRelease(herdr)
+		}
 	}
 	// srt exits 0 when a signal killed the command, so 0 can't tell a stop
 	// from success; an exit code the command chose itself (e.g. a TERM trap)
