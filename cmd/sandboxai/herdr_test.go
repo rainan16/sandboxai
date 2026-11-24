@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const herdrTestID = "0b6a3a3e-6f4c-4a43-9f0e-2a1d6c7b8e90"
@@ -64,20 +66,24 @@ func TestHerdrVersion(t *testing.T) {
 	}
 }
 
-// fakeHerdr is a herdr that prints version and logs every other call.
-func fakeHerdr(t *testing.T, version string, fail bool) (herdrPane, string) {
+// fakeHerdr is a herdr that prints version and logs every other call. It
+// answers the first refuse calls with resume_not_accepted, as herdr does
+// before it sees Claude in the pane; fail answers every call with another
+// error.
+func fakeHerdr(t *testing.T, version string, refuse int, fail bool) (herdrPane, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script as herdr")
 	}
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
-	exit := "0"
+	failing := "0"
 	if fail {
-		exit = "1"
+		failing = "1"
 	}
 	script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'herdr " + version + "'; exit 0; fi\n" +
-		"echo \"$*\" >> '" + log + "'\n[ " + exit + " = 1 ] && echo 'resume_not_accepted' && exit 1\nexit 0\n"
+		"echo \"$*\" >> '" + log + "'\n[ " + failing + " = 1 ] && echo 'pane_not_found' && exit 1\n" +
+		"[ $(wc -l < '" + log + "') -le " + strconv.Itoa(refuse) + " ] && echo 'resume_not_accepted' && exit 1\nexit 0\n"
 	bin := filepath.Join(dir, "herdr")
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -103,22 +109,31 @@ var self = func() string { s, _ := os.Executable(); return s }()
 func onPath(string) (string, error)  { return self, nil }
 func offPath(string) (string, error) { return "", errors.New("not found") }
 
-func report(h herdrPane, flags []string, look func(string) (string, error)) (bool, []string) {
-	return herdrReport(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look)
+func check(h herdrPane, flags []string, look func(string) (string, error)) (bool, []string) {
+	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look)
 }
 
-// F14: the report names sandboxai's own source and a resume
-// command that runs sandboxai with this run's flags, never plain claude.
+func fastRetry(t *testing.T, wait time.Duration) {
+	oldRetry, oldWait := herdrRetry, herdrWait
+	herdrRetry, herdrWait = time.Millisecond, wait
+	t.Cleanup(func() { herdrRetry, herdrWait = oldRetry, oldWait })
+}
+
+// F14: the report names sandboxai's own source and a resume command that
+// runs sandboxai with this run's flags, never plain claude. It reports the
+// session only (report-agent would hold the pane, and herdr would show no
+// working/idle state), retrying until herdr sees Claude.
 func TestHerdrReport(t *testing.T) {
-	h, log := fakeHerdr(t, "0.9.5", false)
-	held, warn := report(h, []string{"--strict"}, onPath)
-	if !held || warn != nil {
-		t.Fatalf("held %v, warn %q", held, warn)
+	fastRetry(t, time.Minute)
+	h, log := fakeHerdr(t, "0.9.5", 2, false)
+	argv := resumeArgv([]string{"--strict"}, "--resume", herdrTestID)
+	if err := herdrReport(context.Background(), h, argv); err != nil {
+		t.Fatal(err)
 	}
-	want := "pane report-agent w1:p2 --source sandboxai --agent claude --state unknown" +
+	one := "pane report-agent-session w1:p2 --source sandboxai --agent claude" +
 		" -- sandboxai run --strict claude --resume " + herdrTestID + "\n"
-	if got := calls(t, log); got != want {
-		t.Errorf("calls:\n%s\nwant:\n%s", got, want)
+	if got := calls(t, log); got != strings.Repeat(one, 3) {
+		t.Errorf("calls:\n%s\nwant 3 times:\n%s", got, one)
 	}
 	herdrRelease(h)
 	if got := calls(t, log); !strings.HasSuffix(got, "pane release-agent w1:p2 --source sandboxai --agent claude\n") {
@@ -126,47 +141,91 @@ func TestHerdrReport(t *testing.T) {
 	}
 }
 
+// The report retries any error (a busy herdr times out) and gives up after
+// herdrWait with the last one, and when the run ends (ctx).
+func TestHerdrReportFails(t *testing.T) {
+	fastRetry(t, time.Second) // one fake herdr call takes ~0.1 s
+	h, log := fakeHerdr(t, "0.9.5", 0, true)
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "pane_not_found") {
+		t.Errorf("other error: %v", err)
+	}
+	if n := strings.Count(calls(t, log), "\n"); n < 2 {
+		t.Errorf("other error not retried: %d calls", n)
+	}
+	h, _ = fakeHerdr(t, "0.9.5", 1<<20, false)
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "resume_not_accepted") {
+		t.Errorf("never accepted: %v", err)
+	}
+	fastRetry(t, time.Minute)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := herdrReport(ctx, h, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// herdrReportAsync: a run that ends before herdr accepted the report stops
+// the retries at once with context.Canceled (main.go shows no warning for
+// that), without waiting for herdrWait. (The accepted case: TestHerdrReport.)
+func TestHerdrReportAsync(t *testing.T) {
+	fastRetry(t, time.Minute)
+	h, log := fakeHerdr(t, "0.9.5", 1<<20, false)
+	stop := herdrReportAsync(context.Background(), h, nil)
+	for deadline := time.Now().Add(10 * time.Second); calls(t, log) == "" && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	start := time.Now()
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Errorf("stop took %v", d)
+	}
+}
+
 // Without a usable herdr or sandboxai on PATH nothing is reported and the
 // warning says why; the run goes on.
-func TestHerdrReportRefused(t *testing.T) {
+func TestHerdrCheckRefused(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		version string
-		fail    bool
 		look    func(string) (string, error)
 		args    []string
 		warn    string
 	}{
-		{"old herdr", "0.9.1", false, onPath, nil, "0.9.2 or newer"},
-		{"unknown version", "", false, onPath, nil, "0.9.2 or newer"},
-		{"not on PATH", "0.9.5", false, offPath, nil, "not on PATH"},
-		{"apostrophe", "0.9.5", false, onPath, []string{"--allow-read", "/x/it's"}, "apostrophe"},
-		{"herdr refuses", "0.9.5", true, onPath, nil, "resume_not_accepted"},
+		{"old herdr", "0.9.4", onPath, nil, "0.9.5 or newer"},
+		{"unknown version", "", onPath, nil, "0.9.5 or newer"},
+		{"not on PATH", "0.9.5", offPath, nil, "not on PATH"},
+		{"apostrophe", "0.9.5", onPath, []string{"--allow-read", "/x/it's"}, "apostrophe"},
 	} {
-		h, log := fakeHerdr(t, c.version, c.fail)
-		held, warn := report(h, c.args, c.look)
-		if held || !strings.Contains(strings.Join(warn, "\n"), c.warn) {
-			t.Errorf("%s: held %v, warn %q, want %q", c.name, held, warn, c.warn)
+		h, log := fakeHerdr(t, c.version, 0, false)
+		ok, warn := check(h, c.args, c.look)
+		if ok || !strings.Contains(strings.Join(warn, "\n"), c.warn) {
+			t.Errorf("%s: ok %v, warn %q, want %q", c.name, ok, warn, c.warn)
 		}
-		if got := calls(t, log); got != "" && !c.fail {
+		if got := calls(t, log); got != "" {
 			t.Errorf("%s: herdr called: %q", c.name, got)
 		}
 	}
-	if _, warn := report(herdrPane{bin: filepath.Join(t.TempDir(), "none"), id: "w1:p2"}, nil, onPath); warn == nil {
+	if _, warn := check(herdrPane{bin: filepath.Join(t.TempDir(), "none"), id: "w1:p2"}, nil, onPath); warn == nil {
 		t.Error("missing herdr binary: no warning")
+	}
+	h, _ := fakeHerdr(t, "0.9.5", 0, false)
+	if ok, warn := check(h, []string{"--strict"}, onPath); !ok || warn != nil {
+		t.Errorf("usable: ok %v, warn %q", ok, warn)
 	}
 }
 
 // Another sandboxai on PATH: reported, with a warning naming it.
-func TestHerdrReportOtherBinary(t *testing.T) {
-	h, _ := fakeHerdr(t, "0.9.5", false)
+func TestHerdrCheckOtherBinary(t *testing.T) {
+	h, _ := fakeHerdr(t, "0.9.5", 0, false)
 	other := filepath.Join(t.TempDir(), "sandboxai")
 	if err := os.WriteFile(other, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	held, warn := report(h, nil, func(string) (string, error) { return other, nil })
-	if !held || !strings.Contains(strings.Join(warn, "\n"), other) {
-		t.Errorf("held %v, warn %q", held, warn)
+	ok, warn := check(h, nil, func(string) (string, error) { return other, nil })
+	if !ok || !strings.Contains(strings.Join(warn, "\n"), other) {
+		t.Errorf("ok %v, warn %q", ok, warn)
 	}
 }
 
@@ -185,7 +244,7 @@ func TestHerdrVersionStderr(t *testing.T) {
 	}
 }
 
-// F14: doctor's herdr section: nothing without herdr, ok from 0.9.2, a
+// F14: doctor's herdr section: nothing without herdr, ok from 0.9.5, a
 // warning below it, without sandboxai on PATH or with another one there.
 func TestHerdrDoctor(t *testing.T) {
 	ctx := context.Background()
@@ -208,11 +267,11 @@ func TestHerdrDoctor(t *testing.T) {
 		want          string // statuses and a detail part
 	}{
 		{"current", "0.9.5", onPath, "ok 0.9.5"},
-		{"old", "0.9.1", onPath, "warn sandboxed Claude panes are not resumed after a herdr restart: herdr 0.9.1: it must be 0.9.2 or newer"},
+		{"old", "0.9.4", onPath, "warn sandboxed Claude panes are not resumed after a herdr restart: herdr 0.9.4: it must be 0.9.5 or newer"},
 		{"no sandboxai", "0.9.5", offPath, "warn sandboxed Claude panes are not resumed after a herdr restart: herdr resumes with `sandboxai`, which is not on PATH"},
 		{"other sandboxai", "0.9.5", func(string) (string, error) { return other, nil }, "ok 0.9.5 (resumes sandboxed Claude panes inside after a restart)|warn herdr resumes with " + other},
 	} {
-		h, _ := fakeHerdr(t, c.version, false)
+		h, _ := fakeHerdr(t, c.version, 0, false)
 		var got []string
 		for _, n := range herdrDoctor(ctx, in(h.bin), self, c.look) {
 			got = append(got, n.status+" "+n.detail)
@@ -229,7 +288,7 @@ func TestHerdrDoctor(t *testing.T) {
 		}
 	}
 	// Installed but not running in it: herdr from PATH.
-	h, _ := fakeHerdr(t, "0.9.5", false)
+	h, _ := fakeHerdr(t, "0.9.5", 0, false)
 	look := func(name string) (string, error) {
 		if name == "herdr" {
 			return h.bin, nil

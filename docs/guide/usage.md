@@ -88,15 +88,19 @@ before the first message (Claude saved nothing), after `-p`, `--bg` or piped
 input. After `--continue`, `--from-pr`, `--teleport`, or a `--resume` by name
 or from the picker, the hint is `--continue`.
 
-In [herdr](https://herdr.dev) (0.9.2 or newer), sandboxai tells herdr how to
+In [herdr](https://herdr.dev) (0.9.5 or newer), sandboxai tells herdr how to
 resume the pane: after a herdr restart it runs `sandboxai run FLAGS claude
 --resume ID` (reported by sandboxai from outside the sandbox), never herdr's own
 `claude --resume`. Only runs with a known session ID (not `--continue` or a
-resume by name). Exit code 0 or a failed start hands the pane back, so a
+resume by name). sandboxai sends this once herdr sees Claude in the pane and
+reports only the session, so herdr reads the state (working, idle, blocked)
+and notifies from Claude's screen, as without the sandbox; OpenCode panes
+show their state the same way. Exit code 0 or a failed start hands the pane back, so a
 closed session does not come back; a crash or signal keeps it. sandboxai
 warns and herdr does not resume the pane with an older herdr, no `sandboxai`
 on `PATH`, or flags herdr refuses (an apostrophe or control character, more
-than 64 words or 8 KiB). It warns too when the `sandboxai` on `PATH` is not
+than 64 words or 8 KiB); if herdr still refuses it, the warning comes after
+the run, not over Claude's screen. It warns too when the `sandboxai` on `PATH` is not
 the one running (herdr resumes with the one on `PATH`). `sandboxai doctor`
 checks the same.
 
