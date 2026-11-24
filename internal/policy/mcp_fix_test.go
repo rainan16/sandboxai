@@ -83,10 +83,12 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 	if s := got["|unset"]; len(s.Fix) != 3 || len(s.Notes) != 4 || !strings.Contains(s.Notes[0], "MCP_FIX_UNSET") {
 		t.Fatalf("unset: %+v, want the fix and a note on the unset variable", s)
 	}
-	for _, k := range []string{"|local", "|otherflag"} {
-		if s := got[k]; len(s.Fix) != 0 || len(s.Notes) != 0 {
-			t.Fatalf("%s: %+v, want no fix", k, s)
-		}
+	if s := got["|local"]; len(s.Fix) != 0 || len(s.Notes) != 0 {
+		t.Fatalf("local: %+v, want no fix", s)
+	}
+	// A known safe option (--allow-http) is clean for doctor as for the sync.
+	if s := got["|otherflag"]; len(s.Fix) != 3 {
+		t.Fatalf("otherflag: %+v, want a fix", s)
 	}
 	// Copied in (no env) but its ${VAR} header is unset inside: the fix too.
 	if s := got["|noenv"]; !s.Inside || len(s.Fix) != 3 {
@@ -103,6 +105,36 @@ func TestClaudeMCPHostOnly(t *testing.T) {
 	}
 	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/mcp","--transport","http-only","--header","A: Bearer ${T}"]}`)) {
 		t.Fatal("${VAR} header counted as a literal secret")
+	}
+	// Other mcp-remote options: fail closed, except known harmless ones.
+	for raw, want := range map[string]bool{
+		`{"command":"npx","args":["-y","mcp-remote","https://x/mcp","--static-oauth-client-info","{\"client_secret\":\"s\"}"]}`:                           true,
+		`{"command":"mcp-remote","args":["https://x/mcp","--static-oauth-client-info","{}"]}`:                                                             true,
+		`{"command":"/usr/local/bin/mcp-remote","args":["https://host/mcp-remote/sse?token=a1b2c3d4e5f6g7h8i9j0k1"]}`:                                     true,
+		`{"command":"npx","args":["-p","mcp-remote@1","mcp-remote","https://x/mcp","--header","A: ${T}"]}`:                                                true, // npx -p: not a known launch
+		`{"command":"node","args":["/usr/lib/node_modules/mcp-remote/dist/proxy.js","https://x/mcp","--header","X-Api-Key: abc123"]}`:                     true,
+		`{"command":"npx","args":["mcp-remote","--header","X-Api-Key: abc","https://host/api/mcp-remote"]}`:                                               true,
+		`{"command":"npx","args":["mcp-remote","https://x/sse#access_token=a1b2c3d4e5f6g7h8i9j0k1"]}`:                                                     true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--static-oauth-client-info","{\"client_name\":\"mcp-remote\",\"client_secret\":\"s\"}"]}`: true,
+		`{"command":"npx","args":["mcp-remote","https://x/sse?a1b2c3d4e5f6g7h8i9j0k1"]}`:                                                                  true,
+		`{"command":"npx","args":["mcp-remote","https://x/mcp","--transport","bogus"]}`:                                                                   true,
+		`{"command":"npx","args":["-y","mcp-remote","https://x/mcp","3334","--transport","sse-only","--debug","--allow-http"]}`:                           false,
+	} {
+		if mcpHasSecrets([]byte(raw)) != want {
+			t.Fatalf("mcpHasSecrets(%s) = %v, want %v", raw, !want, want)
+		}
+	}
+	// A harmless query: copied in; the note says to re-add it by hand.
+	var q MCPHostOnly
+	mcpRemoteFix(&q, []byte(`{"command":"npx","args":["mcp-remote","https://x.example.com/sse?client=myapp","--header","Authorization: Bearer ${T}"]}`))
+	if q.Fix != nil || len(q.Notes) != 1 || !strings.Contains(q.Notes[0], "re-add the server by hand") {
+		t.Fatalf("harmless query: %+v", q)
+	}
+	// ... with a literal header too: the note names the header.
+	var qh MCPHostOnly
+	mcpRemoteFix(&qh, []byte(`{"command":"npx","args":["mcp-remote","https://x.example.com/sse?client=myapp","--header","X-Api-Key: abc"],"env":{"N":"1"}}`))
+	if len(qh.Notes) != 1 || !strings.Contains(qh.Notes[0], "header") {
+		t.Fatalf("harmless query + literal header: %+v", qh)
 	}
 	// Fail closed: only known plain headers with no token-like value pass.
 	for raw, want := range map[string]bool{
@@ -184,12 +216,108 @@ func TestSetClaudeMCPEntry(t *testing.T) {
 	if got["trust"] != nil || got["projects"].(map[string]any)["/odd"] != "not an object" {
 		t.Fatalf("project keys leaked to the top or another project changed: %s", b)
 	}
-	// Harmless query, no headers: copied in as before; a token-like query
-	// value keeps it on the host.
-	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse?client=myapp"]}`)) {
-		t.Fatal("harmless query kept on the host")
+	// Allow list: any query keeps a wrapper on the host, a harmless one too
+	// (doctor's note says to re-add it by hand); a plain wrapper is copied in.
+	if !mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse?client=myapp"]}`)) {
+		t.Fatal("query copied in")
+	}
+	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse"]}`)) {
+		t.Fatal("plain wrapper kept on the host")
+	}
+	for _, u := range []string{"https://x.example.com/mcp/AbC123dEf456GhI789+jKl==", "https://a1b2c3d4e5f6g7h8i9j0k1.mcp.example.com/sse", "https://x/a%2Fb"} {
+		if !mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","` + u + `"]}`)) {
+			t.Fatalf("token-like URL part copied in: %s", u)
+		}
+	}
+	var why MCPHostOnly
+	mcpRemoteFix(&why, []byte(`{"command":"npx","args":["mcp-remote","https://x.example.com/sse?client=myapp"]}`))
+	if len(why.Notes) != 1 || !strings.Contains(why.Notes[0], "query") || !strings.Contains(why.Notes[0], "by hand") {
+		t.Fatalf("host-only wrapper without headers: %+v", why)
 	}
 	if !mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/sse?key=a1b2c3d4e5f6g7h8i9j0k1"]}`)) {
 		t.Fatal("token in the query copied in")
+	}
+}
+
+// One rule (checkMCPRemote): every wrapper the sync keeps on the host gets a
+// doctor note saying why, without the value; a clean one is copied in and
+// gets a fix or nothing.
+func TestMCPRemoteSyncDoctorAgree(t *testing.T) {
+	t.Setenv("T", "x")
+	for _, raw := range []string{
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/sse?client=myapp","--header","A: ${T}"]}`,
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--static-oauth-client-info","sk-opt"]}`,
+		`{"command":"node","args":["/x/mcp-remote/proxy.js","https://x.example.com/mcp"]}`,
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp?","--header","A: ${T}"]}`,
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/${T}/mcp"]}`,
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--header","X-Key: sk-hdr"],"env":{"N":"1"}}`,
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--header"]}`,
+	} {
+		if !mcpHasSecrets([]byte(raw)) {
+			t.Fatalf("copied in: %s", raw)
+		}
+		var h MCPHostOnly
+		mcpRemoteFix(&h, []byte(raw))
+		if len(h.Fix) != 0 || len(h.Notes) != 1 || strings.Contains(h.Notes[0], "sk-") || strings.Contains(h.Notes[0], "myapp") {
+			t.Fatalf("%s: doctor %+v, want one note without the value", raw, h)
+		}
+	}
+	// Clean, with options: the --transport given decides the fix's transport.
+	for raw, want := range map[string]string{
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/sse","3334","--transport","http-only","--debug","--header","A: Bearer ${T}"]}`: "--transport http ",
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--silent","--transport","sse-only","--header","A: Bearer ${T}"]}`:        "--transport sse ",
+		`{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--transport","sse-first","--header","A: Bearer ${T}"]}`:                  "--transport sse ",
+	} {
+		if mcpHasSecrets([]byte(raw)) {
+			t.Fatalf("clean wrapper kept on the host: %s", raw)
+		}
+		var h MCPHostOnly
+		mcpRemoteFix(&h, []byte(raw))
+		if len(h.Fix) != 3 || !strings.Contains(h.Fix[2], want) {
+			t.Fatalf("%s: fix %q, want %q", raw, h.Fix, want)
+		}
+	}
+	// Review findings: a token as the scheme word or in the header name, a
+	// short key in the path, a server that is not a wrapper.
+	wrap := func(url string, args ...string) string {
+		b, _ := json.Marshal(map[string]any{"command": "npx", "args": append([]string{"mcp-remote", url}, args...)})
+		return string(b)
+	}
+	for raw, want := range map[string]bool{
+		wrap("https://x.example.com/mcp", "--header", "X-Auth: ghp1234567890abcdefXYZ ${T}"):                          true,
+		wrap("https://x.example.com/mcp", "--header", "Authorization: ApiKey ${T}"):                                   true, // only Bearer, Basic, Token
+		wrap("https://x.example.com/mcp", "--header", "X-Key-a1b2c3d4e5f6g7h8i9j0k1: ${T}"):                           true,
+		wrap("https://x.example.com/mcp", "--header", "X-sk_live_a1b2c3d4e5f6g7h8i9: ${T}"):                           true,
+		wrap("https://x.example.com/mcp", "--header", "X Key: ${T}"):                                                  true,
+		wrap("https://api.example.com/mcp/AbCdEfGhIjKlMnOpQr"):                                                        true,
+		wrap("https://api.example.com/mcp/1234567890123456"):                                                          true,
+		wrap("https://api.example.com/s/123e4567-e89b-12d3-a456-426614174000/mcp"):                                    true,
+		`{"command":"node","args":["C:\\npm\\node_modules\\mcp-remote\\dist\\proxy.js","https://x.example.com/mcp"]}`: true,
+		`{"command":"C:\\npm\\mcp-remote.cmd","args":["https://x.example.com/mcp","--foo"]}`:                          true,
+		// Still clean: usual names, versions, host names, scheme words in any case.
+		wrap("https://mcp.example.com/v1/sse", "--header", "Authorization: bearer ${T}"):                false,
+		wrap("https://mcp.example.com/mcp", "--header", "X-GitHub-Api-Version: ${T}"):                   false,
+		wrap("https://mcp.example.com/mcp", "--header", "Ocp-Apim-Subscription-Key: ${T}"):              false,
+		wrap("https://mcp.example.com/mcp", "--header", "MCP-Protocol-Version: 2025-06-18"):             false,
+		wrap("https://ec2-54-123-45-67.eu-central-1.compute.example.com/2025-06-18/github-copilot/mcp"): false,
+		wrap("https://mcp.example.com/modelcontextprotocol/mcp-remote"):                                 false,
+		// Not a wrapper: the general rule applies (no env, no headers: copied in).
+		`{"command":"node","args":["/home/u/src/my-mcp-remote-tools/index.js"]}`:      false,
+		`{"command":"my-server","args":["--url","https://x.example.com/mcp-remote"]}`: false,
+	} {
+		if mcpHasSecrets([]byte(raw)) != want {
+			t.Fatalf("mcpHasSecrets(%s) = %v, want %v", raw, !want, want)
+		}
+		var h MCPHostOnly
+		mcpRemoteFix(&h, []byte(raw))
+		if want && (len(h.Notes) != 1 || len(h.Fix) != 0) || !want && len(h.Notes) != 0 && len(h.Fix) == 0 {
+			t.Fatalf("%s: doctor %+v disagrees with the sync (%v)", raw, h, want)
+		}
+	}
+	// Clean but http: copied in, no route; doctor says so instead of nothing.
+	var h MCPHostOnly
+	mcpRemoteFix(&h, []byte(`{"command":"npx","args":["mcp-remote","http://x.example.com/mcp","--allow-http","--header","A: ${T}"]}`))
+	if len(h.Fix) != 0 || len(h.Notes) != 1 || !strings.Contains(h.Notes[0], "https") {
+		t.Fatalf("http wrapper: %+v", h)
 	}
 }

@@ -213,10 +213,15 @@ host copy.
 A local server that only wraps a remote one (`npx mcp-remote https://… --header
 'Authorization: Bearer ${TOKEN}'`) does not work inside: with an `env` block
 it stays on the host, without one it is copied in but `${TOKEN}` is not set
-there. A literal token in its args keeps it on the host: any header not set
-from `${VAR}` counts as one, except `Accept`, `Content-Type`, `User-Agent`,
-`Cache-Control` and `MCP-Protocol-Version` with a plain value. `sandboxai doctor`
-names such servers; `sandboxai doctor --fix-mcp` re-adds one as an `http`
+there. It is copied in only in a known clean form: `npx`/`bunx`/`pnpx [-y]
+mcp-remote` or a global `mcp-remote`, a URL without user, query, fragment or
+key-like path part (over 12 characters with a digit or inner capital), then
+only plain header names with values set from `${VAR}` (optionally after
+`Bearer`, `Basic` or `Token`), or `Accept`, `Content-Type`, `User-Agent`,
+`Cache-Control`, `MCP-Protocol-Version` with a short plain value;
+`--transport`, `--debug`, `--allow-http`, `--silent` or a callback port.
+Anything else may hold a secret and keeps it on the host. `sandboxai doctor`
+names such servers and why; `sandboxai doctor --fix-mcp` re-adds one as an `http`
 server with the same headers (it asks first, backs up `~/.claude.json`, checks
 the connection and offers to put the old entry back), or doctor prints the
 `claude mcp` commands to do it by hand. The server then works inside with the

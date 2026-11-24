@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -73,84 +74,60 @@ func ClaudeMCPHostOnly(home string) []MCPHostOnly {
 	return out
 }
 
-// mcpRemote is a stdio server that only runs mcp-remote against a URL with
-// --header options: the same server as an http one with those headers.
+// mcpRemote is a stdio server that runs mcp-remote against a URL: the same
+// server as an http one with those headers.
 type mcpRemote struct {
-	rawURL  string
-	url     *url.URL
-	headers []string // "Name: value"
-	env     map[string]string
+	rawURL    string
+	url       *url.URL
+	headers   []string // "Name: value"
+	transport string   // --transport value, "" if not given
+	env       map[string]string
 }
 
-// parseMCPRemote recognizes npx/bunx/pnpx mcp-remote (also behind Windows'
-// `cmd /c`) and mcp-remote itself; ok is false for anything else, including
-// mcp-remote options other than --header (no known http equivalent).
-func parseMCPRemote(raw json.RawMessage) (mcpRemote, bool) {
-	var s struct {
-		Command string            `json:"command"`
-		Args    []string          `json:"args"`
-		Env     map[string]string `json:"env"`
+// cmdBase is a command's lower-case base name without .cmd/.exe.
+func cmdBase(c string) string {
+	c = strings.ToLower(filepath.Base(strings.ReplaceAll(c, `\`, "/")))
+	for _, ext := range []string{".cmd", ".exe"} {
+		c = strings.TrimSuffix(c, ext)
 	}
-	if json.Unmarshal(raw, &s) != nil {
-		return mcpRemote{}, false
-	}
-	cmd, args := s.Command, s.Args
-	base := func(c string) string {
-		c = strings.ToLower(filepath.Base(strings.ReplaceAll(c, `\`, "/")))
-		for _, ext := range []string{".cmd", ".exe"} {
-			c = strings.TrimSuffix(c, ext)
-		}
-		return c
-	}
-	if base(cmd) == "cmd" && len(args) > 1 && strings.EqualFold(args[0], "/c") {
+	return c
+}
+
+// mcpRemoteArgs: mcp-remote's own args (URL first) when cmd runs it the
+// known ways: npx/bunx/pnpx [-y] mcp-remote[@version], a global mcp-remote,
+// either behind Windows' `cmd /c`.
+func mcpRemoteArgs(cmd string, args []string) ([]string, bool) {
+	if cmdBase(cmd) == "cmd" && len(args) > 1 && strings.EqualFold(args[0], "/c") {
 		cmd, args = args[1], args[2:]
 	}
-	switch base(cmd) {
+	switch cmdBase(cmd) {
 	case "npx", "bunx", "pnpx":
 		for len(args) > 0 && (args[0] == "-y" || args[0] == "--yes") {
 			args = args[1:]
 		}
 		if len(args) == 0 || (args[0] != "mcp-remote" && !strings.HasPrefix(args[0], "mcp-remote@")) {
-			return mcpRemote{}, false
+			return nil, false
 		}
 		args = args[1:]
 	case "mcp-remote":
 	default:
-		return mcpRemote{}, false
+		return nil, false
 	}
-	if len(args) == 0 {
-		return mcpRemote{}, false
-	}
-	u, err := url.Parse(args[0])
-	if err != nil || u.Host == "" {
-		return mcpRemote{}, false
-	}
-	r := mcpRemote{rawURL: args[0], url: u, env: s.Env}
-	for rest := args[1:]; len(rest) > 0; rest = rest[1:] {
-		switch {
-		case rest[0] == "--header" && len(rest) > 1:
-			r.headers = append(r.headers, rest[1])
-			rest = rest[1:]
-		case strings.HasPrefix(rest[0], "--header="):
-			r.headers = append(r.headers, strings.TrimPrefix(rest[0], "--header="))
-		default:
-			return mcpRemote{}, false
-		}
-	}
-	return r, true
+	return args, len(args) > 0
 }
 
 // headerRef is a header value that holds no literal secret: an optional
-// scheme word (Bearer, Basic, Token) and one ${VAR}, no default (it could
-// be a literal secret).
-var headerRef = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9-]* )?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
+// scheme word (only Bearer, Basic, Token: any other word could be a token)
+// and one ${VAR}, no default (it could be a literal secret).
+var headerRef = regexp.MustCompile(`^(?:(?i:bearer|basic|token) )?\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
+
+// headerName: a header name of a clean wrapper; each part between - is
+// checked by keyLike as well (X-Key-a1b2c3…: ${T} is not clean).
+var headerName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // tokenLike: a URL path segment that looks like a key (long, letters and
 // digits mixed), as some servers take one in the path.
 var tokenLike = regexp.MustCompile(`^[A-Za-z0-9_\-.~]{20,}$`)
-
-// secretParam: a query parameter named like a credential.
-var secretParam = regexp.MustCompile(`(?i)key|token|secret|pass|auth|sig|cred`)
 
 // plainHeader: headers known to carry no secret. Fail closed (hard
 // requirement 3): any other name counts as one, X-Tenant: abc123 too.
@@ -162,12 +139,17 @@ var plainHeader = regexp.MustCompile(`(?i)^(accept|content-type|user-agent|cache
 var plainValue = regexp.MustCompile(`^[a-z0-9.*/+;=, -]{0,64}$`)
 
 // headerLiteral: a "Name: value" header that may hold a literal secret:
-// anything but [Scheme ]${VAR} or a plainHeader with a plainValue whose
-// words (at space , ;) over 10 characters have no digit (2025-06-18 has 10).
-// No colon counts: it cannot be read.
+// a name that is not a plain headerName, or a value that is anything but
+// [Scheme ]${VAR} or a plainHeader with a plainValue whose words (at space
+// , ;) over 10 characters have no digit (2025-06-18 has 10). No colon
+// counts: it cannot be read.
 func headerLiteral(h string) bool {
 	k, v, ok := strings.Cut(h, ":")
 	if !ok {
+		return true
+	}
+	k = strings.TrimSpace(k)
+	if !headerName.MatchString(k) || slices.ContainsFunc(strings.Split(k, "-"), keyLike) {
 		return true
 	}
 	v = strings.TrimSpace(v)
@@ -175,7 +157,7 @@ func headerLiteral(h string) bool {
 		return false
 	}
 	mixed := func(w string) bool { return len(w) > 10 && strings.ContainsAny(w, "0123456789") }
-	return !plainHeader.MatchString(strings.TrimSpace(k)) || !plainValue.MatchString(v) ||
+	return !plainHeader.MatchString(k) || !plainValue.MatchString(v) ||
 		slices.ContainsFunc(strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(" ,;", r) }), mixed)
 }
 
@@ -185,61 +167,122 @@ func isToken(s string) bool {
 		strings.ContainsAny(strings.ToLower(s), "abcdefghijklmnopqrstuvwxyz")
 }
 
-// literalSecret names where an mcp-remote wrapper may hold a literal secret
-// (URL user, token-like path segment or query value; a header per
-// headerLiteral), or "". strict (a command doctor prints) also counts any
-// query or fragment.
-func (r mcpRemote) literalSecret(strict bool) string {
-	if r.url.User != nil {
-		return "its URL has a user"
+// keyLike: isToken, or over 12 characters with a digit or a capital after
+// the first character (AbCdEfGhIjKlMnOp, a UUID), which a word rarely has.
+// A long lower-case word passes: it cannot be told from a key (G16).
+func keyLike(s string) bool {
+	if isToken(s) {
+		return true
 	}
-	if strict && (r.url.RawQuery != "" || r.url.Fragment != "") {
-		return "its URL has a query or fragment"
-	}
-	for k, vs := range r.url.Query() {
-		if secretParam.MatchString(k) || slices.ContainsFunc(vs, isToken) {
-			return "its URL query has a key or token"
-		}
-	}
-	for _, seg := range strings.Split(r.url.Path, "/") {
-		if isToken(seg) {
-			return "its URL path has a token-like part"
-		}
-	}
-	if slices.ContainsFunc(r.headers, headerLiteral) {
-		return "a header value is not just [Scheme ]${VAR} (only Accept, Content-Type, User-Agent, Cache-Control and MCP-Protocol-Version may hold a short plain value)"
-	}
-	return ""
-}
-
-// mcpRemoteLiteral: an mcp-remote wrapper with a literal secret in its args;
-// the sync keeps it on the host (hard requirement 3). Looser than
-// parseMCPRemote: any launcher and options, every --header and URL.
-func mcpRemoteLiteral(raw json.RawMessage) bool {
-	var s struct {
-		Args []string `json:"args"`
-	}
-	if json.Unmarshal(raw, &s) != nil || !slices.ContainsFunc(s.Args, func(a string) bool { return strings.Contains(a, "mcp-remote") }) {
+	if len(s) <= 12 {
 		return false
 	}
-	r := mcpRemote{url: &url.URL{}}
-	for i, a := range s.Args {
+	return strings.ContainsAny(s, "0123456789") || strings.ContainsAny(s[1:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+}
+
+// plainPart: a URL path part or host label of a clean wrapper.
+var plainPart = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
+
+// mcpRemoteSafeFlag: mcp-remote options known to carry no secret.
+var mcpRemoteSafeFlag = []string{"--debug", "--allow-http", "--silent"}
+
+// mcpRemoteTransport: the values mcp-remote's --transport takes.
+var mcpRemoteTransport = []string{"http-only", "sse-only", "http-first", "sse-first"}
+
+// checkMCPRemote is the one rule for mcp-remote wrappers, shared by the sync
+// (mcpRemoteLiteral) and doctor (mcpRemoteFix), so they cannot disagree.
+// isRemote: the command line runs mcp-remote (mcpRemoteWord). dirty: why it is
+// not a known clean form; r is set only when it is clean. An allow list, not
+// secret patterns (hard requirement 3): the known launch (mcpRemoteArgs), an
+// http(s) URL without user, query or fragment whose host labels and path
+// parts are plain and not token-like (base64 with + = %, a token as a
+// subdomain), then only headers without headerLiteral, a known --transport,
+// mcpRemoteSafeFlag and a callback port. Anything else (node …/proxy.js,
+// --static-oauth-client-info, ?client=x) may hold a secret. The reasons
+// never quote a value: doctor prints them.
+func checkMCPRemote(raw json.RawMessage) (r mcpRemote, isRemote bool, dirty []string) {
+	var s struct {
+		Command string            `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
+	}
+	if json.Unmarshal(raw, &s) != nil || !slices.ContainsFunc(append([]string{s.Command}, s.Args...), mcpRemoteWord) {
+		return mcpRemote{}, false, nil
+	}
+	args, ok := mcpRemoteArgs(s.Command, s.Args)
+	if !ok {
+		return mcpRemote{}, true, []string{"it does not start mcp-remote a known way (npx, bunx or pnpx [-y] mcp-remote, or mcp-remote, URL first)"}
+	}
+	r = mcpRemote{rawURL: args[0], env: s.Env}
+	u, err := url.Parse(args[0])
+	r.url = u
+	// Host labels: isToken only (ec2-54-12-34-56 is a plain host name).
+	oddPath := func(p string) bool { return !plainPart.MatchString(p) || keyLike(p) }
+	oddHost := func(p string) bool { return !plainPart.MatchString(p) || isToken(p) }
+	switch {
+	case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
+		dirty = append(dirty, "its first argument is not an http(s) URL")
+	case u.User != nil:
+		dirty = append(dirty, "its URL has a user")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		dirty = append(dirty, "its URL has a query or fragment")
+	case u.RawPath != "" || slices.ContainsFunc(strings.Split(u.Path, "/"), oddPath) || slices.ContainsFunc(strings.Split(u.Hostname(), "."), oddHost):
+		dirty = append(dirty, "its URL has an encoded, unusual or token-like part")
+	}
+	other := false
+	for i := 1; i < len(args); i++ {
+		a := args[i]
 		switch {
-		case a == "--header" && i+1 < len(s.Args):
-			r.headers = append(r.headers, s.Args[i+1])
+		case a == "--header" && i+1 < len(args):
+			i++
+			r.headers = append(r.headers, args[i])
 		case strings.HasPrefix(a, "--header="):
 			r.headers = append(r.headers, strings.TrimPrefix(a, "--header="))
-		case strings.HasPrefix(a, "https://") || strings.HasPrefix(a, "http://"):
-			u, err := url.Parse(a)
-			if err != nil {
-				return true
-			}
-			if (mcpRemote{url: u}).literalSecret(false) != "" {
-				return true
-			}
+		case a == "--transport" && i+1 < len(args) && slices.Contains(mcpRemoteTransport, args[i+1]):
+			i++
+			r.transport = args[i]
+		case slices.Contains(mcpRemoteSafeFlag, a), isPort(a):
+		default:
+			other = true
 		}
 	}
-	return r.literalSecret(false) != ""
+	if other {
+		dirty = append(dirty, "it has an argument that is not a known safe option (--header, --transport, --debug, --allow-http, --silent, a callback port)")
+	}
+	if slices.ContainsFunc(r.headers, headerLiteral) {
+		dirty = append(dirty, "a header value is not just [Scheme ]${VAR} (only Accept, Content-Type, User-Agent, Cache-Control and MCP-Protocol-Version may hold a short plain value)")
+	}
+	if len(dirty) > 0 {
+		return mcpRemote{}, true, dirty
+	}
+	return r, true, nil
+}
+
+// mcpRemoteWord: a command or arg that runs mcp-remote: the package or
+// program itself (mcp-remote, mcp-remote@1, …/bin/mcp-remote.cmd) or a file
+// in its folder (…/node_modules/mcp-remote/dist/proxy.js). Not a URL, not a
+// name that only contains it (my-mcp-remote-tools): such a server is not a
+// wrapper and falls under the general rule (env, headers).
+func mcpRemoteWord(a string) bool {
+	if strings.Contains(a, "://") {
+		return false
+	}
+	b := cmdBase(a)
+	return b == "mcp-remote" || strings.HasPrefix(b, "mcp-remote@") ||
+		strings.Contains(strings.ToLower(strings.ReplaceAll(a, `\`, "/")), "/mcp-remote/")
+}
+
+// mcpRemoteLiteral: an mcp-remote wrapper that is not a known clean form
+// (checkMCPRemote); the sync keeps it on the host.
+func mcpRemoteLiteral(raw json.RawMessage) bool {
+	_, _, dirty := checkMCPRemote(raw)
+	return len(dirty) > 0
+}
+
+// isPort: a TCP port number (mcp-remote's optional OAuth callback port).
+func isPort(s string) bool {
+	n, err := strconv.Atoi(s)
+	return err == nil && n > 0 && n < 65536 && strconv.Itoa(n) == s
 }
 
 // mcpRemoteFix returns the commands that re-add an mcp-remote wrapper as an
@@ -249,19 +292,23 @@ func mcpRemoteLiteral(raw json.RawMessage) bool {
 // not from the server's env.
 func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
 	scope, name := h.Scope, h.Name
-	r, ok := parseMCPRemote(raw)
-	if !ok || r.url.Scheme != "https" || len(r.headers) == 0 || strings.Contains(r.rawURL, "${") {
-		return // no headers: nothing to keep on the host, no route
+	r, isRemote, dirty := checkMCPRemote(raw)
+	if !isRemote {
+		return
 	}
-	token := func(hd string) bool {
+	if len(dirty) > 0 {
+		h.Notes = []string{strings.Join(dirty, "; ") + ": it may hold a secret, so it stays on the host and no command is printed; move a secret into an environment variable (${VAR} in a header), or re-add the server by hand as an http server (`claude mcp add --transport http`), then run doctor again"}
+		return
+	}
+	ref := func(hd string) bool {
 		_, v, _ := strings.Cut(hd, ":")
-		return headerRef.MatchString(strings.TrimSpace(v)) || headerLiteral(hd)
+		return headerRef.MatchString(strings.TrimSpace(v))
 	}
-	if len(r.env) == 0 && !slices.ContainsFunc(r.headers, token) {
-		return // plain headers, no env: copied in and works as it is
+	if len(r.headers) == 0 || (len(r.env) == 0 && !slices.ContainsFunc(r.headers, ref)) {
+		return // no headers: nothing to route; plain headers, no env: copied in and works as it is
 	}
-	if where := r.literalSecret(true); where != "" {
-		h.Notes = []string{where + ", which may be a secret: no command printed; move the secret into an environment variable (${VAR} in a header), then run doctor again"}
+	if r.url.Scheme != "https" {
+		h.Notes = []string{"its URL is http, not https: sandboxai routes only https servers; switch it to https if the server offers it, then run doctor again"}
 		return
 	}
 	var notes []string
@@ -293,11 +340,16 @@ func mcpRemoteFix(h *MCPHostOnly, raw json.RawMessage) {
 		claudeScope = "local"
 		cd = "cd " + ShellQuote(scope) + " && "
 	}
-	transport := "http"
-	if strings.HasSuffix(strings.TrimSuffix(r.url.Path, "/"), "/sse") {
-		transport = "sse"
+	// --transport http-only/sse-only names it; otherwise mcp-remote falls
+	// back between the two, so guess and say so.
+	transport := map[string]string{"http-only": "http", "sse-only": "sse"}[r.transport]
+	if transport == "" {
+		transport = "http"
+		if r.transport == "sse-first" || (r.transport == "" && strings.HasSuffix(strings.TrimSuffix(r.url.Path, "/"), "/sse")) {
+			transport = "sse"
+		}
+		notes = append(notes, "mcp-remote falls back between transports; if `claude mcp list` cannot connect afterwards, try --transport sse (or http)")
 	}
-	notes = append(notes, "mcp-remote falls back between transports; if `claude mcp list` cannot connect afterwards, try --transport sse (or http)")
 	add := cd + "claude mcp add --transport " + transport + " --scope " + claudeScope + " " + ShellQuote(name) + " " + ShellQuote(r.rawURL)
 	for _, h := range r.headers {
 		add += " --header " + ShellQuote(h)
