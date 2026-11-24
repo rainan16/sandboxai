@@ -1,0 +1,107 @@
+package policy
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// G16: doctor names host-only MCP servers and, for an mcp-remote wrapper
+// with ${VAR} headers, the commands that make it routable; never a fix that
+// would print a literal token or lose a variable from the server's env.
+func TestClaudeMCPHostOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MCP_FIX_TOKEN", "x")
+	cfg := `{
+	  "mcpServers": {
+	    "hub": {"type": "stdio", "command": "npx", "args": ["-y", "mcp-remote", "https://hub.example.com/mcp", "--header", "Authorization: Bearer ${MCP_FIX_TOKEN}"], "env": {"NODE_OPTIONS": "--use-system-ca"}},
+	    "literal": {"command": "npx", "args": ["mcp-remote@0.1", "https://l.example.com/mcp", "--header=Authorization: Bearer sk-123"], "env": {"N": "1"}},
+	    "serverenv": {"command": "npx", "args": ["mcp-remote", "https://s.example.com/mcp", "--header", "X-Key:${KEY}"], "env": {"KEY": "sk-456"}},
+	    "unset": {"command": "mcp-remote", "args": ["https://u.example.com/mcp", "--header", "X-Key: ${MCP_FIX_UNSET}"], "env": {"N": "1"}},
+	    "otherflag": {"command": "npx", "args": ["mcp-remote", "https://o.example.com/mcp", "--allow-http", "--header", "X: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "local": {"command": "my-server", "env": {"TOKEN": "sk-789"}},
+	    "routed": {"type": "http", "url": "https://r.example.com/mcp", "headers": {"Authorization": "Bearer ${MCP_FIX_TOKEN}"}},
+	    "plain": {"command": "my-server"},
+	    "query": {"command": "npx", "args": ["mcp-remote", "https://q.example.com/mcp?token=sk-q", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "mixed": {"command": "npx", "args": ["mcp-remote", "https://m.example.com/mcp", "--header", "X-Key: sk-m${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "default": {"command": "npx", "args": ["mcp-remote", "https://d.example.com/mcp", "--header", "X-Key: ${MCP_FIX_UNSET:-sk-d}"], "env": {"N": "1"}},
+	    "noenv": {"command": "npx", "args": ["-y", "mcp-remote", "https://n.example.com/mcp", "--header", "Authorization: Bearer ${MCP_FIX_TOKEN}"]},
+	    "noenvliteral": {"command": "npx", "args": ["mcp-remote", "https://nl.example.com/mcp", "--header", "Authorization: Bearer sk-nl"]},
+	    "pathtoken": {"command": "npx", "args": ["mcp-remote", "https://p.example.com/s/a1b2c3d4e5f6g7h8i9j0k1/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "win": {"command": "cmd", "args": ["/c", "npx", "-y", "mcp-remote", "https://w.example.com/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"N": "1"}},
+	    "sse": {"command": "npx", "args": ["mcp-remote", "https://s.example.com/v1/sse", "--header", "Authorization: Bearer ${MCP_FIX_TOKEN}"], "env": {"N": "1"}}
+	  },
+	  "projects": {"/work/p'1": {"mcpServers": {"hub": {"command": "npx", "args": ["-y", "mcp-remote", "https://hub.example.com/mcp", "--header", "A: ${MCP_FIX_TOKEN}"], "env": {"X": "1"}}}}}
+	}`
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]MCPHostOnly{}
+	var order []string
+	for _, s := range ClaudeMCPHostOnly(home) {
+		got[s.Scope+"|"+s.Name] = s
+		order = append(order, s.Scope+"|"+s.Name)
+	}
+	want := []string{"|default", "|hub", "|literal", "|local", "|mixed", "|noenv", "|noenvliteral", "|otherflag", "|pathtoken", "|query", "|serverenv", "|sse", "|unset", "|win", "/work/p'1|hub"}
+	if !slices.Equal(order, want) {
+		t.Fatalf("host-only %q, want %q (routed and plain servers are not host-only)", order, want)
+	}
+	if f := got["|hub"].Fix; !slices.Equal(f, []string{
+		"cp ~/.claude.json ~/.claude.json.sandboxai-bak",
+		"claude mcp remove --scope user 'hub'",
+		"claude mcp add --transport http --scope user 'hub' 'https://hub.example.com/mcp' --header 'Authorization: Bearer ${MCP_FIX_TOKEN}'",
+	}) {
+		t.Fatalf("hub fix %q", f)
+	}
+	if n := got["|hub"].Notes; len(n) != 3 || !strings.Contains(n[1], "NODE_OPTIONS") || !strings.Contains(n[2], "undo") {
+		t.Fatalf("hub notes %q", n)
+	}
+	// No fix wherever printing it could show a secret.
+	for _, k := range []string{"|literal", "|serverenv", "|query", "|mixed", "|default", "|pathtoken", "|noenvliteral"} {
+		s := got[k]
+		if len(s.Fix) != 0 || len(s.Notes) != 1 {
+			t.Fatalf("%s: %+v, want no fix and one note", k, s)
+		}
+		if strings.Contains(s.Notes[0], "sk-") {
+			t.Fatalf("%s: note shows a secret: %q", k, s.Notes[0])
+		}
+	}
+	if s := got["|unset"]; len(s.Fix) != 3 || len(s.Notes) != 4 || !strings.Contains(s.Notes[0], "MCP_FIX_UNSET") {
+		t.Fatalf("unset: %+v, want the fix and a note on the unset variable", s)
+	}
+	for _, k := range []string{"|local", "|otherflag"} {
+		if s := got[k]; len(s.Fix) != 0 || len(s.Notes) != 0 {
+			t.Fatalf("%s: %+v, want no fix", k, s)
+		}
+	}
+	// Copied in (no env) but its ${VAR} header is unset inside: the fix too.
+	if s := got["|noenv"]; !s.Inside || len(s.Fix) != 3 {
+		t.Fatalf("noenv: %+v, want copied in with a fix", s)
+	}
+	// A literal token in args keeps the server on the host (never copied in).
+	for _, raw := range []string{
+		`{"command":"npx","args":["-y","mcp-remote","https://x/mcp","--transport","http-only","--header","Authorization: Bearer sk-live"]}`,
+		`{"command":"pnpm","args":["dlx","mcp-remote@1","https://x/mcp?key=sk-q","--debug"]}`,
+	} {
+		if !mcpHasSecrets([]byte(raw)) {
+			t.Fatalf("literal secret with other options copied in: %s", raw)
+		}
+	}
+	if mcpHasSecrets([]byte(`{"command":"npx","args":["mcp-remote","https://x/mcp","--transport","http-only","--header","A: Bearer ${T}"]}`)) {
+		t.Fatal("${VAR} header counted as a literal secret")
+	}
+	if s := got["|noenvliteral"]; s.Inside {
+		t.Fatalf("noenvliteral: %+v, want kept on the host", s)
+	}
+	if f := got["|win"].Fix; len(f) != 3 || !strings.Contains(f[2], "'https://w.example.com/mcp'") {
+		t.Fatalf("cmd /c fix %q", f)
+	}
+	if f := got["|sse"].Fix; len(f) != 3 || !strings.Contains(f[2], "--transport sse ") {
+		t.Fatalf("sse fix %q", f)
+	}
+	if f := got["/work/p'1|hub"].Fix; len(f) != 3 || !strings.HasPrefix(f[2], `cd '/work/p'\''1' && claude mcp add --transport http --scope local 'hub' `) {
+		t.Fatalf("project fix %q", f)
+	}
+}

@@ -206,6 +206,15 @@ sees them; local servers with `env` stay on the host. Folder trust is kept apart
 in both directions; delete `~/.claude/.claude.json` to start again from the
 host copy.
 
+A local server that only wraps a remote one (`npx mcp-remote https://… --header
+'Authorization: Bearer ${TOKEN}'`) does not work inside: with an `env` block
+it stays on the host, without one it is copied in but `${TOKEN}` is not set
+there. A literal token in its args keeps it on the host. `sandboxai doctor`
+names such servers and prints a backup of `~/.claude.json` and the two
+`claude mcp` commands that re-add one as an `http` server with the same headers, which then works inside with the
+token kept on the host. The header must read its secret from `${VAR}` set in
+your shell; doctor prints no command that would show a literal secret.
+
 ### Developing skills
 
 Project `.claude/skills`, `hooks` and settings are read-only inside, because your

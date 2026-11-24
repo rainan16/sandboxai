@@ -73,6 +73,7 @@ func cmdDoctor(args []string) int {
 		doctorLine(status, "auth", n.text)
 	}
 	warnClaudeSettingsSecrets()
+	doctorMCP()
 	// Read once: the opencode and linked-config checks need the saved
 	// allowances too, and say "not checked" without them.
 	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
@@ -371,6 +372,35 @@ func doctorLine(status, name, detail string) {
 		line = platform.Red(os.Stdout, line)
 	}
 	fmt.Println(line)
+}
+
+// doctorMCP names the MCP servers the claude preset keeps on the host and,
+// for an mcp-remote wrapper, the commands that make it work inside (G16).
+func doctorMCP() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	for _, s := range policy.ClaudeMCPHostOnly(home) {
+		where := "user scope"
+		if s.Scope != "" {
+			where = "project " + s.Scope
+		}
+		status, detail := "info", fmt.Sprintf("%q (%s) stays on the host: its env, headers or args may hold secrets", s.Name, where)
+		if s.Inside {
+			detail = fmt.Sprintf("%q (%s) is copied in but cannot authenticate there: its header variables are not set inside", s.Name, where)
+		}
+		if len(s.Fix) > 0 {
+			status, detail = "warn", detail+"; it only wraps a remote server (mcp-remote), which works inside with the token kept on the host after:"
+		}
+		doctorLine(status, "mcp", detail)
+		for _, c := range s.Fix {
+			fmt.Println("                      " + c)
+		}
+		for _, n := range s.Notes {
+			fmt.Println("                      note: " + n)
+		}
+	}
 }
 
 // warnClaudeSettingsSecrets flags secrets stored in ~/.claude/settings*.json.
