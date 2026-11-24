@@ -86,6 +86,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | F42 | Low | A script agent opens its outermost `node_modules` read-only: under npm every global package is readable inside | Open only the agent's package plus `<name>-<os>-<arch>` siblings | `/code-review` 2026-11-18 |
 | F43 | Low | Host `CLAUDE_CONFIG_DIR` is ignored: the sandbox reads `~/.claude/settings.json` while host changes go elsewhere | Use the host's `CLAUDE_CONFIG_DIR` when set, or `doctor` warns | `/code-review` 2026-11-18 |
 | F44 | Low | Only Claude is told its settings are read-only; OpenCode config changes end in a bare EPERM | Per-preset settings sentence via the agent hook | `/code-review` 2026-11-18 |
+| F56 | Low | A `--policy` file's `env` replaces the default pass-through list (`PATH`, `HOME`, …) instead of adding to it, so a file with `"env": ["NODE_ENV"]` starts the command without `PATH` (`env: node: No such file or directory`). Fails safe; docs say to list the defaults | Merge like `deny` (union with `Default().Env`) | docs review 2026-11-24 |
 | F49 | Low | Host `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` (gateway users) are ignored by the claude preset: the run goes to api.anthropic.com; banner and `doctor` only print a note | Route to the host's base URL with its token, if asked | F47 review 2026-11-21 |
 
 ## Closed

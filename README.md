@@ -122,6 +122,9 @@ What SandboxAI adds to srt:
   blocks are deliberate, so it asks you instead of retrying.
 - **Strict mode and local ports (opt-in).** Block the model API's server-side web
   tools; let dev servers listen.
+- **git push and MCP without tokens inside.** `allow git` lets the agent push to
+  one repo (fast-forward only) with your host git login; MCP server headers
+  are added on the host too.
 - **Presets and proof.** `sandboxai run` starts Claude Code ready to go;
   `doctor --test` runs escape tests against the real sandbox.
 - **Fail closed.** Pinned srt version and preflight checks; never unsandboxed.
@@ -136,6 +139,7 @@ Step by step, side-by-side table and architecture: [how it works](docs/guide/how
 | Run OpenCode, a shell, any command | `sandboxai run opencode` · `sandboxai run zsh` · `sandboxai run -- npm test` |
 | Allow a host for this run (ports 443/80; others as `host:8443`) | `sandboxai run --allow-net github.com` |
 | Allow a host or folder for every run | `sandboxai allow net gitlab.com` · `sandboxai allow read ~/datasets` |
+| Let the agent push to one repo (fast-forward only) | `sandboxai allow git github.com/me/project` |
 | Show or remove saved allowances | `sandboxai allow list` · `sandboxai allow rm net gitlab.com` |
 | Dev server on localhost (macOS) | `sandboxai allow local-ports` |
 | Block the model API's own web tools | `sandboxai strict on` |
@@ -150,7 +154,8 @@ Flags go **before** the command. Full reference: `sandboxai help` or [usage](doc
 - Any allowed host can be used to send data out (no TLS inspection by design).
 - The agent can spend your API key or subscription through its route.
 - Ubuntu 24.04+ (most WSL2): srt needs the user-namespace restriction off, machine-wide.
-- `git push` doesn't work inside (credentials stay on the host); push from the host.
+- `git push` works only to repos you allow (`sandboxai allow git`), and a push runs
+  that repo's CI: keep CI secrets in protected environments.
 - Agent settings can't be changed inside; set them on the host.
 
 All limits and workarounds: [known limits](docs/guide/known-limits.md).
@@ -158,7 +163,8 @@ All limits and workarounds: [known limits](docs/guide/known-limits.md).
 ## 🗺️ Status
 
 **Working:** macOS, Linux and WSL2 (escape tests in CI), `claude`, `opencode`,
-`bash`, `zsh` presets, key injection, saved allowances, strict mode, local ports (macOS).
+`bash`, `zsh` presets, key injection, saved allowances, git push to allowed repos,
+sandboxed `--resume` (also after a herdr restart), strict mode, local ports (macOS).
 
 **Next:** codex preset, native Windows, OS keychain for secrets, interactive
 approve/deny and audit log.
