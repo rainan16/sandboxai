@@ -62,6 +62,9 @@ cases=(
   "refuse-glob-grant|proj|run --dry-run --allow-read /*/** -- true"
   "refuse-home-grant|proj|run --dry-run --allow-write $HOME -- true"
   "refuse-deep-wildcard|proj|run --dry-run --allow-net *.*.example.com -- true"
+  "net-port|proj|run --dry-run --srt --allow-net git.corp.example:8443 --allow-net *.dev.example:8080 -- true"
+  "refuse-port-zero|proj|run --dry-run --allow-net example.com:0 -- true"
+  "refuse-port-ipv6|proj|run --dry-run --allow-net [::1]:443 -- true"
   "refuse-secret-env|proj|run --dry-run --env GITHUB_TOKEN -- true"
   "allow-git|proj|run --dry-run --allow-git github.com/me/proj -- true"
   "refuse-git-wildcard|proj|run --dry-run --allow-git github.com/me/* -- true"
@@ -90,7 +93,8 @@ normalize() {
   sed -E \
     -e "s#$work/(base|new)#<BIN>#g" \
     -e 's#127\.0\.0\.1:[0-9]+#127.0.0.1:<PORT>#g' \
-    -e 's#--session-id [0-9a-f-]{36}#--session-id <UUID>#g'
+    -e 's#--session-id [0-9a-f-]{36}#--session-id <UUID>#g' \
+    -e 's#opencode-notes/note-[0-9a-f]+\.md#opencode-notes/note-<ID>.md#g'
 }
 
 run_all() { # $1 = binary name (base|new); one output file per case

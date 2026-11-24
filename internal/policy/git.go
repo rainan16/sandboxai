@@ -37,7 +37,7 @@ func ValidateGitRepo(s string) error {
 	if len(parts) < 3 {
 		return bad("needs a host, an owner and a repo")
 	}
-	if strings.HasPrefix(parts[0], "*.") || ValidateDomain(parts[0]) != nil {
+	if strings.HasPrefix(parts[0], "*.") || strings.Contains(parts[0], ":") || ValidateDomain(parts[0]) != nil {
 		return bad("the host must be a domain such as github.com")
 	}
 	for _, p := range parts[1:] {

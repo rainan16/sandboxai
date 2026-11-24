@@ -34,7 +34,7 @@ func TestSrtSettings(t *testing.T) {
 	if !slices.Equal(set.Filesystem.AllowRead, []string{"/work", "/extra"}) {
 		t.Fatalf("allowRead %v", set.Filesystem.AllowRead)
 	}
-	if !slices.Equal(set.Network.AllowedDomains, []string{"example.com", "anthropic.sandboxai.internal"}) {
+	if !slices.Equal(set.Network.AllowedDomains, []string{"example.com:443", "example.com:80", "anthropic.sandboxai.internal:80"}) {
 		t.Fatalf("allowedDomains %v", set.Network.AllowedDomains)
 	}
 	if set.Network.ParentProxy == nil || set.Network.ParentProxy.HTTP != proxyURL || set.Network.ParentProxy.HTTPS != proxyURL {

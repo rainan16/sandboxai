@@ -1,8 +1,9 @@
 // Package proxy is the SandboxAI egress proxy. It is the sandbox's only way
 // out to the network and the only place real credentials exist.
 //
-//   - CONNECT / absolute-URL requests: allowed only for allow-listed hosts
-//     (HTTPS is passed through untouched, no TLS interception).
+//   - CONNECT / absolute-URL requests: allowed only for allow-listed hosts,
+//     on ports 443 and 80 unless an entry names another port (HTTPS is
+//     passed through untouched, no TLS interception).
 //   - Routes: requests to http://<name>.sandboxai.internal/... are forwarded to
 //     a fixed upstream with the real API key added by the proxy. The agent is
 //     pointed at the route via a base-URL env var and only ever holds a
@@ -258,10 +259,26 @@ func routeLocation(loc string, req, up *url.URL, routeHost string) string {
 
 // originHost is u's host without the scheme's default port.
 func originHost(u *url.URL) string {
-	if p := u.Port(); (p == "443" && strings.EqualFold(u.Scheme, "https")) || (p == "80" && strings.EqualFold(u.Scheme, "http")) {
+	if u.Port() != "" && u.Port() == defaultPort(u.Scheme) {
 		return u.Hostname()
 	}
 	return u.Host
+}
+
+// defaultPort is the port a URL of this scheme uses when it names none.
+func defaultPort(scheme string) string {
+	if strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "wss") {
+		return "443"
+	}
+	return "80"
+}
+
+// urlPort is u's port, or its scheme's default.
+func urlPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	return defaultPort(u.Scheme)
 }
 
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
@@ -274,8 +291,12 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sandboxai proxy: routes take plain HTTP requests, no tunnels", http.StatusForbidden)
 		return
 	}
-	if err != nil || !s.allowed(host) {
-		s.deny(w, r.Host)
+	if err != nil {
+		s.deny(w, r.Host, "")
+		return
+	}
+	if !s.allowed(host, port) {
+		s.deny(w, host, port)
 		return
 	}
 	dst, err := s.dial(r.Context(), host, port)
@@ -306,12 +327,20 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
+	port := urlPort(r.URL)
 	if name, ok := policy.RouteName(r.URL.Hostname()); ok {
+		// Routes are plain http://NAME.sandboxai.internal; srt passes
+		// them on port 80 only.
+		if port != "80" {
+			s.log.Printf("route %s: port %s refused", name, port)
+			blocked(w, "routes answer on port 80 only")
+			return
+		}
 		s.serveRoute(w, r, name, strings.TrimPrefix(r.URL.Path, "/"))
 		return
 	}
-	if !s.allowed(r.URL.Hostname()) {
-		s.deny(w, r.URL.Host)
+	if !s.allowed(r.URL.Hostname(), port) {
+		s.deny(w, r.URL.Hostname(), port)
 		return
 	}
 	s.log.Printf("http %s %s", r.Method, r.URL.Host)
@@ -326,9 +355,20 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 // deny answers a host outside the allow list. The status line, header and
 // body all say it is a deliberate policy block, so the agent does not take it
 // for an outage and retry or work around it.
-func (s *Server) deny(w http.ResponseWriter, host string) {
-	s.log.Printf("DENY %s (not in allow list; add with --allow-net or `sandboxai allow net`)", host)
-	blocked(w, host+" is not on the allow list; the user can allow it on the host with `sandboxai allow net HOST`")
+// port "" means the request named none (a malformed CONNECT).
+func (s *Server) deny(w http.ResponseWriter, host, port string) {
+	target := host
+	if port != "" {
+		target = net.JoinHostPort(host, port)
+	}
+	s.log.Printf("DENY %s (not in allow list; add with --allow-net or `sandboxai allow net`)", target)
+	// Name the port only when the host itself is listed (with another port):
+	// for an unlisted host the fix is the host, not one port of it.
+	if port == "" || !s.hostListed(host) {
+		blocked(w, host+" is not on the allow list; the user can allow it on the host with `sandboxai allow net "+host+"`")
+		return
+	}
+	blocked(w, "port "+port+" of "+host+" is not on the allow list (a host entry opens ports 443 and 80 only); the user can allow it on the host with `sandboxai allow net "+net.JoinHostPort(host, port)+"`")
 }
 
 // dialError answers a failed upstream connection: 403 for an address the
@@ -488,11 +528,22 @@ func (e *blockedAddrError) Error() string {
 	return fmt.Sprintf("%s resolves to internal address %s", e.host, e.ip)
 }
 
-func (s *Server) allowed(host string) bool {
+// hostListed reports whether an entry allows host on some port, so a
+// refusal names the port, not the host, as the reason.
+func (s *Server) hostListed(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, a := range s.allow {
-		a = strings.ToLower(a)
-		if a == host || (strings.HasPrefix(a, "*.") && strings.HasSuffix(host, a[1:])) {
+		if policy.HostMatches(a, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) allowed(host, port string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, a := range s.allow {
+		if policy.DomainAllows(a, host, port) {
 			return true
 		}
 	}
@@ -530,11 +581,27 @@ func dialFirst(ctx context.Context, ips []net.IPAddr, port string) (net.Conn, er
 // cgnat is 100.64.0.0/10 (carrier-grade NAT, also Tailscale addresses).
 var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
 
+// nat64 is the well-known NAT64 prefix 64:ff9b::/96 (RFC 6052): the last four
+// bytes are an IPv4 address the NAT64 gateway connects to. nat64Local is the
+// local-use prefix 64:ff9b:1::/48 (RFC 8215), never public, its IPv4 position
+// depends on the operator's prefix length.
+var (
+	nat64      = &net.IPNet{IP: net.ParseIP("64:ff9b::"), Mask: net.CIDRMask(96, 128)}
+	nat64Local = &net.IPNet{IP: net.ParseIP("64:ff9b:1::"), Mask: net.CIDRMask(48, 128)}
+)
+
 // blockedIP refuses everything that is not the public internet: loopback,
 // link-local, cloud metadata, and private networks (RFC 1918, IPv6 ULA,
-// CGNAT/VPN). An allowed domain that resolves to a LAN address (DNS
-// rebinding, split-horizon DNS) must not reach the user's network.
+// CGNAT/VPN), also behind a NAT64 prefix. An allowed domain that resolves to
+// a LAN address (DNS rebinding, split-horizon DNS) must not reach the user's
+// network.
 func blockedIP(ip net.IP) bool {
+	if nat64Local.Contains(ip) {
+		return true
+	}
+	if ip.To4() == nil && nat64.Contains(ip) {
+		return blockedIP(net.IP(ip.To16()[12:16]))
+	}
 	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() ||
 		ip.IsPrivate() || ip.IsMulticast() || cgnat.Contains(ip) {
 		return true

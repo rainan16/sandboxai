@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,12 +10,13 @@ import (
 )
 
 func TestValidateDomain(t *testing.T) {
-	for _, d := range []string{"gitlab.com", "*.gitlab.com", "gitlab.mycorp.example"} {
+	for _, d := range []string{"gitlab.com", "*.gitlab.com", "gitlab.mycorp.example", "gitlab.com:443", "*.gitlab.com:8443", "git.corp.example:65535"} {
 		if err := ValidateDomain(d); err != nil {
 			t.Errorf("%s: %v", d, err)
 		}
 	}
-	for _, d := range []string{"*gitlab.*", "gitlab.*", "*.com", "*", "com", "https://gitlab.com", "gitlab.com/x", "gitlab.com:443", "a..com"} {
+	for _, d := range []string{"*gitlab.*", "gitlab.*", "*.com", "*", "com", "https://gitlab.com", "gitlab.com/x", "a..com",
+		"gitlab.com:", "gitlab.com:0", "gitlab.com:65536", "gitlab.com:08", "gitlab.com:+1", "gitlab.com:x", "a:b.com:443", "[::1]:443", ":443", "*:22"} {
 		if ValidateDomain(d) == nil {
 			t.Errorf("%s: accepted, want error", d)
 		}
@@ -191,5 +193,17 @@ func TestValidateWorkdirWildcard(t *testing.T) {
 	}
 	if err := (Policy{Workdir: "/"}).Validate(); err == nil || !strings.Contains(err.Error(), "contains your home") {
 		t.Fatalf("too broad: err = %v", err)
+	}
+}
+
+// srt reads a portless entry as every port: it gets the web ports spelled out.
+func TestSrtDomains(t *testing.T) {
+	got := SrtDomains([]string{"example.com", "*.npmjs.org", "git.corp.example:8443"})
+	want := []string{"example.com:443", "example.com:80", "*.npmjs.org:443", "*.npmjs.org:80", "git.corp.example:8443"}
+	if !slices.Equal(got, want) {
+		t.Errorf("SrtDomains = %v, want %v", got, want)
+	}
+	if b, _ := json.Marshal(SrtDomains(nil)); string(b) != "[]" {
+		t.Errorf("empty allow list goes to srt as %s, want []", b)
 	}
 }

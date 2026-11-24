@@ -4,8 +4,8 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 
 ## Security
 
-- Any host you allow can be used to send data out (no TLS inspection by design).
-  On an allowed host, any port is reachable.
+- Any host you allow can be used to send data out (no TLS inspection by design),
+  on ports 443 and 80, or the port its entry names (`example.com:8443`).
 - The agent can spend your API key or subscription through its route.
 - The project folder is writable, so anything from it you run on the host
   (`npm …`, `make`, tests, git hooks that call project scripts, husky's

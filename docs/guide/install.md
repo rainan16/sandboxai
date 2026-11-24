@@ -34,7 +34,7 @@ sudo mkdir -p /usr/local/bin
 sudo mv sandboxai_VERSION_darwin_arm64/sandboxai /usr/local/bin/
 ```
 
-Releases are pre-releases (alpha) and the binary is not signed or notarized,
+Releases are pre-releases (0.x, may break between minor versions) and the binary is not signed or notarized,
 hence the `xattr -c`. To verify the download, compare
 `shasum -a 256 sandboxai_*.tar.gz` with `checksums.txt` from the release.
 

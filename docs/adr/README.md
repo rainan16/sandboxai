@@ -24,3 +24,4 @@ Format: one file per decision, `NNNN-title.md`, status Proposed / Accepted / Sup
 | 0016 | OpenCode preset: own state, host keys read on the host, standalone only | Accepted | 2026-11-15 |
 | 0017 | No extra layers (context tools, third-party hooks/MCP), no telemetry | Accepted | 2026-11-21 |
 | 0018 | git push through a proxy route, per repo, fast-forward only | Accepted | 2026-11-21 |
+| 0019 | Releases: SemVer `X.Y.Z`, no alpha tags; 0.x are GitHub pre-releases | Accepted | 2026-11-23 |

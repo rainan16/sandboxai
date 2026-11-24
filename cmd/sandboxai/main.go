@@ -146,7 +146,7 @@ Run flags (before the command; anything after it goes to the command,
 e.g. sandboxai run --dry-run claude, not sandboxai run claude --dry-run):
   --allow-read PATH     extra path the agent may read (repeatable)
   --allow-write PATH    extra path the agent may write (repeatable)
-  --allow-net HOST      allow outbound HTTPS to HOST, e.g. github.com, *.npmjs.org (repeatable)
+  --allow-net HOST      allow outbound HTTPS to HOST, e.g. github.com, *.npmjs.org, git.corp:8443 (repeatable)
   --secret NAME         give the agent an API via the proxy without the key: anthropic, openai
   --env NAME            pass a non-secret environment variable through (repeatable)
   --allow-git REPO      git push/fetch to HOST/OWNER/REPO with your host git login (repeatable)
@@ -194,12 +194,14 @@ Defaults (run from a project folder; ~ and / are refused):
 Saved allowances live in ~/.config/sandboxai/config.json (host only; the
 agent cannot read or change it) and add to the flags; changes apply on the
 next run. --policy can widen access: only use files you trust.
-Domains: example.com or *.example.com. Paths: not /, ~ or a parent of ~
+Domains: example.com or *.example.com (ports 443 and 80), or with :PORT for
+that port only. Paths: not /, ~ or a parent of ~
 (WSL2: not a Windows drive, /mnt or a Windows user profile).
 
 When something is blocked (deliberate, not a bug):
   host     HTTP 403 "blocked by sandbox policy" / "host is not on the allow list";
-           Node fetch: "fetch failed" or ENOTFOUND
+           Node fetch: "fetch failed" or ENOTFOUND; other ports than 443/80
+           need HOST:PORT (sandboxai allow net example.com:8443)
   folder   "Operation not permitted" (EPERM); Linux: "No such file or
            directory" (hidden), "Read-only file system"; home writes are discarded
   fix      on the host: sandboxai allow net|read|write VALUE, then restart the run

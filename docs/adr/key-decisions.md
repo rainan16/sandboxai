@@ -15,7 +15,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
 - Policy (0009): JSON file plus add-only flags; saved allowances only in user-global `~/.config/sandboxai/config.json` (agent can't read it); repo config never auto-loaded (G10).
 - One validation, `Policy.Validate`, for flags, saved config and policy files (0009):
   - paths: absolute, not `/`, `$HOME` (also the account's home) or a parent, also through a symlink; no wildcards (srt would expand them); WSL2: no drive, `/mnt` or Windows profile;
-  - domains: `*.example.com` at most;
+  - domains: `*.example.com` at most; ports 443 and 80 unless the entry names one (`example.com:8443`, that port only; G5);
   - env and `set_env`: no secret-looking names (hard block, no override);
   - route names (policy file): valid host labels, unique; route names and domains lower-cased where they enter.
 - Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap + socat. One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).
@@ -32,3 +32,4 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
   - macOS: its standalone server needs local ports; never turned on by the preset, a run without them stops with the fix (F54);
   - GitHub Copilot: placeholder login imported inside the sandbox (never by the host binary), proxy adds the host login's token; optional route; cleanup protects parallel runs.
 - No extra layers, no telemetry (0017): no context layers, code maps, learnings stores or third-party hooks/MCP without a new ADR; tools/deps with telemetry on by default are rejected.
+- Releases (0019): SemVer 2.0.0 is mandatory, plain `X.Y.Z` (alpha tags ended with 0.1.0-alpha.10, next 0.2.0); `make release` refuses anything else; 0.x minor = features/breaking, patch = fixes; 0.x are GitHub pre-releases.

@@ -1,6 +1,6 @@
 # SandboxAI
 
-[![release: v0.1.0-alpha.10](https://img.shields.io/static/v1?label=release&message=v0.1.0-alpha.10&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.1.0-alpha.10)
+[![release: v0.3.0](https://img.shields.io/static/v1?label=release&message=v0.3.0&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.3.0)
 ![platform: macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![Go 1.24](https://img.shields.io/badge/go-1.24-00ADD8)
 ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
@@ -17,7 +17,7 @@ The OS-level engine is [Anthropic sandbox-runtime](https://github.com/anthropics
 
 > One Go CLI, no daemon, fail closed.  
 >
-> **Alpha:** macOS, Linux and WSL2; presets for Claude Code and OpenCode.
+> **Pre-1.0 (0.x):** macOS, Linux and WSL2; presets for Claude Code and OpenCode.
 > Native Windows is planned.
 
 ## 🚀 Quick Start
@@ -29,11 +29,11 @@ macOS shown (Linux, WSL2 and building from source: [install guide](docs/guide/in
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# install (example: sandboxai_0.1.0-alpha.10)
-tar xzf sandboxai_0.1.0-alpha.10_darwin_arm64.tar.gz
-xattr -c sandboxai_0.1.0-alpha.10_darwin_arm64/sandboxai
+# install (example: sandboxai_0.3.0)
+tar xzf sandboxai_0.3.0_darwin_arm64.tar.gz
+xattr -c sandboxai_0.3.0_darwin_arm64/sandboxai
 sudo mkdir -p /usr/local/bin
-sudo mv sandboxai_0.1.0-alpha.10_darwin_arm64/sandboxai /usr/local/bin/
+sudo mv sandboxai_0.3.0_darwin_arm64/sandboxai /usr/local/bin/
 
 sandboxai doctor                               # check setup and host
 sandboxai doctor --test                        # run the sandbox escape tests
@@ -134,7 +134,7 @@ Step by step, side-by-side table and architecture: [how it works](docs/guide/how
 |---|---|
 | Run Claude Code | `sandboxai run` |
 | Run OpenCode, a shell, any command | `sandboxai run opencode` · `sandboxai run zsh` · `sandboxai run -- npm test` |
-| Allow a host for this run | `sandboxai run --allow-net github.com` |
+| Allow a host for this run (ports 443/80; others as `host:8443`) | `sandboxai run --allow-net github.com` |
 | Allow a host or folder for every run | `sandboxai allow net gitlab.com` · `sandboxai allow read ~/datasets` |
 | Show or remove saved allowances | `sandboxai allow list` · `sandboxai allow rm net gitlab.com` |
 | Dev server on localhost (macOS) | `sandboxai allow local-ports` |
