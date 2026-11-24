@@ -667,27 +667,31 @@ func TestMakeAgentFilesGit(t *testing.T) {
 	}
 	wd := filepath.Join(repo, "sub #1", "[x] !")
 	settings, local := mkClaude(wd)
-	p := Policy{Workdir: wd, AgentFiles: []string{settings, local}}
-	for range 2 { // the second run finds both missing again: no second line
+	mcp := filepath.Join(wd, ".mcp.json")
+	p := Policy{Workdir: wd, AgentFiles: []string{settings, local, mcp}}
+	for range 2 { // the second run finds them missing again: no second line
 		for _, f := range p.AgentFiles {
 			_ = os.Remove(f)
 		}
 		res, err := p.MakeAgentFiles()
-		if err != nil || !slices.Equal(res.Created, p.AgentFiles) || !slices.Equal(res.Excluded, p.AgentFiles) {
-			t.Fatalf("got %+v, %v; want both created and excluded", res, err)
+		if err != nil || !slices.Equal(res.Created, p.AgentFiles) || !slices.Equal(res.Excluded, []string{local}) {
+			t.Fatalf("got %+v, %v; want all created, only settings.local.json excluded", res, err)
 		}
 	}
-	if st := git(repo, "status", "--porcelain", "--untracked-files=all"); st != "" {
+	// settings.json and .mcp.json are shared files: visible, so their real
+	// content is never hidden from git add later.
+	st := git(repo, "status", "--porcelain", "--untracked-files=all")
+	if strings.Contains(st, "settings.local.json") || !strings.Contains(st, "settings.json") || !strings.Contains(st, ".mcp.json") {
 		t.Fatalf("git status:\n%s", st)
 	}
-	if b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); strings.Count(string(b), "\n") != 2 {
+	if b, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude")); strings.Count(string(b), "\n") != 1 {
 		t.Fatalf("exclude file:\n%s", b)
 	}
 	// A sibling with a similar name is not caught by the pattern.
-	if err := os.WriteFile(settings+"2", nil, 0o644); err != nil {
+	if err := os.WriteFile(local+"2", nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if st := git(repo, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(st, "settings.json2") {
+	if st := git(repo, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(st, "settings.local.json2") {
 		t.Fatalf("pattern too broad, git status:\n%s", st)
 	}
 
@@ -740,6 +744,22 @@ func TestMakeAgentFilesGit(t *testing.T) {
 	if err := gitExclude(repo2, gitPattern("a\nb/.claude/settings.json")); err == nil {
 		t.Fatal("pattern with a line break written")
 	}
+	// A hard link (the agent can make one in .git) would take the line to
+	// another file: refused, the other file untouched.
+	other := filepath.Join(repo2, "notes.txt")
+	if err := os.WriteFile(other, []byte("y\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(exclude)
+	if err := os.Link(other, exclude); err != nil {
+		t.Fatal(err)
+	}
+	if err := gitExclude(repo2, "/x"); err == nil {
+		t.Fatal("line written through a hard link")
+	}
+	if b, _ := os.ReadFile(other); string(b) != "y\n" {
+		t.Fatalf("hard-linked file changed: %q", b)
+	}
 
 	// A linked .claude: the file lands in the link's target, which this
 	// repo's git never sees; no line in its exclude file.
@@ -763,8 +783,9 @@ func TestMakeAgentFilesGit(t *testing.T) {
 	}
 	_, local3 := mkClaude(wt)
 	p = Policy{Workdir: wt, AgentFiles: []string{local3}}
-	if res, err := p.MakeAgentFiles(); err != nil || !slices.Equal(res.Created, []string{local3}) || len(res.Excluded) != 0 {
-		t.Fatalf(".git file: %+v, %v", res, err)
+	if res, err := p.MakeAgentFiles(); err != nil || !slices.Equal(res.Created, []string{local3}) || len(res.Excluded) != 0 ||
+		!slices.Equal(res.NotExcluded, []string{local3}) {
+		t.Fatalf(".git file: %+v, %v; want created and reported as not excluded", res, err)
 	}
 }
 

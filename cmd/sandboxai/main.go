@@ -414,9 +414,10 @@ func cmdRun(args []string) int {
 			fmt.Fprintf(info, "sandboxai: a real run creates %s with an empty config (F55)\n", strings.Join(pol.AgentFiles, ", "))
 		}
 	} else {
-		// After Start: a run that cannot start leaves no files behind.
+		// After Start, so a refused login or proxy leaves no files behind (an
+		// srt start failure in Run still can: they hold an empty config only).
 		res, err := pol.MakeAgentFiles()
-		printAgentFiles(info, res, err)
+		printAgentFiles(info, pol.Workdir, res, err)
 	}
 	if agent == "claude" {
 		// After Start: a login that cannot be used has stopped the run there.
@@ -469,16 +470,25 @@ func cmdRun(args []string) int {
 }
 
 // printAgentFiles reports what MakeAgentFiles did (F55).
-func printAgentFiles(info io.Writer, res policy.AgentFiles, err error) {
+func printAgentFiles(info io.Writer, workdir string, res policy.AgentFiles, err error) {
 	if len(res.Created) > 0 {
 		fmt.Fprintf(info, "sandboxai: created %s with an empty config ({}; .mcp.json: {\"mcpServers\":{}}) (inside, a missing settings file is not a regular file and Claude Code refuses it, F55)\n", strings.Join(res.Created, ", "))
 	}
 	if len(res.Excluded) > 0 {
 		fmt.Fprintf(info, "sandboxai: kept out of git status with .git/info/exclude: %s\n", strings.Join(res.Excluded, ", "))
 	}
+	if len(res.NotExcluded) > 0 {
+		platform.Warn(os.Stderr, "not kept out of git (.git is not a folder: worktree, submodule or link): "+strings.Join(res.NotExcluded, ", "),
+			"it will hold your own permission rules; fix: add .claude/settings.local.json to the repo's .gitignore")
+	}
+	if repoRoot(workdir) != "" && slices.ContainsFunc(res.Created, func(f string) bool {
+		return filepath.Base(f) != "settings.local.json" && policy.Within(f, workdir)
+	}) {
+		fmt.Fprintln(info, "sandboxai: a created settings.json or .mcp.json is not hidden from git (meant to be shared once filled): commit it or add it to .gitignore; deleted, it comes back on the next run")
+	}
 	if err != nil {
 		platform.Warn(os.Stderr, err.Error(),
-			"Claude Code shows a Settings Error for these files and created ones may show up in git status; fix: create them on the host with the content {} ({\"mcpServers\":{}} for .mcp.json)")
+			"a file not created gets a Settings Error in Claude Code (fix: create it on the host with {}, or {\"mcpServers\":{}} for .mcp.json); a file not excluded shows in git status")
 	}
 }
 

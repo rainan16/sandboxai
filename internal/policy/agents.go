@@ -586,22 +586,26 @@ func emptyConfig(f string) string {
 // AgentFiles is what MakeAgentFiles did.
 type AgentFiles struct {
 	Created  []string // created with an empty config (emptyConfig)
-	Excluded []string // of Created: added to the repo's .git/info/exclude
+	Excluded []string // of Created: settings.local.json added to the repo's .git/info/exclude
+	// NotExcluded: settings.local.json created in a worktree or submodule
+	// (.git is a file naming a folder the agent may have written): no line.
+	NotExcluded []string
 }
 
 // MakeAgentFiles creates the files the preset recorded, each with an empty
 // config (emptyConfig). Called by `run` right before the sandbox starts, never
 // for a dry run. A file that appeared meanwhile (another run, the user) is
 // kept; O_EXCL refuses a link at the file itself (a linked folder above it
-// is the user's, G27). Created files below the workdir go
-// into the local .git/info/exclude of the repo it is in, so they are not
-// committed by accident: a committed settings.local.json would later share
-// the user's own permission rules (F55). One failure does not stop the
-// other files.
+// is the user's, G27). A created settings.local.json below the workdir goes
+// into the local .git/info/exclude of the repo it is in, so it is not
+// committed by accident: it would later share the user's own permission
+// rules (F55). settings.json and .mcp.json are meant to be committed once
+// they hold something, so an exclude line would hide them later; they show
+// as untracked instead. One failure does not stop the other files.
 func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
 	var res AgentFiles
 	var errs []error
-	root := repoRoot(p.Workdir)
+	root, gitFile := repoRoot(p.Workdir)
 	for _, f := range p.AgentFiles {
 		fh, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		if errors.Is(err, os.ErrExist) {
@@ -621,6 +625,13 @@ func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
 			continue
 		}
 		res.Created = append(res.Created, f)
+		if filepath.Base(f) != "settings.local.json" {
+			continue
+		}
+		if gitFile && Within(f, p.Workdir) {
+			res.NotExcluded = append(res.NotExcluded, f)
+			continue
+		}
 		// Through a linked .claude the file lands in the link's target, which
 		// this repo's git never sees: no line then.
 		realF, err1 := filepath.EvalSymlinks(f)
@@ -643,18 +654,18 @@ func (p *Policy) MakeAgentFiles() (AgentFiles, error) {
 
 // repoRoot returns the nearest folder at or above dir holding a .git
 // directory, or "". A .git file (worktree, submodule) is not followed: the
-// folder it names may be the agent's.
-func repoRoot(dir string) string {
+// folder it names may be the agent's; gitFile reports it.
+func repoRoot(dir string) (root string, gitFile bool) {
 	for d := filepath.Clean(dir); ; {
 		if fi, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
 			if fi.IsDir() {
-				return d
+				return d, false
 			}
-			return ""
+			return "", true
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
-			return ""
+			return "", false
 		}
 		d = parent
 	}
@@ -699,6 +710,10 @@ func gitExclude(root, pattern string) error {
 		now, err := os.Lstat(file)
 		if err != nil || !now.Mode().IsRegular() || !os.SameFile(now, open) {
 			return fmt.Errorf("%s is not a regular file", file)
+		}
+		// A hard link the agent made would take the line to another file.
+		if linkCount(open) > 1 {
+			return fmt.Errorf("%s has other hard links: not written", file)
 		}
 		return nil
 	})
