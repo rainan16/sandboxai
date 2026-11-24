@@ -135,6 +135,56 @@ func TestRouteHostInjectsRealKey(t *testing.T) {
 	}
 }
 
+// An upstream that drops mid-stream makes ReverseProxy log "read error
+// during body copy". That must go to the run's logger (hidden unless -v), not
+// the global one: its stderr lands in the agent's TUI.
+func TestRouteErrorsStayOffGlobalLog(t *testing.T) {
+	// Promises 100 bytes, sends 7, then closes: the body copy fails.
+	up := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+		conn.Close()
+	}))
+	defer up.Close()
+
+	var global, run strings.Builder
+	old, oldFlags := log.Writer(), log.Flags()
+	log.SetOutput(&global)
+	defer func() { log.SetOutput(old); log.SetFlags(oldFlags) }()
+
+	pol := policy.Default(t.TempDir())
+	pol.Network.Routes = []policy.Route{{Name: "anthropic", Upstream: up.URL, Header: "x-api-key", SecretFrom: "K"}}
+	srv, err := New(pol, func(r policy.Route) (map[string]string, error) {
+		return map[string]string{r.Header: "sk-real"}, nil
+	}, log.New(&run, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.routeRT = up.Client().Transport
+	srv.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}")))
+	if global.Len() != 0 {
+		t.Fatalf("global log got %q", global.String())
+	}
+	if !strings.Contains(run.String(), "body copy") {
+		t.Fatalf("run log got %q, want the body copy error", run.String())
+	}
+
+	// An unreachable upstream: the agent gets the reason in the 502 body.
+	up.Close()
+	w := httptest.NewRecorder()
+	srv.ServeHTTP(w, httptest.NewRequest("POST", "http://"+policy.RouteHost("anthropic")+"/v1/messages", strings.NewReader("{}")))
+	if w.Code != http.StatusBadGateway || !strings.Contains(w.Body.String(), "sandboxai proxy: upstream ") {
+		t.Fatalf("unreachable upstream: %d %q", w.Code, w.Body.String())
+	}
+	if global.Len() != 0 {
+		t.Fatalf("global log got %q", global.String())
+	}
+}
+
 // OAuth routes: Bearer token replaced, required beta value appended once,
 // and the credential is read again for every request (host-side refresh).
 func TestRouteOAuthHeaderAndRefresh(t *testing.T) {

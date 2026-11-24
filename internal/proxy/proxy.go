@@ -117,7 +117,7 @@ func (s *Server) URL(addr string) string { return "http://" + user + ":" + s.tok
 // Serve accepts connections on l until ctx is done. Every request must carry
 // the token.
 func (s *Server) Serve(ctx context.Context, l net.Listener) {
-	s.srv = &http.Server{Handler: http.HandlerFunc(s.authed), ReadHeaderTimeout: 30 * time.Second}
+	s.srv = &http.Server{Handler: http.HandlerFunc(s.authed), ReadHeaderTimeout: 30 * time.Second, ErrorLog: s.log}
 	go func() { <-ctx.Done(); s.srv.Close(); s.direct.CloseIdleConnections() }()
 	_ = s.srv.Serve(l)
 }
@@ -221,6 +221,15 @@ func (s *Server) proxyRoute(w http.ResponseWriter, r *http.Request, rt route, pa
 		},
 		Transport:     s.routeRT,
 		FlushInterval: -1, // stream SSE responses immediately
+		// The agent gets the reason in the 502 body, as on forward(); the log
+		// (shown with -v) is the run's, not the global one: that writes to
+		// stderr, over the agent's TUI ("read error during body copy" when
+		// an upstream stream resets).
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			s.log.Printf("route upstream %s: %v", rt.upstream.Host, err)
+			http.Error(w, "sandboxai proxy: upstream "+rt.upstream.Host+": "+err.Error(), http.StatusBadGateway)
+		},
+		ErrorLog: s.log,
 	}
 	rp.ServeHTTP(w, r)
 }
@@ -348,6 +357,7 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request) {
 		Rewrite:      func(pr *httputil.ProxyRequest) { pr.Out.URL = r.URL },
 		Transport:    s.direct,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) { s.dialError(w, r.URL.Host, err) },
+		ErrorLog:     s.log,
 	}
 	rp.ServeHTTP(w, r)
 }
