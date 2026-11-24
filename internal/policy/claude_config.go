@@ -142,7 +142,7 @@ func syncMCP(host, own map[string]json.RawMessage, statePath string) (state mcpS
 				routes = append(routes, r)
 				v = entry
 			} else if mcpHasSecrets(v) {
-				notes = append(notes, fmt.Sprintf("MCP server %q stays on the host (env may hold secrets)", name))
+				notes = append(notes, fmt.Sprintf("MCP server %q stays on the host (its env, headers or args may hold secrets)", name))
 				continue
 			}
 			next[name] = v

@@ -27,12 +27,27 @@ cp -R "$work/home" "$work/home.clean" # each binary starts from this scratch HOM
 mkdir -p "$work/hand.clean/.config/sandboxai"
 echo '{"allow_net":["*.*.example.com"],"allow_git":["GitHub.com/o"]}' >"$work/hand.clean/.config/sandboxai/config.json"
 real_home=$HOME
+# MCP servers in ~/.claude.json: which are copied in (sync) and doctor's notes (G16).
+mkdir -p "$work/mcp.clean"
+cat >"$work/mcp.clean/.claude.json" <<'EOF'
+{"mcpServers":{
+  "clean":{"command":"npx","args":["-y","mcp-remote","https://ok.example.com/mcp","--header","Authorization: Bearer ${SBX_T}"]},
+  "clean-opts":{"command":"npx","args":["mcp-remote","https://ok.example.com/sse","3334","--transport","sse-only","--debug","--header","A: Bearer ${SBX_T}"],"env":{"N":"1"}},
+  "scheme-token":{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--header","X-Auth: ghp1234567890abcdefXYZ ${SBX_T}"]},
+  "name-token":{"command":"npx","args":["mcp-remote","https://x.example.com/mcp","--header","X-Key-a1b2c3d4e5f6g7h8i9j0k1: ${SBX_T}"]},
+  "path-key":{"command":"npx","args":["mcp-remote","https://x.example.com/mcp/AbCdEfGhIjKlMnOpQr"]},
+  "query":{"command":"npx","args":["mcp-remote","https://x.example.com/sse?client=myapp","--header","A: Bearer ${SBX_T}"]},
+  "not-wrapper":{"command":"node","args":["/x/my-mcp-remote-tools/index.js"]},
+  "env":{"command":"my-server","env":{"TOKEN":"sk-env"}}
+}}
+EOF
 
 # Each case: NAME|WHERE|ARGS. WHERE: proj (real HOME, cwd = project), home
 # (cwd = real HOME), scratch (HOME = empty scratch dir, cwd = project), subrepo
 # (HOME = scratch dir, cwd = subfolder of a git repo in it, F50), linked
 # (HOME = scratch dir, cwd = project with .claude/skills -> ../skills, G27),
-# hand (HOME = scratch dir with a hand-written config, cwd = project). Real
+# hand (HOME = scratch dir with a hand-written config, cwd = project), mcp
+# (HOME = scratch dir with MCP servers in .claude.json, cwd = project). Real
 # HOME on purpose for most: presets need it, and both binaries see the same
 # saved allowances.
 cases=(
@@ -86,6 +101,8 @@ cases=(
   "scratch-allow-rm-unknown|scratch|allow rm net nope.example.com"
   "hand-run-bad-config|hand|run --dry-run -- true"
   "hand-allow-rm-unnormalized|hand|allow rm git GitHub.com/o"
+  "mcp-sync|mcp|run --dry-run claude -p hi"
+  "mcp-doctor|mcp|doctor"
 )
 
 # Per-run values that legitimately differ between runs.
@@ -102,6 +119,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
   mkdir -p "$out"
   rm -rf "$work/home" && cp -R "$work/home.clean" "$work/home"
   rm -rf "$work/hand" && cp -R "$work/hand.clean" "$work/hand"
+  rm -rf "$work/mcp" && cp -R "$work/mcp.clean" "$work/mcp"
   for c in "${cases[@]}"; do
     IFS='|' read -r name where args <<<"$c"
     dir=$proj home=$real_home
@@ -111,6 +129,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
       subrepo) home=$work/home dir=$work/home/repo/sub ;;
       linked) home=$work/home dir=$work/linked ;;
       hand) home=$work/hand ;;
+      mcp) home=$work/mcp ;;
     esac
     {
       echo "=== $name ($where): sandboxai $args"
