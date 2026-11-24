@@ -33,7 +33,9 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -114,10 +116,35 @@ const user = "sandboxai"
 // the sandbox. addr is the listener's.
 func (s *Server) URL(addr string) string { return "http://" + user + ":" + s.token + "@" + addr }
 
+// serverLog takes http.Server's messages: a handler panic, and the first
+// accept error (out of file descriptors: retried, logged on every retry),
+// go to stderr, shown without -v; the rest to the run's log, not over the
+// agent's TUI. stderr nil is os.Stderr.
+type serverLog struct {
+	log         *log.Logger
+	stderr      io.Writer
+	acceptShown *atomic.Bool
+}
+
+func (l serverLog) Write(p []byte) (int, error) {
+	accept := bytes.Contains(p, []byte("http: Accept error"))
+	if bytes.Contains(p, []byte("http: panic serving")) || (accept && l.acceptShown != nil && !l.acceptShown.Swap(true)) {
+		w := l.stderr
+		if w == nil {
+			w = os.Stderr
+		}
+		_, err := w.Write(append([]byte("sandboxai proxy: "), p...))
+		return len(p), err
+	}
+	l.log.Print(string(p))
+	return len(p), nil
+}
+
 // Serve accepts connections on l until ctx is done. Every request must carry
 // the token.
 func (s *Server) Serve(ctx context.Context, l net.Listener) {
-	s.srv = &http.Server{Handler: http.HandlerFunc(s.authed), ReadHeaderTimeout: 30 * time.Second, ErrorLog: s.log}
+	s.srv = &http.Server{Handler: http.HandlerFunc(s.authed), ReadHeaderTimeout: 30 * time.Second,
+		ErrorLog: log.New(serverLog{log: s.log, acceptShown: new(atomic.Bool)}, "", 0)}
 	go func() { <-ctx.Done(); s.srv.Close(); s.direct.CloseIdleConnections() }()
 	_ = s.srv.Serve(l)
 }

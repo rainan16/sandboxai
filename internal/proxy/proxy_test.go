@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rainan16/sandboxai/internal/policy"
@@ -182,6 +184,29 @@ func TestRouteErrorsStayOffGlobalLog(t *testing.T) {
 	}
 	if global.Len() != 0 {
 		t.Fatalf("global log got %q", global.String())
+	}
+}
+
+// http.Server's own messages: a panic shows on stderr, the rest only in the
+// run's log (not over the agent's TUI).
+func TestServerLog(t *testing.T) {
+	var run, stderr strings.Builder
+	l := serverLog{log.New(&run, "", 0), &stderr, new(atomic.Bool)}
+	fmt.Fprint(l, "http: URL query contains semicolon\n")
+	line := "http: panic serving 1.2.3.4: boom\n"
+	if n, err := fmt.Fprint(l, line); err != nil || n != len(line) {
+		t.Fatalf("panic line: wrote %d, %v", n, err)
+	}
+	fmt.Fprint(l, "http: Accept error: too many open files; retrying\n")
+	fmt.Fprint(l, "http: Accept error: too many open files; retrying again\n")
+	if !strings.Contains(run.String(), "semicolon") || strings.Contains(run.String(), "panic") {
+		t.Fatalf("run log %q", run.String())
+	}
+	if !strings.Contains(stderr.String(), "panic serving") || !strings.Contains(stderr.String(), "Accept error") || strings.Contains(stderr.String(), "semicolon") {
+		t.Fatalf("stderr %q", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "again") || !strings.Contains(run.String(), "again") {
+		t.Fatalf("repeated accept error on stderr: %q", stderr.String())
 	}
 }
 

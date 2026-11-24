@@ -20,7 +20,7 @@ func fakeClaudeMCP(t *testing.T, status string) string {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
 	script := "#!/bin/sh\necho \"$* @ $(pwd)\" >> '" + log + "'\n" +
-		"[ \"$2\" = get ] && printf '%s:\\n  Status: " + status + "\\n' \"$3\"\nexit 0\n"
+		"[ \"$2\" = get ] && printf '%s:\\n  Scope: %s\\n  Status: " + status + "\\n' \"$3\" \"${FAKE_SCOPE:-User config (available in all your projects)}\"\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +103,10 @@ func TestFixMCP(t *testing.T) {
 			if wd, _ := os.Getwd(); strings.Contains(string(b), "@ "+wd+"\n") {
 				t.Fatalf("claude ran in the current folder: %q", b)
 			}
+			// ... in a folder of the user's own, not the shared /tmp.
+			if c.wantGet && !strings.Contains(string(b), "@ "+filepath.Join(home, ".local", "state", "sandboxai", "mcp-check-")) {
+				t.Fatalf("claude ran outside ~/.local/state/sandboxai: %q", b)
+			}
 			backups, _ := filepath.Glob(filepath.Join(home, ".claude.json.sandboxai-bak-*"))
 			if (len(backups) == 1) != c.wantBackup {
 				t.Fatalf("backups %q, want one: %v", backups, c.wantBackup)
@@ -115,8 +119,18 @@ func TestFixMCP(t *testing.T) {
 		})
 	}
 
-	// No terminal: never changes anything.
+	// A .mcp.json in a parent folder answered: not a passed check, rolled back.
 	home := fixMCPHome(t)
+	fakeClaudeMCP(t, "✔ Connected")
+	t.Setenv("FAKE_SCOPE", "Project config (shared via .mcp.json)")
+	var shadow bytes.Buffer
+	if code := fixMCP(strings.NewReader("y\n\n"), &shadow, true); code != 1 || !strings.Contains(shadow.String(), "not the user-scope one") || hubEntry(t, home) != fixMCPOld {
+		t.Fatalf("shadowed check: exit %d\n%s", code, shadow.String())
+	}
+	t.Setenv("FAKE_SCOPE", "")
+
+	// No terminal: never changes anything.
+	home = fixMCPHome(t)
 	log := fakeClaudeMCP(t, "✔ Connected")
 	if code := fixMCP(strings.NewReader("y\n"), &bytes.Buffer{}, false); code == 0 {
 		t.Fatal("ran without a terminal")

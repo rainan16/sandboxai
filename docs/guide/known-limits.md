@@ -46,7 +46,8 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - Local MCP servers that need `env` (tokens) are not available inside; a token
   in an MCP server's `args` or URL is copied in. An `mcp-remote` wrapper can be
   re-added as an `http` server that works inside: `sandboxai doctor` prints the
-  commands ([usage.md](usage.md#claude-code-config-and-mcp-servers)).
+  commands ([usage.md](usage.md#claude-code-config-and-mcp-servers)), for a
+  POSIX shell only; on Windows native use `sandboxai doctor --fix-mcp`.
 - The saved Claude token (`sandboxai login claude`) is a plain file: programs
   outside the sandbox can read it, and a copy stays valid for its year even
   after `logout` ([usage.md](usage.md#claude-code-login)).

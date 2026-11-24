@@ -73,7 +73,16 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 	// A user-scope server is checked outside every project: Claude ranks a
 	// project or local server of the same name above it. `claude mcp get`
 	// adds no projects entry for it to ~/.claude.json (tested, 2.1.331).
-	neutral, err := os.MkdirTemp("", "sandboxai-mcp-")
+	// Claude reads an approved .mcp.json from every parent folder (tested,
+	// 2.1.331), so not the shared /tmp, where another user could plant one:
+	// the user's own state folder (parents: the home, root-owned above).
+	// A ~/.mcp.json of the user's could still win: the check below wants
+	// the user-scope server.
+	state := filepath.Join(home, ".local", "state", "sandboxai")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return fail(err)
+	}
+	neutral, err := os.MkdirTemp(state, "mcp-check-")
 	if err != nil {
 		return fail(err)
 	}
@@ -108,7 +117,7 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 			dir = neutral
 		}
 		restoreHint := func() {
-			fmt.Fprintf(out, "  restore the backup: cp %s %s\n", backup, filepath.Join(home, ".claude.json"))
+			fmt.Fprintf(out, "  restore the backup: cp %s %s\n", policy.ShellQuote(backup), policy.ShellQuote(filepath.Join(home, ".claude.json")))
 		}
 		// One atomic swap in ~/.claude.json, not `claude mcp remove` + `add-json`:
 		// the server is never missing, and no entry (env secrets) goes into
@@ -121,9 +130,18 @@ func fixMCP(in io.Reader, out io.Writer, terminal bool) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		cmd := exec.CommandContext(ctx, claude, "mcp", "get", s.Name)
 		cmd.Dir = dir
+		cmd.WaitDelay = 5 * time.Second // a child holding the pipe must not outlive the timeout
 		o, _ := cmd.CombinedOutput()
 		cancel()
 		status := mcpStatus(string(o))
+		if sc := mcpScope(string(o)); s.Scope == "" && strings.Contains(status, "Connected") {
+			switch {
+			case sc == "":
+				status = "connected, but `claude mcp get` named no scope: cannot tell it was the user-scope server"
+			case !strings.HasPrefix(strings.ToLower(sc), "user"):
+				status = "checked a " + sc + " server of that name (a .mcp.json in a parent of " + dir + "?), not the user-scope one"
+			}
+		}
 		if strings.Contains(status, "Connected") {
 			fmt.Fprintf(out, "  done: %s (restart running Claude sessions; inside: `sandboxai run claude mcp list`)\n", status)
 			continue
@@ -176,6 +194,17 @@ func mcpStatus(out string) string {
 		}
 	}
 	return "no status (" + firstLine(out) + ")"
+}
+
+// mcpScope is the Scope line of `claude mcp get` ("User config (…)" in
+// 2.1.331), or "".
+func mcpScope(out string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "Scope:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func mcpType(entry []byte) string {

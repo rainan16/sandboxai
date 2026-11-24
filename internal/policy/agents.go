@@ -724,7 +724,8 @@ func gitExclude(root, pattern string) error {
 }
 
 // appendOnce appends line to fh unless a line already says it (ignoring
-// CR and trailing blanks), after check accepted the opened file.
+// CR and trailing blanks), after check accepted the opened file. Of a file
+// over 1 MiB only the last 4 KiB are read for the line.
 func appendOnce(fh *os.File, line string, check func(os.FileInfo) error) error {
 	open, err := fh.Stat()
 	if err != nil {
@@ -733,8 +734,18 @@ func appendOnce(fh *os.File, line string, check func(os.FileInfo) error) error {
 	if err := check(open); err != nil {
 		return err
 	}
-	old, err := io.ReadAll(fh)
-	if err != nil {
+	// The agent can write the file (G28): read a bounded amount only; of an
+	// oversized one the tail, where an earlier run appended the line.
+	const maxExclude, tail = 1 << 20, 4 << 10
+	var old []byte
+	if open.Size() > maxExclude {
+		old = make([]byte, tail)
+		n, err := fh.ReadAt(old, open.Size()-tail)
+		if err != nil && err != io.EOF {
+			return err
+		}
+		old = old[:n]
+	} else if old, err = io.ReadAll(io.LimitReader(fh, maxExclude)); err != nil {
 		return err
 	}
 	for _, l := range strings.Split(string(old), "\n") {

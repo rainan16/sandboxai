@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -743,6 +744,23 @@ func TestMakeAgentFilesGit(t *testing.T) {
 	}
 	if err := gitExclude(repo2, gitPattern("a\nb/.claude/settings.json")); err == nil {
 		t.Fatal("pattern with a line break written")
+	}
+	// The agent can write the file: an oversized one is not read in, the
+	// line is appended anyway.
+	if err := os.WriteFile(exclude, bytes.Repeat([]byte("#\n"), 1<<20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := gitExclude(repo2, "/x"); err != nil {
+		t.Fatalf("oversized exclude file: %v", err)
+	}
+	if b, _ := os.ReadFile(exclude); !bytes.HasSuffix(b, []byte("\n/x\n")) {
+		t.Fatalf("oversized exclude file: line not appended")
+	}
+	if err := gitExclude(repo2, "/x"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(exclude); bytes.Count(b, []byte("/x\n")) != 1 {
+		t.Fatalf("oversized exclude file: line appended twice")
 	}
 	// A hard link (the agent can make one in .git) would take the line to
 	// another file: refused, the other file untouched.
