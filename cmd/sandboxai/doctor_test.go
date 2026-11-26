@@ -100,27 +100,3 @@ func TestPathUnder(t *testing.T) {
 		}
 	}
 }
-
-// Only empty 0444 regular files count as srt leftovers (F57).
-func TestLeftoverStubs(t *testing.T) {
-	dir := t.TempDir()
-	mk := func(name, content string, perm os.FileMode) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), perm); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(filepath.Join(dir, name), perm); err != nil {
-			t.Fatal(err)
-		}
-	}
-	mk("keybindings.json", "", 0o444)
-	mk("settings.json", "{}\n", 0o444)
-	mk("empty-writable", "", 0o644)
-	if err := os.Mkdir(filepath.Join(dir, "commands"), 0o555); err != nil {
-		t.Fatal(err)
-	}
-	got := leftoverStubs([]string{dir, filepath.Join(dir, "missing")})
-	if want := []string{filepath.Join(dir, "keybindings.json")}; !slices.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
-}

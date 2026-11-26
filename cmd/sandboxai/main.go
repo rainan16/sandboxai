@@ -141,6 +141,7 @@ Usage:
   sandboxai logout claude                    delete the saved token
   sandboxai doctor [--test]                  check the host; --test also runs escape tests
   sandboxai doctor --fix-mcp                 make MCP servers doctor flags work inside (asks first)
+  sandboxai doctor --fix-leftovers           Linux: remove empty files a killed run left (asks first)
   sandboxai version                          print the version
 
 Run flags (before the command; anything after it goes to the command,
