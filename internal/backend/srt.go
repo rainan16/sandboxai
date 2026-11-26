@@ -414,6 +414,13 @@ func (b srt) Run(ctx context.Context, s *Session) (int, error) {
 		sc.Env = append(sc.Env, "GIT_CONFIG_GLOBAL="+gc)
 	}
 	s = &sc
+	if b.linux && srtIsNode() {
+		env, err := hupPreload(dir, sandboxEnv(s))
+		if err != nil {
+			return 1, err
+		}
+		s.Env = append(s.Env, env...)
+	}
 	js, err := json.Marshal(b.settings(s, runtime, dir))
 	if err != nil {
 		return 1, err

@@ -125,6 +125,9 @@ func cmdDoctor(args []string) int {
 	}
 	doctorHome()
 	doctorLinkedConfig(cfg, cfgErr)
+	if p.OS == "linux" {
+		doctorLeftovers()
+	}
 
 	if failed > 0 {
 		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("not ready: %d problem(s); sandboxai refuses to run until fixed", failed)))
@@ -380,6 +383,48 @@ func doctorLinkedConfig(cfg policy.Config, cfgErr error) {
 		doctorLine("warn", "linked config", "writable inside, loaded by your agent outside the sandbox: "+
 			strings.Join(describeLinks(wd, links), ", ")+" (copy the folder instead of linking it)")
 	}
+}
+
+// doctorLeftovers names the empty read-only files bubblewrap made for
+// missing deny-write paths and a killed srt left on the host, in ~/.claude,
+// the shells' dotfile dir and this folder (F57). Report only: a file may still be in use by a
+// running sandbox, where removing it lifts the block.
+func doctorLeftovers() {
+	var dirs []string
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		dirs = append(dirs, filepath.Join(home, ".claude"), policy.ShellDir(home))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, wd, filepath.Join(wd, ".claude"))
+	}
+	slices.Sort(dirs)
+	if found := leftoverStubs(slices.Compact(dirs)); len(found) > 0 {
+		quoted := make([]string, len(found))
+		for i, f := range found {
+			quoted[i] = policy.ShellQuote(f)
+		}
+		doctorLine("warn", "leftovers", fmt.Sprintf("empty read-only files left by a killed sandbox run (your agent outside reads them): %s; "+
+			"once no sandboxai run is active: rm %s", strings.Join(found, ", "), strings.Join(quoted, " ")))
+	}
+}
+
+// leftoverStubs returns the files directly in dirs that look like srt's
+// mount points: regular, empty, mode 0444 (F57).
+func leftoverStubs(dirs []string) []string {
+	var out []string
+	for _, d := range dirs {
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			fi, err := e.Info()
+			if err == nil && fi.Mode().IsRegular() && fi.Size() == 0 && fi.Mode().Perm() == 0o444 {
+				out = append(out, filepath.Join(d, e.Name()))
+			}
+		}
+	}
+	return out
 }
 
 func doctorLine(status, name, detail string) {
