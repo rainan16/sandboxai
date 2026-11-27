@@ -106,7 +106,7 @@ func TestLinkedConfig(t *testing.T) {
 			wd = filepath.Join(dir, "wd-link")
 			link("work", wd)
 		}
-		p := Policy{Workdir: wd, DenyWrite: projectAgentConfig(wd)}
+		p := Policy{Workdir: wd, DenyWrite: ProjectAgentConfig(wd)}
 		if c.only != "" {
 			p.DenyWrite = []string{filepath.Join(wd, filepath.FromSlash(c.only))}
 		}
