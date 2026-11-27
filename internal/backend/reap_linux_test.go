@@ -5,13 +5,15 @@ import (
 	"testing"
 )
 
-func TestParseStat(t *testing.T) {
-	ppid, state, ok := parseStat("4242 (a) b (c)) S 17 4242 4242 0 -1\n")
-	if !ok || ppid != 17 || state != "S" {
-		t.Errorf("got %d %q %v", ppid, state, ok)
+func TestParseProcInfo(t *testing.T) {
+	p, ok := parseProcInfo("4242 (a) b (c)) S 17 4240 4200 0 -1\n")
+	if !ok || p != (procInfo{state: "S", ppid: 17, pgrp: 4240, sid: 4200}) {
+		t.Errorf("got %+v %v", p, ok)
 	}
-	if _, _, ok := parseStat("garbage"); ok {
-		t.Error("garbage parsed")
+	for _, s := range []string{"garbage", "1 (x) S 1 2"} {
+		if _, ok := parseProcInfo(s); ok {
+			t.Errorf("%q parsed", s)
+		}
 	}
 }
 

@@ -438,7 +438,10 @@ func (b srt) Run(ctx context.Context, s *Session) (int, error) {
 	// then remove the files.
 	missing := missingPaths(append(slices.Clone(set.Filesystem.DenyWrite), SrtCwdDeny(s.Policy.Workdir)...))
 	defer becomeSubreaper()()
-	code, err := runCmd(ctx, "srt", append([]string{"--settings", path, "--"}, s.Argv...), s)
+	started, stopWinch := forwardWinch()
+	defer stopWinch()
+	code, err := runCmd(ctx, "srt", append([]string{"--settings", path, "--"}, s.Argv...), s, started)
+	stopWinch()
 	stderr := s.Stderr
 	if stderr == nil {
 		stderr = os.Stderr

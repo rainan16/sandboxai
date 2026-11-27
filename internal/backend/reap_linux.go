@@ -109,18 +109,11 @@ func containsPath(s, p string) bool {
 // children returns the command lines of the live children of ppid.
 func children(ppid int) map[int]string {
 	out := map[int]string{}
-	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-	for _, f := range stats {
-		b, err := os.ReadFile(f)
-		if err != nil {
+	for pid, p := range procTable() {
+		if p.ppid != ppid || p.state == "Z" {
 			continue
 		}
-		parent, state, ok := parseStat(string(b))
-		if !ok || parent != ppid || state == "Z" {
-			continue
-		}
-		pid, _ := strconv.Atoi(filepath.Base(filepath.Dir(f)))
-		cmd, err := os.ReadFile(filepath.Join(filepath.Dir(f), "cmdline"))
+		cmd, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "cmdline"))
 		if err != nil {
 			continue
 		}
@@ -129,17 +122,52 @@ func children(ppid int) map[int]string {
 	return out
 }
 
-// parseStat returns the parent pid and state of /proc/PID/stat; the command
-// name (2nd field, in parentheses) may hold spaces and parentheses.
-func parseStat(s string) (ppid int, state string, ok bool) {
+// procInfo: a process's state, parent, process group and session.
+type procInfo struct {
+	state           string
+	ppid, pgrp, sid int
+}
+
+// procTable reads procInfo for every process in /proc.
+func procTable() map[int]procInfo {
+	out := map[int]procInfo{}
+	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
+	for _, f := range stats {
+		pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f)))
+		if p, ok := readProcInfo(f); ok && err == nil {
+			out[pid] = p
+		}
+	}
+	return out
+}
+
+// readProcInfo reads one /proc/PID/stat file.
+func readProcInfo(path string) (procInfo, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return procInfo{}, false
+	}
+	return parseProcInfo(string(b))
+}
+
+// parseProcInfo parses /proc/PID/stat: fields 3-6 follow the command name,
+// which may hold spaces and parentheses.
+func parseProcInfo(s string) (procInfo, bool) {
 	i := strings.LastIndexByte(s, ')')
 	if i < 0 {
-		return 0, "", false
+		return procInfo{}, false
 	}
 	f := strings.Fields(s[i+1:])
-	if len(f) < 2 {
-		return 0, "", false
+	if len(f) < 4 {
+		return procInfo{}, false
 	}
-	ppid, err := strconv.Atoi(f[1])
-	return ppid, f[0], err == nil
+	var n [3]int
+	for k := range n {
+		v, err := strconv.Atoi(f[k+1])
+		if err != nil {
+			return procInfo{}, false
+		}
+		n[k] = v
+	}
+	return procInfo{state: f[0], ppid: n[0], pgrp: n[1], sid: n[2]}, true
 }

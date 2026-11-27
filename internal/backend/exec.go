@@ -37,8 +37,9 @@ func sandboxEnv(s *Session) []string {
 // stopGrace is how long a cancelled command gets between SIGTERM and SIGKILL.
 const stopGrace = 5 * time.Second
 
-// runCmd runs a prepared command attached to the terminal and returns its exit code.
-func runCmd(ctx context.Context, name string, args []string, s *Session) (int, error) {
+// runCmd runs a prepared command attached to the terminal and returns its
+// exit code; started gets its pid once it runs.
+func runCmd(ctx context.Context, name string, args []string, s *Session, started ...func(pid int)) (int, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if s.Stdout != nil {
@@ -53,7 +54,13 @@ func runCmd(ctx context.Context, name string, args []string, s *Session) (int, e
 	// if it is still there after the grace period.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = stopGrace
-	err := cmd.Run()
+	err := cmd.Start()
+	if err == nil {
+		for _, f := range started {
+			f(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return ee.ExitCode(), nil
