@@ -414,7 +414,15 @@ func (b srt) Run(ctx context.Context, s *Session) (int, error) {
 		sc.Env = append(sc.Env, "GIT_CONFIG_GLOBAL="+gc)
 	}
 	s = &sc
-	js, err := json.Marshal(b.settings(s, runtime, dir))
+	if b.linux && srtIsNode() {
+		env, err := hupPreload(dir, sandboxEnv(s))
+		if err != nil {
+			return 1, err
+		}
+		s.Env = append(s.Env, env...)
+	}
+	set := b.settings(s, runtime, dir)
+	js, err := json.Marshal(set)
 	if err != nil {
 		return 1, err
 	}
@@ -422,5 +430,22 @@ func (b srt) Run(ctx context.Context, s *Session) (int, error) {
 	if err := os.WriteFile(path, js, 0o600); err != nil {
 		return 1, err
 	}
-	return runCmd(ctx, "srt", append([]string{"--settings", path, "--"}, s.Argv...), s)
+	if !b.linux {
+		return runCmd(ctx, "srt", append([]string{"--settings", path, "--"}, s.Argv...), s)
+	}
+	// F57: a srt that stops without its cleanup leaves its sandbox running
+	// and a mount-point file per missing deny-write path: stop the orphans,
+	// then remove the files.
+	missing := missingPaths(append(slices.Clone(set.Filesystem.DenyWrite), SrtCwdDeny(s.Policy.Workdir)...))
+	defer becomeSubreaper()()
+	code, err := runCmd(ctx, "srt", append([]string{"--settings", path, "--"}, s.Argv...), s)
+	stderr := s.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	if stopOrphans(runtime) {
+		fmt.Fprintln(stderr, "sandboxai: srt stopped without its cleanup; stopped the sandbox it left running (F57)")
+	}
+	sweepStubs(missing, MountPoints, stderr)
+	return code, err
 }

@@ -18,12 +18,12 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 @docs/adr/key-decisions.md
 
 ## Layout
-- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `doctor_mcp.go` = `doctor --fix-mcp`; `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token); `herdr.go` = herdr pane report so a herdr restart resumes inside (F14)
+- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `doctor_mcp.go` = `doctor --fix-mcp`; `leftovers.go` = `doctor --fix-leftovers` (F57); `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token); `herdr.go` = herdr pane report so a herdr restart resumes inside (F14)
 - `internal/policy` — policy model, route presets (anthropic, openai), route host/name + key placeholder, agent presets + sandbox note (`agents.go`), Claude session ID + sandboxed resume (`claude_session.go`), own Claude global config + MCP sync (`claude_config.go`, G15), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`), git repos/routes/insteadOf (`git.go`), symlinked deny-write check (`linked.go`, G27), host-only MCP servers + `mcp-remote` fix for doctor (`mcp_fix.go`, G16)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check, git route filter (`git.go`)
 - `internal/gitpush` — receive-pack command parsing, fast-forward proof from hash-checked workdir objects, refusal report (ADR 0018)
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, `git credential fill`, Claude login, saved Claude token `claude_token.go`, `opencode auth export`), git identity + global ignore (`git.go`)
-- `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. Other engines removed until needed; backup in `misc/removed-non-srt/`
+- `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. `hup.go` = srt SIGHUP preload, so a closed terminal leaves no mount-point files (F57); `leftovers.go` = srt's mount-point files, the mount table, post-run sweep; `reap_linux.go` = subreaper stops a killed srt's sandbox (F57). Other engines removed until needed; backup in `misc/removed-non-srt/`
 - `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
 - `docs/` — `guide/` (user docs: install, usage, how it works, known limits, development; the README stays short and links there), ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis)
 - `SECURITY.md` — vulnerability reporting

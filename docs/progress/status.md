@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-26. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -19,13 +19,14 @@ Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `..
 - **opencode preset** (ADR 0016): anthropic, openai and GitHub Copilot routes; own data/state/cache; `--standalone` on every command; on macOS it needs local ports (refused with the fix when off, F54). Not yet: interactive TUI with a working key (F34), other providers (F31).
 - **Shells** (`run bash|zsh`): own rc/history, private `TMPDIR` and `XDG_RUNTIME_DIR`.
 - **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused; real pushes verified on GitHub and GitLab (ADR 0018). A push runs that repo's CI: warning, docs say keep CI secrets protected (F51 won't fix).
-- **doctor:** checklist per requirement, Claude version/auth/expiry, unknown model IDs, settings-secret warnings, strict mode; inside a sandbox it only says it checks the host.
+- **doctor:** checklist per requirement, Claude version/auth/expiry, unknown model IDs, settings-secret warnings, strict mode, Linux mount-point files left by a killed run (F57, `--fix-leftovers` removes them); inside a sandbox it only says it checks the host.
 - **Output:** warnings in `run` and `doctor` bold yellow, `doctor` failures and escape-test FAILs bold red (terminal only, off with `NO_COLOR` and on Windows). A run started below a hidden git repo root warns with the `cd` fix (F50); agent config reached through a symlink the agent can write (project or `~/.claude`) warns in run and `doctor` (G27).
 - **Releases:** `make release` on a Mac → `release.yml` (darwin + linux tarballs, checksums); SemVer `X.Y.Z` (no alpha tags since 0.2.0); 0.x are GitHub pre-releases (ADR 0019; current version: README badge); unsigned. Repo private on github.com/rainan16/sandboxai.
 - **User's real config:** strict mode off (sandboxed Claude can use web search).
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
+0a. **F57, PR #22:** merge after CI.
 1. **G28:** deny-write the rest of `.git` (host git can be redirected to an agent-written config).
 2. Longer real `run claude` session (incl. a push).
 3. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.

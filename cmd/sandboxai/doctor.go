@@ -25,8 +25,22 @@ func cmdDoctor(args []string) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	test := fs.Bool("test", false, "run escape tests")
 	fixMCPFlag := fs.Bool("fix-mcp", false, "re-add MCP servers doctor can fix (mcp-remote wrappers) so they work inside; asks first")
+	fixLeftoversFlag := fs.Bool("fix-leftovers", false, "Linux: remove empty read-only files a killed sandbox run left (asks first)")
 	if code, stop := parseFlags(fs, args); stop {
 		return code
+	}
+	if *fixLeftoversFlag {
+		if *test || *fixMCPFlag {
+			return fail(errors.New("--fix-leftovers, --fix-mcp and --test: run them one at a time"))
+		}
+		if os.Getenv("SANDBOX_RUNTIME") != "" {
+			return fail(errors.New("--fix-leftovers changes host files: run it outside the sandbox"))
+		}
+		if platform.Detect().OS != "linux" {
+			fmt.Println("no leftover files: only Linux runs leave them")
+			return 0
+		}
+		return fixLeftovers(os.Stdin, os.Stdout, platform.IsTerminal(os.Stdin), backend.MountPoints)
 	}
 	if *fixMCPFlag {
 		if *test {
@@ -125,6 +139,10 @@ func cmdDoctor(args []string) int {
 	}
 	doctorHome()
 	doctorLinkedConfig(cfg, cfgErr)
+	if p.OS == "linux" {
+		fmt.Println("\nfiles")
+		doctorLeftovers()
+	}
 
 	if failed > 0 {
 		fmt.Println("\n" + platform.Red(os.Stdout, fmt.Sprintf("not ready: %d problem(s); sandboxai refuses to run until fixed", failed)))

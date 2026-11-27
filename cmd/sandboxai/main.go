@@ -141,6 +141,7 @@ Usage:
   sandboxai logout claude                    delete the saved token
   sandboxai doctor [--test]                  check the host; --test also runs escape tests
   sandboxai doctor --fix-mcp                 make MCP servers doctor flags work inside (asks first)
+  sandboxai doctor --fix-leftovers           Linux: remove empty files a killed run left (asks first)
   sandboxai version                          print the version
 
 Run flags (before the command; anything after it goes to the command,
@@ -504,7 +505,7 @@ func cmdRun(args []string) int {
 // printAgentFiles reports what MakeAgentFiles did (F55).
 func printAgentFiles(info io.Writer, workdir string, res policy.AgentFiles, err error) {
 	if len(res.Created) > 0 {
-		fmt.Fprintf(info, "sandboxai: created %s with an empty config ({}; .mcp.json: {\"mcpServers\":{}}) (inside, a missing settings file is not a regular file and Claude Code refuses it, F55)\n", strings.Join(res.Created, ", "))
+		fmt.Fprintf(info, "sandboxai: created %s with an empty config ({}; .mcp.json: {\"mcpServers\":{}}; keybindings.json: {\"bindings\":[]}) (inside, a missing settings file is not a regular file and Claude Code refuses it, F55)\n", strings.Join(res.Created, ", "))
 	}
 	if len(res.Excluded) > 0 {
 		fmt.Fprintf(info, "sandboxai: kept out of git status with .git/info/exclude: %s\n", strings.Join(res.Excluded, ", "))
@@ -520,7 +521,7 @@ func printAgentFiles(info io.Writer, workdir string, res policy.AgentFiles, err 
 	}
 	if err != nil {
 		platform.Warn(os.Stderr, err.Error(),
-			"a file not created gets a Settings Error in Claude Code (fix: create it on the host with {}, or {\"mcpServers\":{}} for .mcp.json); a file not excluded shows in git status")
+			"a file not created gets a Settings Error in Claude Code (fix: create it on the host with {}, {\"mcpServers\":{}} for .mcp.json, {\"bindings\":[]} for keybindings.json); a file not excluded shows in git status")
 	}
 }
 

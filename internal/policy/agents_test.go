@@ -131,7 +131,7 @@ func TestClaudeAgentMissingSettings(t *testing.T) {
 		}
 		p := Default(wd)
 		claudeAgent(&p, home, nil)
-		want := []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(wd, ".claude", "settings.local.json"), filepath.Join(wd, ".mcp.json")}
+		want := []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(home, ".claude", "keybindings.json"), filepath.Join(wd, ".claude", "settings.local.json"), filepath.Join(wd, ".mcp.json")}
 		if osName != "linux" {
 			want = nil
 		}
@@ -143,9 +143,12 @@ func TestClaudeAgentMissingSettings(t *testing.T) {
 			t.Fatalf("%s: created %q, %v; want %q", osName, res.Created, err, want)
 		}
 		for _, f := range want {
-			content := "{}\n"
-			if filepath.Base(f) == ".mcp.json" {
-				content = "{\"mcpServers\":{}}\n" // Claude reports {} as invalid there
+			content := map[string]string{ // Claude reports {} as invalid in these
+				".mcp.json":        "{\"mcpServers\":{}}\n",
+				"keybindings.json": "{\"bindings\":[]}\n",
+			}[filepath.Base(f)]
+			if content == "" {
+				content = "{}\n"
 			}
 			if b, err := os.ReadFile(f); err != nil || string(b) != content {
 				t.Fatalf("%s: %s = %q, %v", osName, f, b, err)

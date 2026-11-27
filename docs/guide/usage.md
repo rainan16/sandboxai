@@ -18,6 +18,7 @@ sandboxai login claude                   # save a one-year Claude token for long
 sandboxai logout claude                  # delete the saved token
 sandboxai doctor [--test]                # requirements checklist; --test also runs escape tests
 sandboxai doctor --fix-mcp               # re-add mcp-remote MCP servers so they work inside (asks first)
+sandboxai doctor --fix-leftovers         # Linux: remove empty files a killed run left (asks first)
 sandboxai version                        # print the version
 sandboxai help                           # also -h/--help on any command; works inside if installed outside ~
 ```

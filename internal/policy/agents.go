@@ -442,6 +442,15 @@ func ShellDir(home string) string {
 	return filepath.Join(home, ".local", "state", "sandboxai", "shell")
 }
 
+// ShellProtected returns the rc files in ShellDir, read-only inside.
+func ShellProtected(home string) []string {
+	var out []string
+	for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".profile"} {
+		out = append(out, filepath.Join(ShellDir(home), f))
+	}
+	return out
+}
+
 // shellAgent: interactive bash or zsh. Startup files and history come from
 // ShellDir instead of the hidden home. History is writable; rc files are
 // read-only inside (edit them on the host), so the agent cannot plant code
@@ -450,9 +459,7 @@ func shellAgent(p *Policy, home string, argv []string) []string {
 	dir := ShellDir(home)
 	_ = os.MkdirAll(dir, 0o700)
 	p.ReadWrite = append(p.ReadWrite, dir)
-	for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".profile"} {
-		p.DenyWrite = append(p.DenyWrite, filepath.Join(dir, f))
-	}
+	p.DenyWrite = append(p.DenyWrite, ShellProtected(home)...)
 	if p.SetEnv == nil {
 		p.SetEnv = map[string]string{}
 	}
@@ -550,7 +557,9 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	p.Env = append(p.Env, "CLAUDE_CODE_NO_FLICKER")
 	if detect().OS == "linux" {
 		// ~/.claude/settings.local.json is not read, so it may stay missing.
-		p.addMissingSettings(filepath.Join(dir, "settings.json"),
+		// keybindings.json: /dev/null there fails with EACCES (nodev mount),
+		// which Claude shows in /status.
+		p.addMissingSettings(filepath.Join(dir, "settings.json"), filepath.Join(dir, "keybindings.json"),
 			filepath.Join(p.Workdir, ".claude", "settings.json"),
 			filepath.Join(p.Workdir, ".claude", "settings.local.json"),
 			filepath.Join(p.Workdir, ".mcp.json"))
@@ -575,10 +584,13 @@ func (p *Policy) addMissingSettings(files ...string) {
 }
 
 // emptyConfig is the content of a created file: an empty JSON object, but
-// for .mcp.json, where Claude Code reports `{}` as invalid.
+// for .mcp.json and keybindings.json, where Claude Code reports `{}` as invalid.
 func emptyConfig(f string) string {
-	if filepath.Base(f) == ".mcp.json" {
+	switch filepath.Base(f) {
+	case ".mcp.json":
 		return "{\"mcpServers\":{}}\n"
+	case "keybindings.json":
+		return "{\"bindings\":[]}\n"
 	}
 	return "{}\n"
 }
