@@ -442,6 +442,15 @@ func ShellDir(home string) string {
 	return filepath.Join(home, ".local", "state", "sandboxai", "shell")
 }
 
+// ShellProtected returns the rc files in ShellDir, read-only inside.
+func ShellProtected(home string) []string {
+	var out []string
+	for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".profile"} {
+		out = append(out, filepath.Join(ShellDir(home), f))
+	}
+	return out
+}
+
 // shellAgent: interactive bash or zsh. Startup files and history come from
 // ShellDir instead of the hidden home. History is writable; rc files are
 // read-only inside (edit them on the host), so the agent cannot plant code
@@ -450,9 +459,7 @@ func shellAgent(p *Policy, home string, argv []string) []string {
 	dir := ShellDir(home)
 	_ = os.MkdirAll(dir, 0o700)
 	p.ReadWrite = append(p.ReadWrite, dir)
-	for _, f := range []string{".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".profile"} {
-		p.DenyWrite = append(p.DenyWrite, filepath.Join(dir, f))
-	}
+	p.DenyWrite = append(p.DenyWrite, ShellProtected(home)...)
 	if p.SetEnv == nil {
 		p.SetEnv = map[string]string{}
 	}

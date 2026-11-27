@@ -41,7 +41,11 @@ func stubDir(t *testing.T) string {
 // Only empty regular files with mode 0444 or less count as srt leftovers (F57).
 func TestLeftoverStubs(t *testing.T) {
 	dir := stubDir(t)
-	got := leftoverStubs([]string{dir, filepath.Join(dir, "missing")})
+	var paths []string
+	for _, n := range []string{"keybindings.json", "settings.json", "empty-writable", "commands", "narrowed", "missing"} {
+		paths = append(paths, filepath.Join(dir, n))
+	}
+	got := leftoverStubs(paths)
 	if want := []string{filepath.Join(dir, "keybindings.json"), filepath.Join(dir, "narrowed")}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
@@ -87,6 +91,27 @@ func TestFixLeftovers(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "kept "+live) || !strings.Contains(out.String(), "removed 1 file(s)") {
 		t.Errorf("output: %s", out.String())
+	}
+}
+
+// doctor checks only names srt or a preset protects: an empty read-only
+// file of the user's (py.typed) is never a leftover; .git/hooks is (F57).
+func TestLeftoverPathsNamesOnly(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	wd := t.TempDir()
+	t.Chdir(wd)
+	if err := os.Mkdir(filepath.Join(wd, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"py.typed", ".bashrc", ".git/hooks"} {
+		if err := os.WriteFile(filepath.Join(wd, n), nil, 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := leftoverStubs(leftoverPaths())
+	slices.Sort(got)
+	if want := []string{filepath.Join(wd, ".bashrc"), filepath.Join(wd, ".git", "hooks")}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

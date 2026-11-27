@@ -3,9 +3,11 @@ package backend
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,7 +16,79 @@ import (
 // Leftovers (F57): on Linux bubblewrap makes an empty read-only file on the
 // host for each missing deny-write path; srt removes them when it exits
 // normally or on SIGTERM. A srt killed hard leaves them, and the agent outside
-// reads them. `sandboxai doctor` finds them, --fix-leftovers removes them.
+// reads them. Run sweeps them after srt exits; `sandboxai doctor` finds those
+// a killed sandboxai left.
+
+// missingPaths returns the deny-write paths that do not exist yet: srt
+// blocks each with a mount-point file it creates on the host. Patterns are
+// skipped (srt matches them against existing files only, G8; ours use
+// `**`, and a literal `[` or `?` that srt read as a pattern gets no file).
+func missingPaths(paths []string) []string {
+	var out []string
+	paths = slices.Clone(paths)
+	slices.Sort(paths)
+	for _, p := range slices.Compact(paths) {
+		if strings.Contains(p, "*") {
+			continue
+		}
+		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// SrtCwdDeny: the deny-write paths srt adds in its working folder on Linux
+// (linuxGetCwdMandatoryDenyPaths and DANGEROUS_FILES in srt's
+// sandbox-utils.js, pinned SrtVersion); a missing one gets a mount-point file
+// like ours. Recheck on a srt bump.
+func SrtCwdDeny(workdir string) []string {
+	names := []string{".gitconfig", ".gitmodules", ".bashrc", ".bash_profile", ".zshrc", ".zprofile", ".profile", ".ripgreprc", ".mcp.json",
+		".vscode", ".idea", ".claude/commands", ".claude/agents", ".git/hooks", ".git/config"}
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = filepath.Join(workdir, n)
+	}
+	return out
+}
+
+// sweepStubs removes the mount-point files srt left for paths that were
+// missing before the run (srt killed before its cleanup: SIGKILL after
+// stopGrace, a crash). A file another running sandbox has mounted is kept:
+// removing it would lift that run's block. No mount table: nothing removed.
+// A run that starts between the mount check and the removal finds its file
+// gone and fails to start (bwrap cannot bind it): never unprotected.
+func sweepStubs(missing []string, mounts func() (map[string]bool, error), out io.Writer) {
+	var stubs []string
+	for _, f := range missing {
+		if IsStub(f) {
+			stubs = append(stubs, f)
+		}
+	}
+	if len(stubs) == 0 {
+		return
+	}
+	m, err := mounts()
+	if err != nil {
+		fmt.Fprintf(out, "sandboxai: srt left empty read-only files (%s), not removed: %v; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(stubs, ", "), err)
+		return
+	}
+	stale, _ := SplitInUse(stubs, m)
+	var removed, failed []string
+	for _, f := range stale {
+		if err := os.Remove(f); err != nil {
+			failed = append(failed, f)
+			continue
+		}
+		removed = append(removed, f)
+	}
+	if len(removed) > 0 {
+		fmt.Fprintf(out, "sandboxai: removed %s: empty files srt left when it stopped without its cleanup (F57)\n", strings.Join(removed, ", "))
+	}
+	if len(failed) > 0 {
+		fmt.Fprintf(out, "sandboxai: could not remove %s, empty files srt left; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(failed, ", "))
+	}
+}
 
 // IsStub: srt's mount-point file for a missing deny-write path on Linux
 // (F57): regular, empty, mode 0444 or less (srt creates it 0444, the umask

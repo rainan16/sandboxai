@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,18 +18,21 @@ import (
 // leaves them, and the agent outside reads them (Claude: "keybindings.json:
 // JSON Parse error"). doctor reports them, --fix-leftovers removes them.
 
-// leftoverDirs are the folders doctor checks: ~/.claude, the shells' dotfile
-// dir, this folder and its .claude.
-func leftoverDirs() []string {
-	var dirs []string
+// leftoverPaths are the paths doctor checks: those srt and the presets
+// protect in ~/.claude, the shells' dotfile dir and this folder (a run's
+// workdir). Only these names: an empty read-only file elsewhere is the user's.
+func leftoverPaths() []string {
+	var paths []string
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		dirs = append(dirs, filepath.Join(home, ".claude"), policy.ShellDir(home))
+		_, claude := policy.ClaudeConfigProtected(home)
+		paths = append(append(paths, claude...), policy.ShellProtected(home)...)
 	}
 	if wd, err := os.Getwd(); err == nil {
-		dirs = append(dirs, wd, filepath.Join(wd, ".claude"))
+		paths = append(append(paths, policy.Default(wd).DenyWrite...), backend.SrtCwdDeny(wd)...)
 	}
-	slices.Sort(dirs)
-	return slices.Compact(dirs)
+	paths = slices.DeleteFunc(paths, func(p string) bool { return strings.Contains(p, "*") })
+	slices.Sort(paths)
+	return slices.Compact(paths)
 }
 
 // doctorLeftovers names the leftovers; those a running sandbox still uses are
@@ -41,7 +43,7 @@ func doctorLeftovers() {
 		doctorLine("warn", "leftovers", "not checked: "+err.Error())
 		return
 	}
-	stale, inUse := backend.SplitInUse(leftoverStubs(leftoverDirs()), mounts)
+	stale, inUse := backend.SplitInUse(leftoverStubs(leftoverPaths()), mounts)
 	if len(stale) > 0 {
 		doctorLine("warn", "leftovers", fmt.Sprintf("empty read-only files left by a killed sandbox run (your agent outside reads them): %s; "+
 			"`sandboxai doctor --fix-leftovers` removes them", strings.Join(stale, ", ")))
@@ -61,7 +63,7 @@ func fixLeftovers(in io.Reader, out io.Writer, terminal bool, mounts func() (map
 	if err != nil {
 		return fail(fmt.Errorf("--fix-leftovers: %w", err))
 	}
-	stale, inUse := backend.SplitInUse(leftoverStubs(leftoverDirs()), m)
+	stale, inUse := backend.SplitInUse(leftoverStubs(leftoverPaths()), m)
 	for _, f := range inUse {
 		fmt.Fprintf(out, "kept %s: a running sandbox uses it\n", f)
 	}
@@ -110,21 +112,8 @@ func fixLeftovers(in io.Reader, out io.Writer, terminal bool, mounts func() (map
 	return 0
 }
 
-// leftoverStubs returns the files directly in dirs that look like srt's
-// mount points (backend.IsStub). Empty folders are left alone:
-// they look like any other.
-func leftoverStubs(dirs []string) []string {
-	var out []string
-	for _, d := range dirs {
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if f := filepath.Join(d, e.Name()); backend.IsStub(f) {
-				out = append(out, f)
-			}
-		}
-	}
-	return out
+// leftoverStubs returns the paths that are srt mount-point files
+// (backend.IsStub).
+func leftoverStubs(paths []string) []string {
+	return slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return !backend.IsStub(p) })
 }

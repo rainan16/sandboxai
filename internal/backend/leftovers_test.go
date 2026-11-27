@@ -3,9 +3,11 @@
 package backend
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -93,5 +95,45 @@ func TestReadMountPointsFailsClosed(t *testing.T) {
 	}
 	if _, err := readMountPoints(nil, func(string) ([]byte, error) { return nil, os.ErrPermission }, owner, exists, 1000); err == nil {
 		t.Error("unreadable /proc/self/mountinfo: want an error")
+	}
+}
+
+// After a run, only files that were missing before, are stubs now and are
+// not mounted by another run are removed; no mount table: none (F57).
+func TestSweepStubs(t *testing.T) {
+	dir := t.TempDir()
+	stub, live, user := filepath.Join(dir, "keybindings.json"), filepath.Join(dir, "live"), filepath.Join(dir, "user")
+	existing := filepath.Join(dir, "existing")
+	if err := os.WriteFile(existing, nil, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	missing := missingPaths([]string{stub, live, user, existing, filepath.Join(dir, "**", ".env")})
+	if want := []string{stub, live, user}; !slices.Equal(missing, want) {
+		t.Fatalf("missing %v, want %v", missing, want)
+	}
+	for f, content := range map[string]string{stub: "", live: "", user: "{}"} {
+		if err := os.WriteFile(f, []byte(content), 0o444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	broken := func() (map[string]bool, error) { return nil, os.ErrPermission }
+	var out bytes.Buffer
+	sweepStubs(missing, broken, &out)
+	if !IsStub(stub) || !strings.Contains(out.String(), "not removed") {
+		t.Fatalf("no mount table: want nothing removed and a note, got %q", out.String())
+	}
+	out.Reset()
+	sweepStubs(missing, func() (map[string]bool, error) { return map[string]bool{live: true}, nil }, &out)
+	if _, err := os.Lstat(stub); !os.IsNotExist(err) {
+		t.Errorf("stub not removed: %v", err)
+	}
+	if !IsStub(live) || !IsStub(existing) {
+		t.Error("removed a mounted or pre-existing file")
+	}
+	if b, _ := os.ReadFile(user); string(b) != "{}" {
+		t.Error("removed a file with content")
+	}
+	if !strings.Contains(out.String(), "removed "+stub) {
+		t.Errorf("output: %q", out.String())
 	}
 }
