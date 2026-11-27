@@ -423,6 +423,12 @@ func cmdRun(args []string) int {
 		// srt start failure in Run still can: they hold an empty config only).
 		res, err := pol.MakeAgentFiles()
 		printAgentFiles(info, pol.Workdir, res, err)
+		// It may have made .git/info (F55) after the deny list was built.
+		for _, p := range policy.GitDenyWrite(pol.Workdir) {
+			if !slices.Contains(sess.Policy.DenyWrite, p) {
+				sess.Policy.DenyWrite = append(sess.Policy.DenyWrite, p)
+			}
+		}
 	}
 	if agent == "claude" {
 		// After Start: a login that cannot be used has stopped the run there.
@@ -469,7 +475,12 @@ func cmdRun(args []string) int {
 		}
 	}
 	sigs.running.Store(true)
+	// G28: files that make host git run commands, but cannot all be
+	// write-denied; compared right after the run.
+	gitBefore := policy.GitSnapshot(pol.Workdir)
 	code, err := b.Run(ctx, sess)
+	changed, unchecked := gitBefore.Changed(pol.Workdir)
+	warnGitChanges(os.Stderr, pol.Workdir, changed, unchecked)
 	if stopHerdr != nil {
 		// A failed report shows after the run, not over Claude's screen.
 		if rerr := stopHerdr(); rerr != nil && !errors.Is(rerr, context.Canceled) {
@@ -610,6 +621,32 @@ func watchSignals(cancel func(), foreground func() bool) (*runSignals, func()) {
 		}
 	}()
 	return s, func() { signal.Stop(ch); close(ch) }
+}
+
+// warnGitChanges reports, in red, git files changed during the run that make
+// host git run commands, and an index that could no longer be listed
+// (gitlinks unchecked) (G28). Nothing to report: no output.
+func warnGitChanges(w io.Writer, workdir string, changed []string, unchecked bool) {
+	if len(changed) == 0 && !unchecked {
+		return
+	}
+	shown := make([]string, len(changed))
+	for i, c := range changed {
+		shown[i] = c
+		if rel, err := filepath.Rel(workdir, c); err == nil && policy.Within(c, workdir) {
+			shown[i] = rel
+		}
+	}
+	if unchecked {
+		shown = append(shown, "(the index could not be listed: gitlinks unchecked)")
+	}
+	text := "sandboxai: WARNING: changed during the run, read by host git (G28): " + strings.Join(shown, ", ") +
+		"\n  the next git command here (yours, your editor's, your prompt's) may run what the agent wrote there" +
+		"\n  check them before using git in this repo; remove what you did not make (e.g. rm .git/commondir)"
+	if f, ok := w.(*os.File); ok {
+		text = platform.Red(f, text)
+	}
+	fmt.Fprintln(w, text)
 }
 
 // gitCIWarning: a pushed branch runs that repo's CI (gap F51).

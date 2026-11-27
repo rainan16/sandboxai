@@ -283,19 +283,19 @@ func Default(workdir string) Policy {
 		Workdir:   workdir,
 		HideRead:  hide,
 		Deny:      defaultDeny(hs...),
-		DenyWrite: projectAgentConfig(workdir),
+		DenyWrite: append(ProjectAgentConfig(workdir), GitDenyWrite(workdir)...),
 		Env:       []string{"PATH", "HOME", "LANG", "TERM", "USER", "LOGNAME", "SHELL", "TMPDIR"},
 	}
 }
 
-// projectAgentConfig: files in the workdir that an agent runs on the HOST,
+// ProjectAgentConfig: files in the workdir that an agent runs on the HOST,
 // outside the sandbox, the next time the user starts it in this project
 // (hooks, plugins, status line, MCP servers, permission allow lists). If the sandboxed
 // agent could write them, it could plant code that escapes later. srt already
 // protects .git/hooks, .git/config, .mcp.json, .vscode, .idea,
 // .claude/commands and .claude/agents; we add the rest and repeat the Claude
 // ones so we do not depend on srt's list staying the same.
-func projectAgentConfig(workdir string) []string {
+func ProjectAgentConfig(workdir string) []string {
 	var out []string
 	for _, p := range []string{
 		".claude/settings.json", ".claude/settings.local.json",

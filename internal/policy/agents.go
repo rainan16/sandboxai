@@ -790,7 +790,7 @@ var claudeSubcommands = []string{"agents", "attach", "auth", "auto-mode", "docto
 	"logs", "mcp", "plugin", "plugins", "purge", "respawn", "rm", "setup-token", "stop", "kill", "ultrareview", "update", "upgrade"}
 
 // claudeSettingsNote: Claude's settings files are deny-write inside
-// (claudeAgent, projectAgentConfig), and Claude's own EPERM message does not
+// (claudeAgent, ProjectAgentConfig), and Claude's own EPERM message does not
 // say where to change them. Interactive sessions only: -p has no slash commands.
 // Not /config: some of its options go to the sandbox's own .claude.json, which
 // is writable and kept.

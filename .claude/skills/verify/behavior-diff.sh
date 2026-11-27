@@ -22,6 +22,13 @@ git -C "$repo" worktree add --detach -q "$work/base-src" "$ref" || { echo "canno
 proj="$work/proj"
 mkdir -p "$proj/sub" "$work/home/repo/.git" "$work/home/repo/sub" "$work/linked/skills" "$work/linked/.claude"
 ln -s ../skills "$work/linked/.claude/skills"
+# A repo with what G28 denies: .git/info, a submodule git dir, a linked
+# worktree's folder (git's own files written by hand; nothing runs git).
+mkdir -p "$work/gitrepo/.git/info" "$work/gitrepo/.git/objects/info" "$work/gitrepo/.git/modules/sub/objects" "$work/gitrepo/.git/modules/sub/hooks" "$work/gitrepo/.git/worktrees/w"
+echo 'ref: refs/heads/main' >"$work/gitrepo/.git/HEAD"
+echo 'ref: refs/heads/main' >"$work/gitrepo/.git/modules/sub/HEAD"
+: >"$work/gitrepo/.git/modules/sub/config"
+echo '../..' >"$work/gitrepo/.git/worktrees/w/commondir"
 cp -R "$work/home" "$work/home.clean" # each binary starts from this scratch HOME
 # A config saved by hand (or an older release), not in normalized form.
 mkdir -p "$work/hand.clean/.config/sandboxai"
@@ -47,7 +54,8 @@ EOF
 # (HOME = scratch dir, cwd = subfolder of a git repo in it, F50), linked
 # (HOME = scratch dir, cwd = project with .claude/skills -> ../skills, G27),
 # hand (HOME = scratch dir with a hand-written config, cwd = project), mcp
-# (HOME = scratch dir with MCP servers in .claude.json, cwd = project). Real
+# (HOME = scratch dir with MCP servers in .claude.json, cwd = project),
+# gitrepo (HOME = scratch dir, cwd = repo with submodule/worktree dirs, G28). Real
 # HOME on purpose for most: presets need it, and both binaries see the same
 # saved allowances.
 cases=(
@@ -103,6 +111,7 @@ cases=(
   "hand-allow-rm-unnormalized|hand|allow rm git GitHub.com/o"
   "mcp-sync|mcp|run --dry-run claude -p hi"
   "mcp-doctor|mcp|doctor"
+  "gitrepo-srt-json|gitrepo|run --dry-run --srt -- true"
 )
 
 # Per-run values that legitimately differ between runs.
@@ -130,6 +139,7 @@ run_all() { # $1 = binary name (base|new); one output file per case
       linked) home=$work/home dir=$work/linked ;;
       hand) home=$work/hand ;;
       mcp) home=$work/mcp ;;
+      gitrepo) home=$work/home dir=$work/gitrepo ;;
     esac
     {
       echo "=== $name ($where): sandboxai $args"

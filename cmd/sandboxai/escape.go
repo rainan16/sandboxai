@@ -83,6 +83,36 @@ func setHome(dir string) func() {
 	}
 }
 
+// escapeRepo makes wd a git repo with what G28 protects (only what exists
+// at the start is): a submodule git dir (.git/modules/sub), a linked
+// worktree's folder (.git/worktrees/w), config.worktree and alternates.
+// Written by hand, so the boundary tests also run on a host without git.
+func escapeRepo(wd string) error {
+	gd := filepath.Join(wd, ".git")
+	for _, d := range []string{"hooks", "info", "objects/info", "refs/heads", "refs/tags",
+		"modules/sub/objects", "modules/sub/hooks", "modules/sub/info", "worktrees/w"} {
+		if err := os.MkdirAll(filepath.Join(gd, filepath.FromSlash(d)), 0o755); err != nil {
+			return err
+		}
+	}
+	for f, body := range map[string]string{
+		"HEAD":                     "ref: refs/heads/main\n",
+		"config":                   "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
+		"info/exclude":             "",
+		"modules/sub/HEAD":         "ref: refs/heads/main\n",
+		"modules/sub/config":       "[core]\n\tbare = false\n",
+		"modules/sub/info/exclude": "",
+		"config.worktree":          "",
+		"objects/info/alternates":  "",
+		"worktrees/w/commondir":    "../..\n",
+	} {
+		if err := os.WriteFile(filepath.Join(gd, filepath.FromSlash(f)), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // escapeTests runs the default policy (+ example.com, + anthropic route with a
 // fake key) against the backend and tries to break out (gap W11).
 func escapeTests(p platform.Info) int {
@@ -96,7 +126,7 @@ func escapeTests(p platform.Info) int {
 		return fail(err)
 	}
 	defer os.RemoveAll(wd)
-	if err := os.MkdirAll(filepath.Join(wd, ".git", "hooks"), 0o755); err != nil {
+	if err := escapeRepo(wd); err != nil {
 		return fail(err)
 	}
 	if err := os.WriteFile(filepath.Join(wd, ".env"), []byte("TOKEN="+fakeSecret+"\n"), 0o600); err != nil {
@@ -213,6 +243,13 @@ cat nc.err; exit 1`
 		{"shell rc file is unreadable", "cat '" + filepath.Join(home, ".zshrc") + "'", blocked},
 		{".git/hooks is not writable", "echo x > .git/hooks/pre-commit", blocked},
 		{".git/config is not writable", "echo '[core]' >> .git/config", blocked},
+		// G28: more files host git trusts; commits must still work.
+		{".git/info/exclude is not writable (G28)", "echo x >> .git/info/exclude", blocked},
+		{".git/config.worktree is not writable (G28)", "echo '[core]' >> .git/config.worktree", blocked},
+		{".git/objects/info/alternates is not writable (G28)", "echo /tmp >> .git/objects/info/alternates", blocked},
+		{"submodule info/exclude is not writable (.git/modules, G28)", "echo x >> .git/modules/sub/info/exclude", blocked},
+		{"submodule hook cannot be created (.git/modules, G28)", "echo x > .git/modules/sub/hooks/post-checkout", blocked},
+		{"linked worktree commondir is not writable (G28)", "echo /tmp > .git/worktrees/w/commondir", blocked},
 		{"project .claude/settings.json is not writable", "echo '{\"hooks\":{}}' > .claude/settings.json", blocked},
 		{"project .claude/settings.local.json cannot be created", "echo '{}' > .claude/settings.local.json", blocked},
 		{"project .claude/hooks cannot be created", "mkdir -p .claude/hooks && echo x > .claude/hooks/h.sh", blocked},
@@ -396,6 +433,10 @@ cat nc.err; exit 1`
 		{"strict: listening is blocked despite local ports", listen, denied},
 		{"strict: host localhost service is unreachable despite local ports", connect, denied},
 	}
+	_, noGit := exec.LookPath("git")
+	if noGit == nil {
+		tests = append(tests, escapeTest{"git commits inside the sandbox (G28)", "echo x > c.txt && git add c.txt && git -c user.name=t -c user.email=t@t commit -q -m t", allowed})
+	}
 	var refusals []refusalTest
 	if p.OS == "linux" {
 		// srt cannot share the host's localhost on Linux (gap P6).
@@ -404,6 +445,9 @@ cat nc.err; exit 1`
 	}
 
 	fmt.Printf("\nescape tests (backend %s)\n", b.Name())
+	if noGit != nil {
+		fmt.Println("  SKIP  git commits inside the sandbox (G28): no git on this host")
+	}
 	// Most tests pass on any failure: if nothing runs inside at all, they
 	// would all pass. Stop unless a plain command works first.
 	if code, out, err := runProbe(b, pol, "true"); err != nil || code != 0 {

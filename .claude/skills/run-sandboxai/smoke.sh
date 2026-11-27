@@ -120,6 +120,10 @@ lacks    "git: no hidden-home warning"     'unable to access' -- "$SB" run -- gi
 if [ -f ~/.gitconfig ]; then
 	unreadable "~/.gitconfig unreadable"     -- "$SB" run -- cat ~/.gitconfig
 else echo "SKIP  ~/.gitconfig unreadable (no ~/.gitconfig)"; fi
+# G28: a planted commondir cannot be denied (missing at start); reported after the run.
+lacks    "git: commit inside, no G28 warning" 'G28' -- "$SB" run -- sh -c 'echo c > c.txt && git add c.txt && git -c user.name=t -c user.email=t@t commit -qm c'
+contains "git: planted commondir reported (G28)" 'G28.*commondir' -- "$SB" run -- sh -c 'echo ../x > .git/commondir'
+rm -f .git/commondir
 
 echo "== shell preset, commands piped on stdin (real HOME)"
 contains "bash preset runs sandboxed"    SANDBOX=1 -- sh -c "printf 'echo SANDBOX=\$SANDBOX_RUNTIME\n' | '$SB' run bash"

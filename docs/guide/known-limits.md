@@ -12,6 +12,14 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
   `core.hooksPath`) runs code the agent may have changed, outside the sandbox.
   `.git/hooks` and `.git/config` themselves are protected. Review the diff
   first, or run it inside the sandbox (gaps G2).
+- Some git files that make host git run commands cannot be blocked while
+  git inside must still commit: a new `.git/commondir`, a submodule's config
+  (`git submodule update` rewrites it) and a gitlink with a planted
+  `<path>/.git`. sandboxai compares them before and after the run and warns in
+  red right after it; a `git status` on the host *during* the run (your
+  editor, a git-aware prompt) may already run what the agent planted, and a
+  run that ended unseen (closed terminal or herdr pane) shows no warning
+  (gaps G28).
 - With local ports allowed, the agent can reach every service listening on your
   localhost (databases, Docker API, other dev servers), and a server it binds to
   `0.0.0.0` is reachable from your local network. Off by default and in strict mode.

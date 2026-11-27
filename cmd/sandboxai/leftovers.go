@@ -28,7 +28,8 @@ func leftoverPaths() []string {
 		paths = append(append(paths, claude...), policy.ShellProtected(home)...)
 	}
 	if wd, err := os.Getwd(); err == nil {
-		paths = append(append(paths, policy.Default(wd).DenyWrite...), backend.SrtCwdDeny(wd)...)
+		// Not the G28 git paths: denied only when they exist, never stubbed.
+		paths = append(append(paths, policy.ProjectAgentConfig(wd)...), backend.SrtCwdDeny(wd)...)
 	}
 	paths = slices.DeleteFunc(paths, func(p string) bool { return strings.Contains(p, "*") })
 	slices.Sort(paths)
