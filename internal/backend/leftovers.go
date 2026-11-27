@@ -19,8 +19,10 @@ import (
 // reads them. Run sweeps them after srt exits; `sandboxai doctor` finds those
 // a killed sandboxai left.
 
-// missingPaths returns the deny-write paths that do not exist yet: srt
-// blocks each with a mount-point file it creates on the host. Patterns are
+// missingPaths returns, for each deny-write path that does not exist yet,
+// its first missing component: srt binds there, with an empty file or (for
+// a folder that holds more deny paths, e.g. a missing .claude) an empty
+// folder it creates on the host. Patterns are
 // skipped (srt matches them against existing files only, G8; ours use
 // `**`, and a literal `[` or `?` that srt read as a pattern gets no file).
 func missingPaths(paths []string) []string {
@@ -31,11 +33,29 @@ func missingPaths(paths []string) []string {
 		if strings.Contains(p, "*") {
 			continue
 		}
-		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-			out = append(out, p)
+		if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+			continue
 		}
+		for {
+			parent := filepath.Dir(p)
+			if _, err := os.Lstat(parent); !errors.Is(err, fs.ErrNotExist) || parent == p {
+				break
+			}
+			p = parent
+		}
+		out = append(out, p)
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// isEmptyDir: a folder (not a link) with nothing in it.
+func isEmptyDir(path string) bool {
+	if fi, err := os.Lstat(path); err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) == 0
 }
 
 // SrtCwdDeny: the deny-write paths srt adds in its working folder on Linux
@@ -56,12 +76,14 @@ func SrtCwdDeny(workdir string) []string {
 // missing before the run (srt killed before its cleanup: SIGKILL after
 // stopGrace, a crash). A file another running sandbox has mounted is kept:
 // removing it would lift that run's block. No mount table: nothing removed.
-// A run that starts between the mount check and the removal finds its file
-// gone and fails to start (bwrap cannot bind it): never unprotected.
+// Known race: a run that binds the file between the mount check and the
+// removal loses that block (unlinking a mount point detaches it in other
+// namespaces). srt's own cleanup on every normal exit removes its files with
+// no mount check at all, so the sweep adds less than srt already has.
 func sweepStubs(missing []string, mounts func() (map[string]bool, error), out io.Writer) {
 	var stubs []string
 	for _, f := range missing {
-		if IsStub(f) {
+		if IsStub(f) || isEmptyDir(f) {
 			stubs = append(stubs, f)
 		}
 	}
@@ -70,7 +92,7 @@ func sweepStubs(missing []string, mounts func() (map[string]bool, error), out io
 	}
 	m, err := mounts()
 	if err != nil {
-		fmt.Fprintf(out, "sandboxai: srt left empty read-only files (%s), not removed: %v; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(stubs, ", "), err)
+		fmt.Fprintf(out, "sandboxai: srt left empty files or folders (%s), not removed: %v; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(stubs, ", "), err)
 		return
 	}
 	stale, _ := SplitInUse(stubs, m)
@@ -83,10 +105,10 @@ func sweepStubs(missing []string, mounts func() (map[string]bool, error), out io
 		removed = append(removed, f)
 	}
 	if len(removed) > 0 {
-		fmt.Fprintf(out, "sandboxai: removed %s: empty files srt left when it stopped without its cleanup (F57)\n", strings.Join(removed, ", "))
+		fmt.Fprintf(out, "sandboxai: removed %s: empty files or folders srt left when it stopped without its cleanup (F57)\n", strings.Join(removed, ", "))
 	}
 	if len(failed) > 0 {
-		fmt.Fprintf(out, "sandboxai: could not remove %s, empty files srt left; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(failed, ", "))
+		fmt.Fprintf(out, "sandboxai: could not remove %s, empty files or folders srt left; `sandboxai doctor --fix-leftovers` removes them (F57)\n", strings.Join(failed, ", "))
 	}
 }
 
@@ -120,7 +142,22 @@ func SplitInUse(files []string, mounts map[string]bool) (stale, inUse []string) 
 func MountPoints() (map[string]bool, error) {
 	files, _ := filepath.Glob("/proc/[0-9]*/mountinfo")
 	exists := func(p string) bool { _, err := os.Lstat(p); return err == nil }
-	return readMountPoints(files, os.ReadFile, fileOwner, exists, os.Getuid())
+	return readMountPoints(files, os.ReadFile, procOwner, exists, os.Getuid())
+}
+
+// procOwner returns the real uid of /proc/PID from its status file: the
+// folder's owner is root for a non-dumpable process of this user. status
+// unreadable (hidepid denies only other users'): the folder's owner.
+func procOwner(dir string) (int, bool) {
+	if b, err := os.ReadFile(filepath.Join(dir, "status")); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if f := strings.Fields(line); len(f) > 1 && f[0] == "Uid:" {
+				uid, err := strconv.Atoi(f[1])
+				return uid, err == nil
+			}
+		}
+	}
+	return fileOwner(dir)
 }
 
 // readMountPoints fails closed: no mount table must not read as "no run is

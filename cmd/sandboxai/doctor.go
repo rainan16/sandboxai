@@ -140,6 +140,7 @@ func cmdDoctor(args []string) int {
 	doctorHome()
 	doctorLinkedConfig(cfg, cfgErr)
 	if p.OS == "linux" {
+		fmt.Println("\nfiles")
 		doctorLeftovers()
 	}
 

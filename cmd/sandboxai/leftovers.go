@@ -44,13 +44,15 @@ func doctorLeftovers() {
 		return
 	}
 	stale, inUse := backend.SplitInUse(leftoverStubs(leftoverPaths()), mounts)
+	if len(stale) == 0 && len(inUse) == 0 {
+		doctorLine("ok", "leftovers", "none")
+	}
 	if len(stale) > 0 {
 		doctorLine("warn", "leftovers", fmt.Sprintf("empty read-only files left by a killed sandbox run (your agent outside reads them): %s; "+
 			"`sandboxai doctor --fix-leftovers` removes them", strings.Join(stale, ", ")))
 	}
 	if len(inUse) > 0 {
-		doctorLine("info", "leftovers", fmt.Sprintf("%d empty read-only file(s) here are in use by a running sandbox (its blocks; if they stay after all runs end, "+
-			"they are leftovers: `sandboxai doctor --fix-leftovers`)", len(inUse)))
+		doctorLine("info", "leftovers", fmt.Sprintf("%d in use by a running sandbox", len(inUse)))
 	}
 }
 

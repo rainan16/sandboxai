@@ -49,8 +49,15 @@ func stopOrphans(runtime string) bool {
 			syscall.Kill(pid, syscall.SIGKILL)
 		}
 		for _, pid := range pids {
-			var ws syscall.WaitStatus
-			syscall.Wait4(pid, &ws, 0, nil) // SIGKILLed: returns once it is dead
+			// WNOHANG: a process in uninterruptible sleep (a hung 9p or FUSE
+			// read) dies only when its I/O returns; the deadline bounds the wait.
+			for time.Now().Before(deadline) {
+				var ws syscall.WaitStatus
+				if p, err := syscall.Wait4(pid, &ws, syscall.WNOHANG, nil); p == pid || err != nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		}
 	}
 	return sandbox

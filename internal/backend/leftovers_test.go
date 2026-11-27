@@ -116,6 +116,15 @@ func TestSweepStubs(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A missing folder: srt binds an empty folder at the first missing part.
+	deep := filepath.Join(dir, ".claude", "commands")
+	if got := missingPaths([]string{deep, filepath.Join(dir, ".claude", "agents")}); !slices.Equal(got, []string{filepath.Join(dir, ".claude")}) {
+		t.Fatalf("missing folder: got %v", got)
+	}
+	if err := os.Mkdir(filepath.Join(dir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missing = append(missing, filepath.Join(dir, ".claude"))
 	broken := func() (map[string]bool, error) { return nil, os.ErrPermission }
 	var out bytes.Buffer
 	sweepStubs(missing, broken, &out)
@@ -124,8 +133,10 @@ func TestSweepStubs(t *testing.T) {
 	}
 	out.Reset()
 	sweepStubs(missing, func() (map[string]bool, error) { return map[string]bool{live: true}, nil }, &out)
-	if _, err := os.Lstat(stub); !os.IsNotExist(err) {
-		t.Errorf("stub not removed: %v", err)
+	for _, f := range []string{stub, filepath.Join(dir, ".claude")} {
+		if _, err := os.Lstat(f); !os.IsNotExist(err) {
+			t.Errorf("%s not removed: %v", f, err)
+		}
 	}
 	if !IsStub(live) || !IsStub(existing) {
 		t.Error("removed a mounted or pre-existing file")
