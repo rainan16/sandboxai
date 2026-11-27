@@ -7,7 +7,7 @@
 
 **Run any AI agent in a sandbox: your API keys, logins or env vars never reach the agent or the model**
 
-The OS-level engine is [Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (srt).
+**SandboxAI** builds on [Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (srt), which isolates processes at the OS level: [bubblewrap](https://github.com/containers/bubblewrap) on Linux, [Seatbelt](https://developer.apple.com/documentation/security/app-sandbox) (`sandbox-exec`) on macOS.
 
 **SandboxAI** adds what **srt** lacks for agents:
 
@@ -38,11 +38,12 @@ sudo mv sandboxai_0.4.0_darwin_arm64/sandboxai /usr/local/bin/
 sandboxai doctor                               # check setup and host
 sandboxai doctor --test                        # run the sandbox escape tests
 sandboxai run                                  # Claude Code in the sandbox
+sandboxai login claude                         # optional: one-year token if you don't use Claude outside the sandbox
 ```
 
 Claude Code can now reach only the Claude API. It never sees your API key or
 Claude login, SSH keys, cloud credentials, `.env` files or environment
-variables. For long runs: `sandboxai login claude` ([details](docs/guide/usage.md#claude-code-login)).
+variables.
 
 Need more access?
 

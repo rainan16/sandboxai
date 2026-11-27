@@ -63,7 +63,9 @@ settings comes first in Claude Code's order, so the run then counts as API
 billing (it still works: sandboxai swaps the key on the way out).
 
 The login's access token lasts about 8 hours and only Claude Code on the host
-renews it; the run banner shows until when. For long or sandbox-only use, run
+renews it; sandboxai reads the host login again for every request, so a token
+renewed on the host is picked up mid-run. The run banner shows until when the
+current token lasts. If you don't use Claude Code outside the sandbox, run
 `sandboxai login claude` once: it runs `claude setup-token` (sign in in the
 browser), picks the one-year token out of its output and saves it in
 `~/.config/sandboxai/claude-token.json`, which the sandbox cannot read. Every
