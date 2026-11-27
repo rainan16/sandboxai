@@ -40,7 +40,7 @@ func cmdDoctor(args []string) int {
 			fmt.Println("no leftover files: only Linux runs leave them")
 			return 0
 		}
-		return fixLeftovers(os.Stdin, os.Stdout, platform.IsTerminal(os.Stdin), mountPoints)
+		return fixLeftovers(os.Stdin, os.Stdout, platform.IsTerminal(os.Stdin), backend.MountPoints)
 	}
 	if *fixMCPFlag {
 		if *test {

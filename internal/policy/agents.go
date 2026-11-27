@@ -550,7 +550,9 @@ func claudeAgent(p *Policy, home string, argv []string) []string {
 	p.Env = append(p.Env, "CLAUDE_CODE_NO_FLICKER")
 	if detect().OS == "linux" {
 		// ~/.claude/settings.local.json is not read, so it may stay missing.
-		p.addMissingSettings(filepath.Join(dir, "settings.json"),
+		// keybindings.json: /dev/null there fails with EACCES (nodev mount),
+		// which Claude shows in /status.
+		p.addMissingSettings(filepath.Join(dir, "settings.json"), filepath.Join(dir, "keybindings.json"),
 			filepath.Join(p.Workdir, ".claude", "settings.json"),
 			filepath.Join(p.Workdir, ".claude", "settings.local.json"),
 			filepath.Join(p.Workdir, ".mcp.json"))
@@ -575,10 +577,13 @@ func (p *Policy) addMissingSettings(files ...string) {
 }
 
 // emptyConfig is the content of a created file: an empty JSON object, but
-// for .mcp.json, where Claude Code reports `{}` as invalid.
+// for .mcp.json and keybindings.json, where Claude Code reports `{}` as invalid.
 func emptyConfig(f string) string {
-	if filepath.Base(f) == ".mcp.json" {
+	switch filepath.Base(f) {
+	case ".mcp.json":
 		return "{\"mcpServers\":{}}\n"
+	case "keybindings.json":
+		return "{\"bindings\":[]}\n"
 	}
 	return "{}\n"
 }

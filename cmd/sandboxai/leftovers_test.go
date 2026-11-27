@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rainan16/sandboxai/internal/backend"
 )
 
 // stubDir makes a folder with one leftover (empty, 0444) and files that are
@@ -27,6 +29,7 @@ func stubDir(t *testing.T) string {
 		}
 	}
 	mk("keybindings.json", "", 0o444)
+	mk("narrowed", "", 0o400) // umask 077
 	mk("settings.json", "{}\n", 0o444)
 	mk("empty-writable", "", 0o644)
 	if err := os.Mkdir(filepath.Join(dir, "commands"), 0o555); err != nil {
@@ -35,28 +38,12 @@ func stubDir(t *testing.T) string {
 	return dir
 }
 
-// Only empty 0444 regular files count as srt leftovers (F57).
+// Only empty regular files with mode 0444 or less count as srt leftovers (F57).
 func TestLeftoverStubs(t *testing.T) {
 	dir := stubDir(t)
 	got := leftoverStubs([]string{dir, filepath.Join(dir, "missing")})
-	if want := []string{filepath.Join(dir, "keybindings.json")}; !slices.Equal(got, want) {
+	if want := []string{filepath.Join(dir, "keybindings.json"), filepath.Join(dir, "narrowed")}; !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
-	}
-}
-
-func TestParseMountInfo(t *testing.T) {
-	in := "1700 1688 8:32 /tmp/e /home/u/my\\040proj/.claude ro,nosuid - ext4 /dev/sdc rw\n" +
-		"1701 1688 0:5 /null /home/u/.claude/keybindings.json ro - devtmpfs none rw\n\nshort line\n"
-	got := parseMountInfo(in)
-	want := []string{"/home/u/my proj/.claude", "/home/u/.claude/keybindings.json"}
-	if !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-	if got := unescapeOctal(`x\040`); got != "x " {
-		t.Errorf("trailing escape: %q", got)
-	}
-	if got := unescapeOctal(`a\\b\04`); got != `a\\b\04` {
-		t.Errorf("unescapeOctal kept no invalid escape: %q", got)
 	}
 }
 
@@ -82,7 +69,7 @@ func TestFixLeftovers(t *testing.T) {
 	if code := fixLeftovers(strings.NewReader("n\n"), &out, true, mounts); code != 0 {
 		t.Fatalf("answer n: code %d", code)
 	}
-	if !isStub(stale) || !strings.Contains(out.String(), "nothing removed") {
+	if !backend.IsStub(stale) || !strings.Contains(out.String(), "nothing removed") {
 		t.Fatalf("answer n removed something: %s", out.String())
 	}
 	if code := fixLeftovers(strings.NewReader("y\n"), &bytes.Buffer{}, false, mounts); code == 0 {
@@ -95,7 +82,7 @@ func TestFixLeftovers(t *testing.T) {
 	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
 		t.Errorf("leftover still there: %v", err)
 	}
-	if !isStub(live) {
+	if !backend.IsStub(live) {
 		t.Error("removed a file a running sandbox uses")
 	}
 	if !strings.Contains(out.String(), "kept "+live) || !strings.Contains(out.String(), "removed 1 file(s)") {
@@ -129,29 +116,11 @@ func TestFixLeftoversRereadsMounts(t *testing.T) {
 	if code := fixLeftovers(strings.NewReader("y\n"), &out, true, later); code != 0 {
 		t.Fatalf("code %d: %s", code, out.String())
 	}
-	if !isStub(f) || !strings.Contains(out.String(), "removed 0 file(s)") {
+	if !backend.IsStub(f) || !strings.Contains(out.String(), "removed 0 file(s)") {
 		t.Errorf("removed a file a run mounted after the question: %s", out.String())
 	}
 	broken := func() (map[string]bool, error) { return nil, os.ErrPermission }
-	if code := fixLeftovers(strings.NewReader("y\n"), &bytes.Buffer{}, true, broken); code == 0 || !isStub(f) {
+	if code := fixLeftovers(strings.NewReader("y\n"), &bytes.Buffer{}, true, broken); code == 0 || !backend.IsStub(f) {
 		t.Error("unreadable mount table: want a refusal and the file kept")
-	}
-}
-
-// mountinfo lists resolved paths: a file found through a linked folder still
-// matches its mount.
-func TestSplitInUseResolvesLinks(t *testing.T) {
-	real := t.TempDir()
-	link := filepath.Join(t.TempDir(), "home")
-	if err := os.Symlink(real, link); err != nil {
-		t.Fatal(err)
-	}
-	realDir, err := filepath.EvalSymlinks(real)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale, inUse := splitInUse([]string{filepath.Join(link, "x.json")}, map[string]bool{filepath.Join(realDir, "x.json"): true})
-	if len(stale) != 0 || len(inUse) != 1 {
-		t.Errorf("stale %v, in use %v: want the linked path in use", stale, inUse)
 	}
 }

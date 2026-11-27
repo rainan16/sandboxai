@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-26. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -26,6 +26,7 @@ Last updated: 2026-11-24. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
+0a. **F57, branch `fix/f57-srt-sighup-stubs` (unpushed):** `/verify`, commit, PR. Decide the `~/.local/bin/claude` /status warning (leave it, or expose that link read-only, ADR 0008); `DISABLE_INSTALLATION_CHECKS` rejected.
 1. **G28:** deny-write the rest of `.git` (host git can be redirected to an agent-written config).
 2. Longer real `run claude` session (incl. a push).
 3. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
