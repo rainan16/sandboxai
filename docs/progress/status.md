@@ -28,7 +28,7 @@ Last updated: 2026-11-28. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **Open branches:** escape-test tool check (`fix/escape-tool-check`, PR #25); version manager shims (`fix/mise-agent-binary`, F59): commit + PR.
+1. **Version manager shims (F59):** PR #26, merge.
 2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
 3. Longer real `run claude` session (incl. a push).
 4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
