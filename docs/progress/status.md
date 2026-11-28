@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-27. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-28. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -27,13 +27,12 @@ Last updated: 2026-11-27. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **G28 fix on branch `fix/g28-git-dir`:** commit + PR.
-2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
-3. Longer real `run claude` session (incl. a push).
-4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
-5. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
-6. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
-7. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
+1. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
+2. Longer real `run claude` session (incl. a push).
+3. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.
+4. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
+5. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
+6. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
 
 ## Packaging
 - Now: srt unbundled (npm + Node). Later: pre-bundle srt so users need no Node (ADR 0002, 0010).

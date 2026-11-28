@@ -59,7 +59,7 @@ no_new_privs, ADR 0015). It is machine-wide; see the trade-off in
 
 ```bash
 sandboxai doctor          # requirements checklist
-sandboxai doctor --test   # also runs the escape tests (47 on macOS, 42 on Linux)
+sandboxai doctor --test   # also runs the escape tests (about 54 on macOS, 50 on Linux; need curl and OpenBSD netcat)
 ```
 
 `sandboxai doctor` checks:
@@ -92,7 +92,7 @@ hooks for the host, reading your real home with another `HOME`.
 | Platform | Backend |
 |---|---|
 | macOS | `srt` 0.0.83 (working) |
-| Linux / WSL2 | `srt` Linux path (working: 42 escape tests on Ubuntu 24.04 and 26.04 in CI; a real WSL2 host (Ubuntu 22.04) passed all 37 tests of that time; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
+| Linux / WSL2 | `srt` Linux path (working: the escape tests pass on Ubuntu 24.04 and 26.04 in CI; a real WSL2 host (Ubuntu 22.04) passed all 37 tests of that time; Ubuntu 24.04+ needs the userns restriction off (srt); local ports not supported yet) |
 | Windows | `srt` Windows backend (planned) |
 | all (opt-in) | `microvm` (libkrun): deferred, one engine per platform for now (ADR 0010) |
 
