@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-27. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-28. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -17,6 +17,7 @@ Last updated: 2026-11-27. Snapshot only: open items in `gaps.md`, reasons in `..
 - **Sandbox note** (ADR 0011): presets tell the agent hosts, folders, block messages and the `sandboxai allow` fix; Claude also learns which settings files are read-only.
 - **claude preset:** credential order `ANTHROPIC_API_KEY` > `CLAUDE_CODE_OAUTH_TOKEN` > token saved by `sandboxai login claude` > host login; never refreshed by sandboxai (ADR 0005). Inside, subscription credentials show as a subscription (placeholder in `CLAUDE_CODE_OAUTH_TOKEN`; status lines get session usage, F52). Banner and `doctor` show expiry; mid-run expiry → 403 with the fix. Own config via `CLAUDE_CONFIG_DIR=~/.claude` (host `~/.claude.json` hidden, MCP synced in). Settings read-only inside: change them on the host. On exit it prints the sandboxed resume command after Claude's own `claude --resume` line (F53). In herdr 0.9.5+ sandboxai reports that command, so a herdr restart resumes the pane inside the sandbox; state and notifications come from herdr's screen detection (F14; `doctor` checks herdr).
 - **opencode preset** (ADR 0016): anthropic, openai and GitHub Copilot routes; own data/state/cache; `--standalone` on every command; on macOS it needs local ports (refused with the fix when off, F54). Not yet: interactive TUI with a working key (F34), other providers (F31).
+- **Agent binaries:** an agent in the hidden home (native Claude, npm, a version manager install) starts read-only through its own link. A version manager shim on PATH (mise, asdf, volta, pyenv, rbenv, nodenv, goenv) is resolved on the host with `MANAGER which NAME` (in /, global version); never when the shim, the manager, its config/plugin folders or the tool are sandbox-writable (F59). Open: other tools under a manager stay hidden inside.
 - **Shells** (`run bash|zsh`): own rc/history, private `TMPDIR` and `XDG_RUNTIME_DIR`.
 - **git files host git trusts** (G28): existing `commondir`, `config.worktree`, `info`, alternates and submodule hooks are deny-write; a new `commondir`, submodule config changes and planted gitlinks are reported in red right after the run. Open: host git running in the repo during the run; a run that ended unseen (closed terminal) shows no warning.
 - **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused; real pushes verified on GitHub and GitLab (ADR 0018). A push runs that repo's CI: warning, docs say keep CI secrets protected (F51 won't fix).
@@ -27,7 +28,7 @@ Last updated: 2026-11-27. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **G28 fix on branch `fix/g28-git-dir`:** commit + PR.
+1. **Open branches:** escape-test tool check (`fix/escape-tool-check`, PR #25); version manager shims (`fix/mise-agent-binary`, F59): commit + PR.
 2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
 3. Longer real `run claude` session (incl. a push).
 4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion` and the CI npm lines.

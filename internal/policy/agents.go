@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -108,8 +109,10 @@ func (p Policy) AgentRefusal(argv []string) error {
 // package. Left alone: a path the sandbox could have
 // written (the preset's host checks must see it) and a binary outside home.
 func (p *Policy) openAgentBinary(home string, argv []string) []string {
-	bin := p.hostBinary(argv[0])
-	if bin == "" {
+	bin, shim := p.lookAgent(home, argv[0])
+	// An unresolved shim: never link or open the manager binary under the
+	// agent's name.
+	if bin == "" || shim == shimUnresolved {
 		return argv
 	}
 	if _, ok := HostRunnable(bin, SandboxWritable(p.Workdir, p.ReadWrite, home)); !ok {
@@ -125,6 +128,11 @@ func (p *Policy) openAgentBinary(home string, argv []string) []string {
 		return slices.ContainsFunc(hidden, func(d string) bool { return Within(path, d) })
 	}
 	if !inHome(real) {
+		if shim == shimResolved {
+			// The shim's folder may be hidden inside; its tool is not. By
+			// the path the manager names, not its target: the process keeps its name.
+			return append([]string{bin}, argv[1:]...)
+		}
 		return argv
 	}
 	if shebang, ok := readShebang(real); ok {
@@ -154,20 +162,60 @@ func (p *Policy) openAgentBinary(home string, argv []string) []string {
 
 // hostBinary is the absolute host path of argv0 for a preset's host checks:
 // the real binary when openAgentBinary swapped in a link (which does not
-// exist yet in a dry run or before MakeAgentLinks), else found on PATH; ""
-// when not found.
-func (p *Policy) hostBinary(argv0 string) string {
+// exist yet in a dry run or before MakeAgentLinks), else found on PATH (for
+// a version manager shim: the tool it starts); "" when not found.
+func (p *Policy) hostBinary(home, argv0 string) string {
+	bin, _ := p.lookAgent(home, argv0)
+	return bin
+}
+
+// lookAgent is hostBinary. shim says whether PATH held a version manager
+// shim: shimResolved, bin is the tool the manager names for it (ShimTool);
+// shimUnresolved, bin is the shim itself, warned about once. A run then
+// fails inside with "command not found", and the warning says why.
+func (p *Policy) lookAgent(home, argv0 string) (bin string, shim shimState) {
 	if real, ok := p.AgentLinks[argv0]; ok {
-		return real
+		return real, notShim
 	}
 	bin, err := exec.LookPath(argv0)
 	if err != nil {
-		return ""
+		return "", notShim
 	}
 	if abs, err := filepath.Abs(bin); err == nil {
 		bin = abs
 	}
-	return bin
+	a, ok := p.shimTools[bin]
+	if !ok {
+		var err error
+		a.tool, err = ShimTool(bin, argv0, home, SandboxWritable(p.Workdir, p.ReadWrite, home))
+		switch {
+		case err == nil:
+			a.state = shimResolved
+		case IsShim(err):
+			a.state = shimUnresolved
+			platform.Warn(os.Stderr, err.Error()+" (gaps F59)")
+		}
+		if p.shimTools == nil {
+			p.shimTools = map[string]shimAnswer{}
+		}
+		p.shimTools[bin] = a // asked once per run, also when it failed
+	}
+	return cmp.Or(a.tool, bin), a.state
+}
+
+// shimState is what lookAgent found on PATH.
+type shimState int
+
+const (
+	notShim shimState = iota
+	shimResolved
+	shimUnresolved
+)
+
+// shimAnswer is a cached ShimTool result.
+type shimAnswer struct {
+	tool  string
+	state shimState
 }
 
 // MakeAgentLinks creates the links openAgentBinary recorded. Called by `run`
