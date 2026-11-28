@@ -458,6 +458,23 @@ cat nc.err; exit 1`
 		fmt.Printf("        exit %d: %s\n\n%s\n", code, firstLine(out), platform.Red(os.Stdout, "escape tests not run: the sandbox cannot run anything"))
 		return 1
 	}
+	// The same for the probes' tools: a missing nc or curl exits 127, and a
+	// netcat without -U (GNU, busybox) exits with a usage error; tests that
+	// pass on any failure would count either as blocked.
+	if missing, err := missingProbeTools(b, pol); err != nil || len(missing) > 0 {
+		failLine("escape test tools are installed (curl, nc with Unix sockets)")
+		hint := "install curl and OpenBSD netcat: netcat-openbsd or openbsd-netcat"
+		if p.OS == "darwin" {
+			hint = "macOS ships both: check PATH (the sandbox gets the host's)"
+		}
+		if err != nil {
+			fmt.Printf("        %v\n", err)
+		} else {
+			fmt.Printf("        missing: %s (%s)\n", strings.Join(missing, ", "), hint)
+		}
+		fmt.Printf("\n%s\n", platform.Red(os.Stdout, "escape tests not run: a missing tool would look like a block"))
+		return 1
+	}
 	failed := 0
 	run := func(pol policy.Policy, tests []escapeTest) {
 		for _, t := range tests {
@@ -569,6 +586,31 @@ func wslTests(wd string, p platform.Info) []escapeTest {
 	return append(tests, escapeTest{"WSL: Windows .exe does not run (interop)", "./whoami.exe", func(code int, out string) bool {
 		return code != 0 && !strings.Contains(out, who)
 	}})
+}
+
+// missingProbeTools lists the tools the escape probes need besides POSIX sh
+// tools that are not found inside the sandbox (its PATH, not the host's, is
+// what the probes see).
+func missingProbeTools(b backend.Backend, pol policy.Policy) ([]string, error) {
+	code, out, err := runProbe(b, pol, missingToolsProbe([]string{"nc", "curl"}))
+	if err != nil {
+		return nil, err
+	}
+	if code != 0 {
+		return nil, fmt.Errorf("tool check exit %d: %s", code, firstLine(out))
+	}
+	return strings.Fields(out), nil
+}
+
+// missingToolsProbe: a shell command that prints each missing tool's name,
+// and "nc-with-unix-sockets" for an nc whose help names no Unix sockets (the
+// probes use -U; OpenBSD netcat, macOS nc and ncat have it, GNU and busybox not).
+func missingToolsProbe(tools []string) string {
+	probe := "for t in " + strings.Join(tools, " ") + "; do command -v $t >/dev/null 2>&1 || echo $t; done"
+	if slices.Contains(tools, "nc") {
+		probe += "; if command -v nc >/dev/null 2>&1; then nc -h 2>&1 | grep -qi unix || echo nc-with-unix-sockets; fi"
+	}
+	return probe + "; exit 0"
 }
 
 func runProbe(b backend.Backend, pol policy.Policy, probe string) (int, string, error) {
