@@ -1,6 +1,6 @@
 # Known gaps
 
-Last updated: 2026-11-27 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
+Last updated: 2026-11-28 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
 
 Severity: High = agent can reach secrets or escape policy today; Med = weaker than intended or missing platform; Low = UX/robustness.
 Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache-2.0, code reusable with attribution; see `../research/landscape-2026-11.md`).
@@ -87,6 +87,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | F43 | Low | Host `CLAUDE_CONFIG_DIR` is ignored: the sandbox reads `~/.claude/settings.json` while host changes go elsewhere | Use the host's `CLAUDE_CONFIG_DIR` when set, or `doctor` warns | `/code-review` 2026-11-18 |
 | F44 | Low | Only Claude is told its settings are read-only; OpenCode config changes end in a bare EPERM | Per-preset settings sentence via the agent hook | `/code-review` 2026-11-18 |
 | F56 | Low | A `--policy` file's `env` replaces the default pass-through list (`PATH`, `HOME`, …) instead of adding to it, so a file with `"env": ["NODE_ENV"]` starts the command without `PATH` (`env: node: No such file or directory`). Fails safe; docs say to list the defaults | Merge like `deny` (union with `Default().Env`) | docs review 2026-11-24 |
+| F59 | Low | Tools under a version manager (mise, asdf, volta, pyenv, …: go, node, gh) are hidden inside (shims and installs in the hidden home): "command not found" for the agent and `-- CMD` runs. Agent presets are fixed: host `MANAGER which NAME` (in /, global version; a project pin is ignored) names the binary they start (`shim.go`). Open: other tools; an npm-installed agent needs the manager's node | `allow read` the install dirs for now | user run 2026-11-28 |
 | F49 | Low | Host `ANTHROPIC_BASE_URL`/`ANTHROPIC_AUTH_TOKEN` (gateway users) are ignored by the claude preset: the run goes to api.anthropic.com; banner and `doctor` only print a note | Route to the host's base URL with its token, if asked | F47 review 2026-11-21 |
 
 ## Closed

@@ -59,6 +59,9 @@ type Policy struct {
 	// AgentLinks: link -> agent binary, recorded by the agent preset and
 	// created by MakeAgentLinks before a real run. Never from a policy file.
 	AgentLinks map[string]string `json:"-"`
+	// shimTools: PATH binary -> the tool its version manager names, so a preset
+	// asks the host manager once per run (lookAgent).
+	shimTools map[string]shimAnswer
 	// AgentFiles: missing settings files the preset needs as regular files,
 	// recorded by the preset and created by MakeAgentFiles before a real run
 	// (F55). Never from a policy file.

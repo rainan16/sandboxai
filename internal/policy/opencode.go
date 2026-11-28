@@ -233,7 +233,7 @@ func ShellQuote(s string) string {
 func openCodeAgent(p *Policy, home string, argv []string) []string {
 	providers := map[string]any{}
 	dir := OpenCodeDir(home)
-	bin := p.hostBinary(argv[0])
+	bin := p.hostBinary(home, argv[0])
 	hostBin, hostOK := "", false
 	if bin != "" {
 		hostBin, hostOK = HostRunnable(bin, SandboxWritable(p.Workdir, p.ReadWrite, home))

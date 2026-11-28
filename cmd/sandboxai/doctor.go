@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,7 +80,13 @@ func cmdDoctor(args []string) int {
 	}
 
 	fmt.Println("\nagent: Claude Code")
-	if out, err := exec.Command("claude", "--version").Output(); err == nil {
+	// Read once: the claude, opencode and linked-config checks need the
+	// saved allowances too, and say "not checked" without them.
+	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
+	claudeBin, claudeErr := hostClaude(cfg.AllowWrite, cfgErr)
+	if claudeErr != nil && !errors.Is(claudeErr, exec.ErrNotFound) {
+		doctorLine("warn", "claude", claudeErr.Error())
+	} else if out, err := exec.Command(claudeBin, "--version").Output(); claudeErr == nil && err == nil {
 		v, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
 		if platform.VersionLess(v, policy.ClaudeTestedVersion) {
 			doctorLine("warn", "claude", fmt.Sprintf("%s (tested with >= %s; the preset may not work, update Claude Code)", v, policy.ClaudeTestedVersion))
@@ -87,7 +94,7 @@ func cmdDoctor(args []string) int {
 			doctorLine("ok", "claude", v)
 		}
 		warnClaudeTUI()
-		warnClaudeModel()
+		warnClaudeModel(claudeBin)
 	} else {
 		doctorLine("warn", "claude", "not found in PATH (needed for `sandboxai run` without a command)")
 	}
@@ -100,9 +107,6 @@ func cmdDoctor(args []string) int {
 	}
 	warnClaudeSettingsSecrets()
 	doctorMCP()
-	// Read once: the opencode and linked-config checks need the saved
-	// allowances too, and say "not checked" without them.
-	cfgPath, cfg, cfgErr := policy.LoadUserConfig()
 	doctorOpenCode(cfg, cfgErr)
 	self, _ := os.Executable()
 	if notes := herdrDoctor(context.Background(), os.Getenv, self, exec.LookPath); notes != nil {
@@ -523,7 +527,7 @@ func warnClaudeTUI() {
 // tells it about newer ones. A newer model set on the host gets "Model ... isn't
 // recognized" inside and a 200k window (1M models compact early). Claude's
 // bundle (native binary or npm cli.js) holds every model ID it knows.
-func warnClaudeModel() {
+func warnClaudeModel(bin string) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return
@@ -547,11 +551,8 @@ func warnClaudeModel() {
 	if id == "" {
 		return
 	}
-	bin, err := exec.LookPath("claude")
+	bin, err = filepath.EvalSymlinks(bin)
 	if err != nil {
-		return
-	}
-	if bin, err = filepath.EvalSymlinks(bin); err != nil {
 		return
 	}
 	known, err := fileContains(bin, id, "claude-opus-")
@@ -625,4 +626,26 @@ func fileContains(path string, needles ...string) (map[string]bool, error) {
 		keep = min(overlap, len(chunk))
 		copy(buf, chunk[len(chunk)-keep:])
 	}
+}
+
+// hostClaude is the claude binary a run starts: found on PATH, for a version
+// manager shim the tool it names (gaps F59). readWrite are the saved write
+// grants (sandbox-writable, so a shim or manager there is not run); with
+// cfgErr set they are unknown, and a shim is not asked. An error other than
+// exec.ErrNotFound means it was not checked or a run cannot start it.
+func hostClaude(readWrite []string, cfgErr error) (string, error) {
+	bin, err := exec.LookPath("claude")
+	if err != nil {
+		return "", err
+	}
+	if m := policy.ShimManager(bin); m != "" && cfgErr != nil {
+		return "", fmt.Errorf("not checked: %s is a %s shim, and the saved allowances are unreadable (see config below)", bin, m)
+	}
+	home, _ := os.UserHomeDir()
+	wd, _ := os.Getwd()
+	tool, err := policy.ShimTool(bin, "claude", home, policy.SandboxWritable(wd, readWrite, home))
+	if policy.IsShim(err) {
+		return "", fmt.Errorf("%v: a run cannot start it", err)
+	}
+	return cmp.Or(tool, bin), nil
 }
