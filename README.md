@@ -1,6 +1,6 @@
 # SandboxAI
 
-[![release: v0.4.0](https://img.shields.io/static/v1?label=release&message=v0.4.0&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.4.0)
+[![release: v0.5.0](https://img.shields.io/static/v1?label=release&message=v0.5.0&color=orange)](https://github.com/rainan16/sandboxai/releases/tag/v0.5.0)
 ![platform: macOS | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Linux-lightgrey)
 ![Go 1.24](https://img.shields.io/badge/go-1.24-00ADD8)
 ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
@@ -29,11 +29,11 @@ macOS shown (Linux, WSL2 and building from source: [install guide](docs/guide/in
 brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
-# install (example: sandboxai_0.4.0)
-tar xzf sandboxai_0.4.0_darwin_arm64.tar.gz
-xattr -c sandboxai_0.4.0_darwin_arm64/sandboxai
+# install (example: sandboxai_0.5.0)
+tar xzf sandboxai_0.5.0_darwin_arm64.tar.gz
+xattr -c sandboxai_0.5.0_darwin_arm64/sandboxai
 sudo mkdir -p /usr/local/bin
-sudo mv sandboxai_0.4.0_darwin_arm64/sandboxai /usr/local/bin/
+sudo mv sandboxai_0.5.0_darwin_arm64/sandboxai /usr/local/bin/
 
 sandboxai doctor                               # check setup and host
 sandboxai doctor --test                        # run the sandbox escape tests
