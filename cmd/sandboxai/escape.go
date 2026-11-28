@@ -599,18 +599,34 @@ func missingProbeTools(b backend.Backend, pol policy.Policy) ([]string, error) {
 	if code != 0 {
 		return nil, fmt.Errorf("tool check exit %d: %s", code, firstLine(out))
 	}
-	return strings.Fields(out), nil
+	return parseMissing(out), nil
 }
 
-// missingToolsProbe: a shell command that prints each missing tool's name,
-// and "nc-with-unix-sockets" for an nc whose help names no Unix sockets (the
-// probes use -U; OpenBSD netcat, macOS nc and ncat have it, GNU and busybox not).
+// missingMark prefixes each line the tool check prints; anything else in
+// the output (srt or backend messages on stderr) is not a tool name.
+const missingMark = "SANDBOXAI-MISSING:"
+
+// missingToolsProbe: a shell command that prints a missingMark line per
+// missing tool, and one for "nc-with-unix-sockets" when nc's help lists no
+// -U option for Unix sockets (the probes use -U; OpenBSD netcat, macOS nc and
+// ncat have it, GNU and busybox not).
 func missingToolsProbe(tools []string) string {
-	probe := "for t in " + strings.Join(tools, " ") + "; do command -v $t >/dev/null 2>&1 || echo $t; done"
+	probe := "for t in " + strings.Join(tools, " ") + "; do command -v $t >/dev/null 2>&1 || echo " + missingMark + "$t; done"
 	if slices.Contains(tools, "nc") {
-		probe += "; if command -v nc >/dev/null 2>&1; then nc -h 2>&1 | grep -qi unix || echo nc-with-unix-sockets; fi"
+		probe += "; if command -v nc >/dev/null 2>&1; then nc -h 2>&1 | grep -qiE -- '(^|[[:space:]])-U[[:space:],].*unix' || echo " + missingMark + "nc-with-unix-sockets; fi"
 	}
 	return probe + "; exit 0"
+}
+
+// parseMissing returns the tool names from the missingMark lines of out.
+func parseMissing(out string) []string {
+	var missing []string
+	for _, line := range strings.Split(out, "\n") {
+		if name, ok := strings.CutPrefix(strings.TrimSpace(line), missingMark); ok && name != "" {
+			missing = append(missing, name)
+		}
+	}
+	return missing
 }
 
 func runProbe(b backend.Backend, pol policy.Policy, probe string) (int, string, error) {

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -23,14 +22,18 @@ func TestMissingToolsProbe(t *testing.T) {
 	if err != nil {
 		t.Skip("no grep")
 	}
+	noUnix := []string{"curl", "no-such-tool-x", "nc-with-unix-sockets"}
 	for _, c := range []struct {
 		name string
 		help string // nc -h output; "" = no nc
 		want []string
 	}{
 		{"no nc", "", []string{"nc", "curl", "no-such-tool-x"}},
-		{"OpenBSD nc", "-U\t\tUse UNIX domain socket", []string{"curl", "no-such-tool-x"}},
-		{"GNU nc", "-z\tzero-I/O mode", []string{"curl", "no-such-tool-x", "nc-with-unix-sockets"}},
+		{"OpenBSD nc", "\t-U\t\tUse UNIX domain socket", []string{"curl", "no-such-tool-x"}},
+		{"ncat", "  -U, --unixsock            Use Unix domain sockets only", []string{"curl", "no-such-tool-x"}},
+		{"GNU nc", "-z\tzero-I/O mode", noUnix},
+		{"unix only in prose", "netcat for UNIX systems; -u UDP mode", noUnix},
+		{"-U for something else", "  -U, --udp   Use UDP", noUnix},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			bin := t.TempDir()
@@ -49,9 +52,21 @@ func TestMissingToolsProbe(t *testing.T) {
 			if err != nil {
 				t.Fatalf("probe failed: %v: %s", err, out)
 			}
-			if got := strings.Fields(string(out)); !slices.Equal(got, c.want) {
+			if got := parseMissing(string(out)); !slices.Equal(got, c.want) {
 				t.Errorf("missing = %q, want %q", got, c.want)
 			}
 		})
+	}
+}
+
+// Other output in the probe's combined stdout/stderr (srt or backend
+// messages) must not count as missing tools.
+func TestParseMissingIgnoresNoise(t *testing.T) {
+	out := "sandboxai: srt stopped without its cleanup\n" + missingMark + "curl\nwarning: something\n"
+	if got, want := parseMissing(out), []string{"curl"}; !slices.Equal(got, want) {
+		t.Errorf("missing = %q, want %q", got, want)
+	}
+	if got := parseMissing("srt: some warning on stderr\n"); len(got) != 0 {
+		t.Errorf("missing = %q, want none", got)
 	}
 }
