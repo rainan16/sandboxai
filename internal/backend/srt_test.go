@@ -2,6 +2,7 @@ package backend
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -148,5 +149,17 @@ func TestMaskPassword(t *testing.T) {
 	}
 	if _, err := maskPassword("http://[bad"); err == nil {
 		t.Error("bad URL accepted")
+	}
+}
+
+// srt finds its tools with `which`: without it the run would fail with
+// "bubblewrap (bwrap) not installed" although it is (P10).
+func TestWhichRequirement(t *testing.T) {
+	if r := whichRequirement(func(string) (string, error) { return "/usr/bin/which", nil }); !r.OK || r.Have != "/usr/bin/which" {
+		t.Errorf("present: %+v", r)
+	}
+	r := whichRequirement(func(string) (string, error) { return "", errors.New("not found") })
+	if r.OK || !strings.Contains(r.Problem, "srt looks up rg, bubblewrap and socat") {
+		t.Errorf("missing: %+v", r)
 	}
 }

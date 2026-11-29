@@ -128,7 +128,7 @@ func linuxRequirements(p platform.Info, haveSrt bool) []Requirement {
 
 	bwrap := Requirement{Name: "bubblewrap", Want: ">= 0.5"}
 	if v, err := toolVersion("bwrap"); err != nil {
-		bwrap.Problem = "bubblewrap not found (apt install bubblewrap)"
+		bwrap.Problem = "bubblewrap not found (apt, pacman -S or dnf install bubblewrap)"
 	} else if bwrap.Have = v; platform.VersionLess(v, "0.5") {
 		bwrap.Problem = "bubblewrap " + v + " found, need >= 0.5"
 	} else {
@@ -153,11 +153,25 @@ func linuxRequirements(p platform.Info, haveSrt bool) []Requirement {
 
 	socat := Requirement{Name: "socat"}
 	if v, err := toolVersion("socat", "-V"); err != nil {
-		socat.Problem = "socat not found (apt install socat)"
+		socat.Problem = "socat not found (apt, pacman -S or dnf install socat)"
 	} else {
 		socat.Have, socat.OK = v, true
 	}
-	return []Requirement{kernel, arch, bwrap, userns, socat}
+	return []Requirement{kernel, arch, bwrap, userns, socat, whichRequirement(exec.LookPath)}
+}
+
+// whichRequirement: srt finds rg, bwrap and socat by running `which`
+// (utils/which.js), not by searching PATH itself. Without it (minimal Arch
+// and Fedora images ship none) srt reports all three missing while they
+// are installed (P10, found in the distro containers).
+func whichRequirement(lookPath func(string) (string, error)) Requirement {
+	r := Requirement{Name: "which"}
+	if path, err := lookPath("which"); err != nil {
+		r.Problem = "`which` not found: srt looks up rg, bubblewrap and socat with it and reports them missing (install it: pacman -S which, dnf install which)"
+	} else {
+		r.Have, r.OK = path, true
+	}
+	return r
 }
 
 // userNamespaces tries what srt does: bubblewrap in new user, mount, PID

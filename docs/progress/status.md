@@ -8,10 +8,10 @@ Last updated: 2026-11-29. Snapshot only: open items in `gaps.md`, reasons in `..
 3. Later: native Windows (srt Windows backend, alpha, P1).
 
 ## Where things stand
-- **Engine:** srt 0.0.83 pinned (Node + ripgrep; Linux also bubblewrap >= 0.5 + socat). Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → `doctor` warns); 2.1.323 runs too, but refuses repo-root settings hidden by a subfolder start (F50: warning); 2.1.331 refuses a missing settings file that is `/dev/null` inside on Linux (F55: the preset creates it with `{}`, also `.mcp.json`). Code is srt-only (other backends in `misc/removed-non-srt/`).
+- **Engine:** srt 0.0.83 pinned (Node + ripgrep; Linux also bubblewrap >= 0.5, socat and `which`, which srt finds its tools with). Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → `doctor` warns); 2.1.323 runs too, but refuses repo-root settings hidden by a subfolder start (F50: warning); 2.1.331 refuses a missing settings file that is `/dev/null` inside on Linux (F55: the preset creates it with `{}`, also `.mcp.json`). Code is srt-only (other backends in `misc/removed-non-srt/`).
 - **Escape tests:** macOS 54/54, Linux 50/50 (`doctor --test`). CI: `make check` and Linux escape tests on every PR and push to main (ubuntu-24.04/26.04; Arch and Fedora containers, `escape-distro`); macOS escape tests manual (`gh workflow run ci`); herdr by hand (`herdr.sh`).
 - **Isolation:** home hidden except workdir + grants (also the account home under another `HOME`); credential deny list; scrubbed env; keys injected by our proxy on routes (`NAME.sandboxai.internal` → srt proxy → our `parentProxy`, per-run token). One validation for flags, saved config and policy files (`Policy.Validate`: no `/`, home or parents, symlinks resolved, no wildcards, no secret-looking env names).
-- **Linux/WSL2:** preflight (kernel, arch, bwrap + namespace probe, socat, srt, Node, ripgrep; missing seccomp helper blocks the run); seccomp helper pinned. Ubuntu 24.04+: `doctor` names srt's userns sysctl (25.04+: also Ubuntu's bwrap profile off; ADR 0015). WSL2 hides `/mnt`, `/run/WSL` and drive mounts. Differences from macOS: local ports refused, all Unix sockets blocked, home writes discarded (P6, P7).
+- **Linux/WSL2:** preflight (kernel, arch, bwrap + namespace probe, socat, `which`, srt, Node, ripgrep; missing seccomp helper blocks the run); seccomp helper pinned. Ubuntu 24.04+: `doctor` names srt's userns sysctl (25.04+: also Ubuntu's bwrap profile off; ADR 0015). WSL2 hides `/mnt`, `/run/WSL` and drive mounts. Differences from macOS: local ports refused, all Unix sockets blocked, home writes discarded (P6, P7).
 - **Network:** allow list (ports 443/80 unless an entry names one); private ranges refused, also behind NAT64; denials answer 403 `blocked by sandbox policy`. Strict mode (off by default, ADR 0012) refuses provider-side web tools. Local ports opt-in, macOS only (ADR 0013).
 - **Saved allowances:** `~/.config/sandboxai/config.json` via `sandboxai allow`, add-only, hidden from the agent. Repo config never auto-loaded.
 - **Sandbox note** (ADR 0011): presets tell the agent hosts, folders, block messages and the `sandboxai allow` fix; Claude also learns which settings files are read-only.
@@ -28,7 +28,7 @@ Last updated: 2026-11-29. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **Version manager shims (F59):** PR #26, merge.
+1. **herdr on Linux (F14):** PR #27 (no report) and its follow-up (hold under `sandboxai`), merge; `herdr.sh` on macOS before the next release.
 2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
 3. Longer real `run claude` session (incl. a push).
 4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.

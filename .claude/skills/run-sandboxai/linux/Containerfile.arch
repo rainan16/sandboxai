@@ -3,7 +3,7 @@
 # Image pinned; Arch is rolling, so packages are whatever the mirrors have.
 FROM docker.io/library/archlinux:base-20261108.0.623074
 RUN pacman -Syu --noconfirm --needed go nodejs npm bubblewrap socat ripgrep \
-	openbsd-netcat curl make git ca-certificates util-linux \
+	openbsd-netcat curl make git ca-certificates util-linux which \
 	&& pacman -Scc --noconfirm
 # Keep in step with backend.SrtVersion.
 ARG SRT_VERSION=0.0.83
@@ -14,6 +14,7 @@ RUN useradd -m -u 1000 node && mkdir -p /home/node/.ssh && echo secret > /home/n
 	&& chown -R node:node /home/node
 USER node
 WORKDIR /home/node
+# which: srt finds rg, bwrap and socat with it (sandboxai doctor checks it).
 # A git identity next to a fake credential: only the identity may reach the sandbox.
 RUN git config --global user.name "Sandbox Test" && git config --global user.email test@example.com \
 	&& git config --global credential.helper "store --file /home/node/.fake-credentials"

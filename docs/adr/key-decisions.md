@@ -19,7 +19,7 @@ One-line summary of the decisions in force; the ADRs in this folder hold the rea
   - domains: `*.example.com` at most; ports 443 and 80 unless the entry names one (`example.com:8443`, that port only; G5);
   - env and `set_env`: no secret-looking names (hard block, no override);
   - route names (policy file): valid host labels, unique; route names and domains lower-cased where they enter.
-- Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap + socat. One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).
+- Engine (0010): Anthropic srt on macOS and Linux/WSL2, version pinned, agents not; Linux also needs bubblewrap, socat and `which` (srt finds its tools with it; minimal Arch/Fedora lack it). One engine per platform, microVM deferred (P3). WSL2 hides `/mnt`, `/run/WSL` and all drive mounts (`policy.WSLHidden`).
 - Sandbox note (0011): network errors and `EPERM` can't explain themselves, so presets hand the agent `policy.SandboxNote` (hosts, folders, block messages, local ports/strict state, `sandboxai allow` fix, `sandboxai help` if readable inside) via `Agent.Instruct`; Linux variant (`Grants.Linux`).
   - Claude: `--append-system-prompt`, plus, interactive only, which settings files are read-only inside (lasting changes on the host).
   - OpenCode: `instructions` file. Shells and `-- CMD`: none.
