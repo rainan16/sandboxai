@@ -39,7 +39,10 @@ const (
 	herdrSource     = "sandboxai" // the integration's ID; never "herdr:..."
 	// Where herdr sees claude running in the pane (macOS), it keeps (saves)
 	// a resume command only under the agent it detects; under "sandboxai" it
-	// was dropped (2026-11-24, herdr 0.9.5). No --agent-session-id: with label
+	// was dropped (2026-11-24, herdr 0.9.5), also with a hold under
+	// "sandboxai" as on Linux, with or without a session report under
+	// "claude" (2026-11-29). So macOS shows "claude" until herdr lets a
+	// reporter keep its own label (F14). No --agent-session-id: with label
 	// "claude", a session ID is all herdr would need for its own `claude
 	// --resume ID` outside the sandbox; the ID is only in our command.
 	herdrAgent = "claude"
