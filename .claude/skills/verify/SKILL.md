@@ -71,11 +71,13 @@ REL=26.04 .claude/skills/run-sandboxai/linux/ubuntu.sh --escape
 ```
 
 On a Mac, run the Linux lines whenever the boundary was touched; don't defer
-them to CI. Shared policy code runs on Linux too. If podman isn't running,
+them to CI. Shared policy code runs on Linux too. Arch is optional on a Mac,
+only when asked: `linux/arch.sh --escape` (x86_64 under QEMU, ~20 min first
+run); CI's `escape-distro (arch)` covers it. If podman isn't running,
 `podman machine start` first. A fresh Ubuntu VM needs `ubuntu.sh userns-off`
 once (see the run-sandboxai skill). When the Linux runs are done (passed or
 not), stop the VMs: `.claude/skills/run-sandboxai/linux/ubuntu.sh stop`
-(~4 GB RAM each); the next run starts them again.
+(and `arch.sh stop` if it ran; ~4 GB RAM each); the next run starts them again.
 
 `--claude` (one real `claude -p`, uses the login) only when the claude preset,
 the proxy routes or the session env changed. See the `run-sandboxai` skill

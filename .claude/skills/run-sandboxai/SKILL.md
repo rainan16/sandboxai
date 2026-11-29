@@ -63,7 +63,7 @@ podman machine start                                   # if not running (Rancher
 .claude/skills/run-sandboxai/linux/linux.sh --escape   # + doctor --test (37 escape tests on Linux)
 .claude/skills/run-sandboxai/linux/linux.sh exec ./bin/sandboxai run -- env   # one command, repo built, cwd ~/sandboxai
 .claude/skills/run-sandboxai/linux/linux.sh shell      # interactive bash in the container
-DISTRO=arch .claude/skills/run-sandboxai/linux/linux.sh --escape    # Arch (Omarchy's base), Containerfile.arch
+DISTRO=arch .claude/skills/run-sandboxai/linux/linux.sh --escape    # Arch (Omarchy's base), Containerfile.arch (amd64 hosts; Apple silicon: arch.sh below)
 DISTRO=fedora .claude/skills/run-sandboxai/linux/linux.sh --escape  # Fedora 45, Containerfile.fedora (CI: escape-distro)
 ```
 
@@ -120,6 +120,24 @@ REL=26.04 .claude/skills/run-sandboxai/linux/ubuntu.sh --escape
   `userns-off` has run, the VM keeps the fix.
 - Provisioning is keyed to `backend.SrtVersion`: a bump installs the new srt
   on the next call.
+
+## Real Arch from the Mac (Lima VM)
+
+`linux/arch.sh` is the same for Arch (Omarchy's base) on a real kernel, VM
+`sbx-arch`, same packages as `Containerfile.arch`. The `DISTRO=arch` container
+can't run on Apple silicon (official image amd64 only; amd64 emulation breaks
+pacman's seccomp sandbox), and Lima's aarch64 Arch image is a 2022 third-party
+build, so the VM is x86_64 under QEMU: slow (first start + provisioning
+~15 min; a smoke + escape run ~4 min), but a real kernel, so bwrap/seccomp
+results hold. Optional on a Mac, only when asked: CI's `escape-distro (arch)`
+covers Arch on every push.
+
+```bash
+brew install qemu lima-additional-guestagents           # once, Apple silicon
+.claude/skills/run-sandboxai/linux/arch.sh --escape     # smoke.sh + doctor --test
+.claude/skills/run-sandboxai/linux/arch.sh stop         # when done (~4 GB RAM)
+.claude/skills/run-sandboxai/linux/arch.sh delete       # remove the VM
+```
 
 ## Ad-hoc runs
 
