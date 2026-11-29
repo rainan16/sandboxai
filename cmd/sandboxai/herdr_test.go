@@ -25,8 +25,8 @@ func TestHerdrFromEnv(t *testing.T) {
 		{"not in herdr", map[string]string{}, herdrPane{}, false},
 		{"no pane", map[string]string{"HERDR_ENV": "1"}, herdrPane{}, false},
 		{"HERDR_ENV not 1", map[string]string{"HERDR_ENV": "0", "HERDR_PANE_ID": "w1:p1"}, herdrPane{}, false},
-		{"bin from env", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/opt/herdr"}, herdrPane{"/opt/herdr", "w1:p1"}, true},
-		{"bin on PATH", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1"}, herdrPane{"herdr", "w1:p1"}, true},
+		{"bin from env", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/opt/herdr"}, herdrPane{bin: "/opt/herdr", id: "w1:p1"}, true},
+		{"bin on PATH", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1"}, herdrPane{bin: "herdr", id: "w1:p1"}, true},
 	} {
 		got, ok := herdrFromEnv(env(c.env))
 		if got != c.want || ok != c.ok {
@@ -110,7 +110,7 @@ func onPath(string) (string, error)  { return self, nil }
 func offPath(string) (string, error) { return "", errors.New("not found") }
 
 func check(h herdrPane, flags []string, look func(string) (string, error)) (bool, []string) {
-	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look, false)
+	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look)
 }
 
 func fastRetry(t *testing.T, wait time.Duration) {
@@ -120,24 +120,41 @@ func fastRetry(t *testing.T, wait time.Duration) {
 }
 
 // F14: the report names sandboxai's own source and a resume command that
-// runs sandboxai with this run's flags, never plain claude. It reports the
-// session only (report-agent would hold the pane, and herdr would show no
-// working/idle state), retrying until herdr sees Claude.
+// runs sandboxai with this run's flags, never plain claude.
+//   - macOS: the session only (report-agent would hold the pane, and herdr
+//     would show no working/idle state), retried until herdr sees Claude.
+//   - Linux (hold): herdr never sees Claude, so one report-agent holds the
+//     pane under sandboxai's own label with the command; released under
+//     the same label.
 func TestHerdrReport(t *testing.T) {
 	fastRetry(t, time.Minute)
-	h, log := fakeHerdr(t, "0.9.5", 2, false)
-	argv := resumeArgv([]string{"--strict"}, "--resume", herdrTestID)
-	if err := herdrReport(context.Background(), h, argv); err != nil {
-		t.Fatal(err)
-	}
-	one := "pane report-agent-session w1:p2 --source sandboxai --agent claude" +
-		" -- sandboxai run --strict claude --resume " + herdrTestID + "\n"
-	if got := calls(t, log); got != strings.Repeat(one, 3) {
-		t.Errorf("calls:\n%s\nwant 3 times:\n%s", got, one)
-	}
-	herdrRelease(h)
-	if got := calls(t, log); !strings.HasSuffix(got, "pane release-agent w1:p2 --source sandboxai --agent claude\n") {
-		t.Errorf("no release: %q", got)
+	cmd := " -- sandboxai run --strict claude --resume " + herdrTestID + "\n"
+	for _, c := range []struct {
+		name          string
+		hold          bool
+		refuse        int
+		want, release string
+	}{
+		{"session", false, 2, strings.Repeat("pane report-agent-session w1:p2 --source sandboxai --agent claude"+cmd, 3),
+			"pane release-agent w1:p2 --source sandboxai --agent claude\n"},
+		{"hold", true, 0, "pane report-agent w1:p2 --source sandboxai --agent sandboxai --state unknown" + cmd,
+			"pane release-agent w1:p2 --source sandboxai --agent sandboxai\n"},
+		{"hold retried", true, 1, strings.Repeat("pane report-agent w1:p2 --source sandboxai --agent sandboxai --state unknown"+cmd, 2),
+			"pane release-agent w1:p2 --source sandboxai --agent sandboxai\n"},
+	} {
+		h, log := fakeHerdr(t, "0.9.5", c.refuse, false)
+		h.hold = c.hold
+		argv := resumeArgv([]string{"--strict"}, "--resume", herdrTestID)
+		if err := herdrReport(context.Background(), h, argv); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := calls(t, log); got != c.want {
+			t.Errorf("%s: calls:\n%s\nwant:\n%s", c.name, got, c.want)
+		}
+		herdrRelease(h)
+		if got := calls(t, log); got != c.want+c.release {
+			t.Errorf("%s: release: %q, want %q", c.name, strings.TrimPrefix(got, c.want), c.release)
+		}
 	}
 }
 
@@ -153,9 +170,14 @@ func TestHerdrReportFails(t *testing.T) {
 		t.Errorf("other error not retried: %d calls", n)
 	}
 	h, _ = fakeHerdr(t, "0.9.5", 1<<20, false)
-	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "resume_not_accepted") {
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "report-agent-session: resume_not_accepted") {
 		t.Errorf("never accepted: %v", err)
 	}
+	h.hold = true
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "pane report-agent: resume_not_accepted") {
+		t.Errorf("hold never accepted: %v", err)
+	}
+	h.hold = false
 	fastRetry(t, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -213,20 +235,6 @@ func TestHerdrCheckRefused(t *testing.T) {
 	h, _ := fakeHerdr(t, "0.9.5", 0, false)
 	if ok, warn := check(h, []string{"--strict"}, onPath); !ok || warn != nil {
 		t.Errorf("usable: ok %v, warn %q", ok, warn)
-	}
-}
-
-// F14, Linux: herdr cannot see the agent in srt's own session, so nothing is
-// reported (herdr drops a hold at once and refuses the session report), the
-// one warning says why, and herdr is never called.
-func TestHerdrCheckHidden(t *testing.T) {
-	h, log := fakeHerdr(t, "0.9.5", 0, false)
-	ok, warn := herdrCheck(context.Background(), h, resumeArgv(nil, "--resume", herdrTestID), self, onPath, true)
-	if ok || len(warn) != 1 || warn[0] != herdrHidden {
-		t.Errorf("ok %v, warn %q", ok, warn)
-	}
-	if got := calls(t, log); got != "" {
-		t.Errorf("herdr called: %q", got)
 	}
 }
 
@@ -316,8 +324,8 @@ func TestHerdrDoctor(t *testing.T) {
 	if got := herdrDoctor(ctx, none, "", look, false); len(got) != 1 {
 		t.Errorf("self unknown: %v", got)
 	}
-	// Linux: herdr cannot see the sandboxed agent; said without asking herdr.
-	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 1 || got[0].status != "info" || !strings.Contains(got[0].detail, "session of its own") {
-		t.Errorf("hidden: %v", got)
+	// Linux: resumed, but herdr shows no state (it cannot see the agent).
+	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "session of its own") {
+		t.Errorf("hold: %v", got)
 	}
 }

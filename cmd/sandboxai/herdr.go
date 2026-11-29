@@ -25,11 +25,11 @@ import (
 //
 // herdr finds an agent only in the pane's foreground process group. On
 // macOS sandboxed Claude is in it. On Linux and WSL2 srt runs it in a session
-// of its own (backend.NewSession), so herdr never sees Claude there (measured
-// 2026-11-29, herdr 0.9.5): no working/idle state, and no resume either. The
-// session report needs a reporter that holds the pane; herdr accepts a hold
-// (report-agent) but clears it at once, as the agent it names is not in the
-// pane. So sandboxai reports nothing there and says why (herdrCheck).
+// of its own (backend.NewSession), so herdr never sees Claude there: no
+// working/idle state, and herdr takes a resume command only from a reporter
+// that holds the pane (herdr 0.9.5 source and an isolated herdr server,
+// 2026-11-29). So there sandboxai holds the pane under its own label
+// (herdrHoldAgent, herdrReport).
 
 const (
 	herdrMinVersion = "0.9.5"
@@ -39,15 +39,33 @@ const (
 	// was dropped (2026-11-24, herdr 0.9.5). No --agent-session-id: with label
 	// "claude", a session ID is all herdr would need for its own `claude
 	// --resume ID` outside the sandbox; the ID is only in our command.
-	herdrAgent    = "claude"
-	herdrMaxArgs  = 64 // herdr's limits on a resume command
-	herdrMaxBytes = 8 << 10
+	herdrAgent = "claude"
+	// herdrHoldAgent labels the pane sandboxai holds (Linux, WSL2). Not
+	// "claude": herdr ignores a hold for an agent it saw exit in the pane
+	// (recent_agent_process_exit; any earlier unsandboxed claude there) and
+	// never clears that while it cannot see the sandboxed one. A label herdr
+	// does not know is also cleared by herdr itself once the pane is back at
+	// its shell (a crashed run), and never names the session as Claude's.
+	herdrHoldAgent = "sandboxai"
+	herdrMaxArgs   = 64 // herdr's limits on a resume command
+	herdrMaxBytes  = 8 << 10
 )
 
 // herdrPane is the herdr pane this run is in.
 type herdrPane struct {
 	bin string // herdr binary that owns the pane
 	id  string // pane ID
+	// hold: herdr cannot see the sandboxed agent (backend.NewSession), so
+	// sandboxai holds the pane (see herdrReport).
+	hold bool
+}
+
+// agent is the label sandboxai reports and releases the pane under.
+func (h herdrPane) agent() string {
+	if h.hold {
+		return herdrHoldAgent
+	}
+	return herdrAgent
 }
 
 // herdrFromEnv finds the pane from the host env herdr sets (HERDR_ENV=1).
@@ -141,12 +159,8 @@ func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string
 // command (argv, from resumeArgv). It returns whether to report it (see
 // herdrReport) and a warning when herdr cannot resume this pane, or would
 // resume it with another sandboxai than this one (self; "" when unknown, not
-// compared). hidden (backend.NewSession): herdr cannot see the sandboxed
-// agent, so it cannot resume it. It never stops the run.
-func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error), hidden bool) (bool, []string) {
-	if hidden {
-		return false, []string{herdrHidden}
-	}
+// compared). It never stops the run.
+func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
 	_, onPath, problem := herdrUsable(ctx, h, lookPath)
 	if problem != nil {
 		return false, append([]string{herdrCant}, problem...)
@@ -161,28 +175,42 @@ func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lo
 	return true, nil
 }
 
-const (
-	herdrCant   = "herdr cannot resume this sandboxed pane after a restart (F14)"
-	herdrHidden = "herdr does not resume sandboxed panes after a restart on Linux and WSL2 and shows no state for them: srt runs the agent in a session of its own, which herdr does not see (F14)"
-)
+const herdrCant = "herdr cannot resume this sandboxed pane after a restart (F14)"
 
-// How often and how long herdrReport retries until herdr sees Claude.
+// How often and how long herdrReport retries (until herdr sees Claude).
 var (
 	herdrRetry = 500 * time.Millisecond
 	herdrWait  = time.Minute
 )
 
+// herdrReportArgs is the herdr command that reports argv as the pane's
+// resume command (see herdrReport). No --seq: one reporter per pane, and the
+// release comes only after the report stopped.
+func herdrReportArgs(h herdrPane, argv []string) []string {
+	args := []string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", h.agent()}
+	if h.hold {
+		// One request: herdr takes the hold, then the resume command from
+		// its holder.
+		args = []string{"pane", "report-agent", h.id, "--source", herdrSource, "--agent", h.agent(), "--state", "unknown"}
+	}
+	return append(append(args, "--"), argv...)
+}
+
 // herdrReport tells herdr to resume this Claude session inside the sandbox
-// with argv. It reports only the session (report-agent-session): with
-// report-agent sandboxai would hold the pane's state, and herdr would show
-// that instead of the working/idle/blocked it reads from Claude's screen.
-// Without holding the pane, herdr takes the resume command only once it
-// sees Claude running there (it answers resume_not_accepted before), so
-// this retries until then (herdrReportAsync), on any error (a busy herdr
-// times out), for herdrWait at most. It stops with ctx. No --seq: one
-// reporter per pane, and the release comes only after the report stopped.
+// with argv:
+//   - macOS (no hold): only the session (report-agent-session). With
+//     report-agent sandboxai would hold the pane's state, and herdr would
+//     show that instead of the working/idle/blocked it reads from Claude's
+//     screen. Without holding the pane, herdr takes the resume command only
+//     once it sees Claude running there (resume_not_accepted before).
+//   - Linux, WSL2 (h.hold): herdr never sees Claude, so sandboxai holds the
+//     pane with state unknown and the command (report-agent). It costs
+//     nothing: herdr has no state for the pane anyway.
+//
+// It retries on any error (a busy herdr times out) for herdrWait at most,
+// beside the agent (herdrReportAsync), and stops with ctx.
 func herdrReport(ctx context.Context, h herdrPane, argv []string) error {
-	args := append([]string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", herdrAgent, "--"}, argv...)
+	args := herdrReportArgs(h, argv)
 	deadline := time.Now().Add(herdrWait)
 	for {
 		_, err := h.call(ctx, args...)
@@ -193,7 +221,7 @@ func herdrReport(ctx context.Context, h herdrPane, argv []string) error {
 			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
-			return errors.New("herdr pane report-agent-session: " + err.Error())
+			return fmt.Errorf("herdr pane %s: %v", args[1], err)
 		}
 		select {
 		case <-ctx.Done():
@@ -217,8 +245,8 @@ type doctorNote struct{ status, detail string }
 
 // herdrDoctor is doctor's herdr section (F14): whether a herdr restart can
 // resume sandboxed Claude panes. Nil when herdr is neither installed nor
-// running this. hidden: backend.NewSession (see herdrCheck).
-func herdrDoctor(ctx context.Context, getenv func(string) string, self string, lookPath func(string) (string, error), hidden bool) []doctorNote {
+// running this. hold: backend.NewSession (see herdrReport).
+func herdrDoctor(ctx context.Context, getenv func(string) string, self string, lookPath func(string) (string, error), hold bool) []doctorNote {
 	h, in := herdrFromEnv(getenv)
 	if !in {
 		bin, err := lookPath("herdr")
@@ -227,14 +255,14 @@ func herdrDoctor(ctx context.Context, getenv func(string) string, self string, l
 		}
 		h = herdrPane{bin: bin}
 	}
-	if hidden {
-		return []doctorNote{{"info", strings.TrimSuffix(herdrHidden, " (F14)") + "; needs a herdr change (F14)"}}
-	}
 	v, onPath, problem := herdrUsable(ctx, h, lookPath)
 	if problem != nil {
 		return []doctorNote{{"warn", "sandboxed Claude panes are not resumed after a herdr restart: " + strings.Join(problem, "; ")}}
 	}
 	notes := []doctorNote{{"ok", v + " (resumes sandboxed Claude panes inside after a restart)"}}
+	if hold {
+		notes = append(notes, doctorNote{"info", "no working/idle state for sandboxed Claude panes: srt runs Claude in a session of its own, which herdr does not see; the pane shows as sandboxai (F14)"})
+	}
 	if self != "" && !samePath(onPath, self) {
 		notes = append(notes, doctorNote{"warn", "herdr resumes with " + onPath + ", not with this " + self + ": an older sandboxai may not know newer flags; fix: install this build on PATH"})
 	}
@@ -248,11 +276,11 @@ func samePath(a, b string) bool {
 	return errA == nil && errB == nil && ra == rb
 }
 
-// herdrRelease drops the resume command, so herdr does not bring back a
-// session the user closed (exit 0) or one that never started. Safe when
-// nothing was reported.
+// herdrRelease drops the resume command (and the hold), so herdr does not
+// bring back a session the user closed (exit 0) or one that never started.
+// Safe when nothing was reported.
 func herdrRelease(h herdrPane) {
-	if _, err := h.call(context.Background(), "pane", "release-agent", h.id, "--source", herdrSource, "--agent", herdrAgent); err != nil {
+	if _, err := h.call(context.Background(), "pane", "release-agent", h.id, "--source", herdrSource, "--agent", h.agent()); err != nil {
 		platform.Warn(os.Stderr, "herdr pane release-agent: "+err.Error(),
 			"after a herdr restart this pane may resume the session you just closed")
 	}
