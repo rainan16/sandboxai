@@ -92,6 +92,10 @@ else
 	fail "herdr saved the sandboxed resume command" "saved: $(saved)"
 fi
 id=$(saved | grep -o '[0-9a-f-]\{36\}$')
+# Linux: herdr cannot see Claude; Claude's SessionStart hook writes idle,
+# sandboxai passes it on (herdrRelay). macOS: herdr reads it from the screen.
+is_status() { [ "$(pane agent_status)" = "$1" ]; }
+if wait_for 20 is_status idle; then pass "pane shows Claude's state (idle)"; else fail "pane shows Claude's state (idle)" "status: $(pane agent_status)"; fi
 
 # 3. herdr restart: the pane comes back as sandboxai --resume ID, not claude --resume.
 stop

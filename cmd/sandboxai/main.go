@@ -471,6 +471,26 @@ func cmdRun(args []string) int {
 		if warn != nil {
 			platform.Warn(os.Stderr, warn...)
 		}
+		if ok && herdr.hold {
+			// Claude's state for herdr (herdrRelay): a folder of this run,
+			// writable inside, under /tmp like srt's own run folder.
+			if dir, err := os.MkdirTemp("/tmp", "sandboxai-herdr-"); err == nil {
+				defer os.RemoveAll(dir)
+				if real, err := filepath.EvalSymlinks(dir); err == nil {
+					dir = real
+				}
+				state := filepath.Join(dir, "state")
+				if a, added := herdrWithHooks(sess.Argv, state); added {
+					sess.Argv = a
+					sess.Policy.ReadWrite = append(sess.Policy.ReadWrite, dir)
+					herdr.state = state
+				}
+			}
+			if herdr.state == "" {
+				platform.Warn(os.Stderr, "herdr shows no working/idle/blocked state for this pane (F14)",
+					"sandboxai passes it with Claude hooks it adds through --settings, which this run sets itself (or no run folder in /tmp)")
+			}
+		}
 		if ok {
 			stopHerdr = herdrReportAsync(ctx, herdr, resume)
 		}

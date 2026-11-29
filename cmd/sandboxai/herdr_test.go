@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -324,8 +326,134 @@ func TestHerdrDoctor(t *testing.T) {
 	if got := herdrDoctor(ctx, none, "", look, false); len(got) != 1 {
 		t.Errorf("self unknown: %v", got)
 	}
-	// Linux: resumed, but herdr shows no state (it cannot see the agent).
-	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "session of its own") {
+	// Linux: resumed; herdr cannot see the agent, sandboxai passes its state.
+	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "working/idle/blocked state from Claude hooks") {
 		t.Errorf("hold: %v", got)
+	}
+}
+
+// The state hooks (Linux): valid Claude settings JSON, every hook writes
+// one of herdr's states to the file, single-quoted; added right after the
+// program, never over the user's own --settings or with a quote in the path.
+func TestHerdrWithHooks(t *testing.T) {
+	const path = "/tmp/sandboxai-herdr-1/state"
+	argv := []string{"/x/claude", "--session-id", herdrTestID, "--", "--settings"}
+	got, ok := herdrWithHooks(argv, path)
+	if !ok || len(got) != len(argv)+2 || got[0] != "/x/claude" || got[1] != "--settings" || !slices.Equal(got[3:], argv[1:]) {
+		t.Fatalf("added: %q %v", got, ok)
+	}
+	var s struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []struct {
+				Type, Command string
+				Timeout       int
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(got[2]), &s); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for event, groups := range s.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				n++
+				state, ok := strings.CutPrefix(h.Command, "printf ")
+				state, rest, _ := strings.Cut(state, " ")
+				if !ok || h.Type != "command" || h.Timeout == 0 || !slices.Contains(herdrStates, state) || rest != "> '"+path+"'" {
+					t.Errorf("%s %q: %+v", event, g.Matcher, h)
+				}
+			}
+		}
+	}
+	if n != len(herdrHooks) || len(s.Hooks["Stop"]) != 1 || len(s.Hooks["PreToolUse"]) != 2 {
+		t.Errorf("hooks: %d, want %d: %s", n, len(herdrHooks), got[2])
+	}
+	for _, a := range [][]string{{"claude", "--settings", "x.json"}, {"claude", "--settings={}"}, {}} {
+		if got, ok := herdrWithHooks(a, path); ok || !slices.Equal(got, a) {
+			t.Errorf("own settings %q: %q %v", a, got, ok)
+		}
+	}
+	for _, p := range []string{"/tmp/it's/state", `/tmp/a\b/state`} {
+		if _, ok := herdrWithHooks(argv, p); ok {
+			t.Errorf("quote in path %q accepted", p)
+		}
+	}
+}
+
+// Only herdr's three states count; a link, a partial write or anything
+// else the agent writes is no state.
+func TestHerdrReadState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state")
+	if got := herdrReadState(path); got != "" {
+		t.Errorf("missing: %q", got)
+	}
+	for content, want := range map[string]string{"working": "working", "idle\n": "idle", "blocked": "blocked",
+		"": "", "unknown": "", "work": "", "idle; rm -rf /": "", strings.Repeat("idle", 1000): ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := herdrReadState(path); got != want {
+			t.Errorf("%.20q: %q, want %q", content, got, want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		other := filepath.Join(dir, "other")
+		if err := os.WriteFile(other, []byte("idle"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(path)
+		if err := os.Symlink(other, path); err != nil {
+			t.Fatal(err)
+		}
+		if got := herdrReadState(path); got != "" {
+			t.Errorf("link: %q", got)
+		}
+	}
+}
+
+// After the hold, every new state in the file goes to herdr with the hold's
+// label and resume command, each once; repeats, junk and an unchanged file
+// send nothing.
+func TestHerdrRelay(t *testing.T) {
+	fastRetry(t, time.Minute)
+	old := herdrPoll
+	herdrPoll = 5 * time.Millisecond
+	t.Cleanup(func() { herdrPoll = old })
+	h, log := fakeHerdr(t, "0.9.5", 0, false)
+	h.hold = true
+	h.state = filepath.Join(t.TempDir(), "state")
+	argv := resumeArgv(nil, "--resume", herdrTestID)
+	cmd := " -- sandboxai run claude --resume " + herdrTestID + "\n"
+	report := func(state string) string {
+		return "pane report-agent w1:p2 --source sandboxai --agent sandboxai --state " + state + cmd
+	}
+	stop := herdrReportAsync(context.Background(), h, argv)
+	want := report("unknown")
+	wait := func(what string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); calls(t, log) != want && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := calls(t, log); got != want {
+			t.Fatalf("%s: calls:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+	wait("hold")
+	for _, s := range []string{"idle", "working", "working", "junk", "blocked", "idle"} {
+		if err := os.WriteFile(h.state, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if s != "junk" && !strings.HasSuffix(want, report(s)) {
+			want += report(s)
+		}
+		wait(s)
+		time.Sleep(4 * herdrPoll) // nothing more is sent
+		wait(s + " again")
+	}
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
 	}
 }

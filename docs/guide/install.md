@@ -80,7 +80,7 @@ sandboxai doctor --test   # also runs the escape tests (about 54 on macOS, 50 on
 - herdr, when installed or running sandboxai: its version (warns below 0.9.5,
   which can't resume sandboxed Claude panes after a restart) and whether the
   `sandboxai` on `PATH`, which herdr resumes with, is this one; on Linux and
-  WSL2 also a note that herdr shows no state for sandboxed panes
+  WSL2 also a note that sandboxai passes the state of sandboxed panes
 - your saved allowances, strict mode and local ports (on Linux, saved local
   ports are a FAIL: runs refuse them); a `HOME` other than your account's
   home (both stay hidden, so tools on `PATH` under your real home fail inside)

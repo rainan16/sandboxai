@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -26,10 +29,10 @@ import (
 // herdr finds an agent only in the pane's foreground process group. On
 // macOS sandboxed Claude is in it. On Linux and WSL2 srt runs it in a session
 // of its own (backend.NewSession), so herdr never sees Claude there: no
-// working/idle state, and herdr takes a resume command only from a reporter
-// that holds the pane (herdr 0.9.5 source and an isolated herdr server,
-// 2026-11-29). So there sandboxai holds the pane under its own label
-// (herdrHoldAgent, herdrReport).
+// working/idle state of its own, and herdr takes a resume command only from
+// a reporter that holds the pane (herdr 0.9.5 source and an isolated herdr
+// server, 2026-11-29). So there sandboxai holds the pane under its own label
+// (herdrHoldAgent, herdrReport) and passes Claude's state (herdrRelay).
 
 const (
 	herdrMinVersion = "0.9.5"
@@ -58,6 +61,9 @@ type herdrPane struct {
 	// hold: herdr cannot see the sandboxed agent (backend.NewSession), so
 	// sandboxai holds the pane (see herdrReport).
 	hold bool
+	// state: the file Claude's hooks write its state to (herdrHooks); ""
+	// when sandboxai passes no state (macOS: herdr reads it itself).
+	state string
 }
 
 // agent is the label sandboxai reports and releases the pane under.
@@ -187,12 +193,19 @@ var (
 // resume command (see herdrReport). No --seq: one reporter per pane, and the
 // release comes only after the report stopped.
 func herdrReportArgs(h herdrPane, argv []string) []string {
-	args := []string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", h.agent()}
 	if h.hold {
 		// One request: herdr takes the hold, then the resume command from
 		// its holder.
-		args = []string{"pane", "report-agent", h.id, "--source", herdrSource, "--agent", h.agent(), "--state", "unknown"}
+		return herdrStateArgs(h, "unknown", argv)
 	}
+	args := []string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", h.agent()}
+	return append(append(args, "--"), argv...)
+}
+
+// herdrStateArgs reports the held pane's state with its resume command
+// (each report-agent replaces both).
+func herdrStateArgs(h herdrPane, state string, argv []string) []string {
+	args := []string{"pane", "report-agent", h.id, "--source", herdrSource, "--agent", h.agent(), "--state", state}
 	return append(append(args, "--"), argv...)
 }
 
@@ -204,8 +217,8 @@ func herdrReportArgs(h herdrPane, argv []string) []string {
 //     screen. Without holding the pane, herdr takes the resume command only
 //     once it sees Claude running there (resume_not_accepted before).
 //   - Linux, WSL2 (h.hold): herdr never sees Claude, so sandboxai holds the
-//     pane with state unknown and the command (report-agent). It costs
-//     nothing: herdr has no state for the pane anyway.
+//     pane with state unknown and the command (report-agent); herdrRelay
+//     then passes Claude's state.
 //
 // It retries on any error (a busy herdr times out) for herdrWait at most,
 // beside the agent (herdrReportAsync), and stops with ctx.
@@ -231,13 +244,146 @@ func herdrReport(ctx context.Context, h herdrPane, argv []string) error {
 	}
 }
 
-// herdrReportAsync runs herdrReport beside the agent. The returned stop
-// ends it (the run is over) and returns its error.
+// herdrReportAsync runs herdrReport beside the agent, then, with a state
+// file (h.state), herdrRelay. The returned stop ends it (the run is over)
+// and returns its error.
 func herdrReportAsync(ctx context.Context, h herdrPane, argv []string) (stop func() error) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
-	go func() { done <- herdrReport(ctx, h, argv) }()
+	go func() {
+		err := herdrReport(ctx, h, argv)
+		if err == nil && h.state != "" {
+			err = herdrRelay(ctx, h, argv)
+		}
+		done <- err
+	}()
 	return func() error { cancel(); return <-done }
+}
+
+// Linux, WSL2: herdr cannot see sandboxed Claude, so it has no
+// working/idle/blocked state for the pane (no status color, no
+// notifications). Claude's own herdr hook cannot pass it either: the
+// sandbox has no herdr socket. So sandboxai adds hooks (herdrHooks) that
+// write the state, one word, to a file in a folder of this run that is
+// writable inside; herdrRelay passes a new word on from the host to herdr,
+// for this pane only. The agent can write anything there, so the host takes
+// only the three words: at worst it fakes its own pane's state.
+
+// herdrPoll is how often herdrRelay reads the state file; after a failed
+// report it waits herdrBackoff (herdr busy, restarted or gone).
+var (
+	herdrPoll    = 300 * time.Millisecond
+	herdrBackoff = 5 * time.Second
+)
+
+// herdrHook is one Claude hook: event, matcher ("" all) and the state its
+// hook writes. The events and states follow herdr's own Claude integration
+// from before it read the state from the screen (herdr source,
+// integration/targets.rs). Interrupting Claude (Esc) runs no hook: the
+// state stays working until Claude's idle notice (idle_prompt, about a
+// minute) or the next event.
+type herdrHook struct{ event, matcher, state string }
+
+var herdrHooks = []herdrHook{
+	{"SessionStart", "", "idle"},
+	{"UserPromptSubmit", "", "working"},
+	{"PreToolUse", "^(?!AskUserQuestion$).*", "working"},
+	{"PreToolUse", "^AskUserQuestion$", "blocked"}, // Claude asks the user
+	{"PostToolUse", "", "working"},
+	{"PermissionRequest", "", "blocked"},
+	{"Notification", "permission_prompt|elicitation_dialog", "blocked"},
+	{"Notification", "idle_prompt", "idle"},
+	{"Stop", "", "idle"},
+}
+
+// herdrStates are the words herdrRelay passes on.
+var herdrStates = []string{"idle", "working", "blocked"}
+
+// herdrSettings is Claude's --settings value with the hooks that write the
+// state to path (single-quoted for the hook's shell; path has no quote, see
+// herdrWithHooks). Claude adds these hooks to those of its settings files.
+func herdrSettings(path string) string {
+	type cmd struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	}
+	type group struct {
+		Matcher string `json:"matcher,omitempty"`
+		Hooks   []cmd  `json:"hooks"`
+	}
+	hooks := map[string][]group{}
+	for _, h := range herdrHooks {
+		hooks[h.event] = append(hooks[h.event], group{h.matcher, []cmd{{"command", "printf " + h.state + " > '" + path + "'", 5}}})
+	}
+	b, _ := json.Marshal(map[string]any{"hooks": hooks})
+	return string(b)
+}
+
+// herdrWithHooks adds the state hooks (herdrSettings) to Claude's argv
+// right after the program. ok is false, argv unchanged, when argv sets
+// --settings itself (Claude takes one) or path holds a quote.
+func herdrWithHooks(argv []string, path string) (out []string, ok bool) {
+	if len(argv) == 0 || strings.ContainsAny(path, "'\\") {
+		return argv, false
+	}
+	for _, a := range argv[1:] {
+		if a == "--" {
+			break
+		}
+		if a == "--settings" || strings.HasPrefix(a, "--settings=") {
+			return argv, false
+		}
+	}
+	out = append([]string{argv[0], "--settings", herdrSettings(path)}, argv[1:]...)
+	return out, true
+}
+
+// herdrReadState returns the state in the file at path, "" when there is
+// none: not a regular file (a link, a FIFO that would block), or not one of
+// herdrStates (a write in progress, or anything the agent put there).
+func herdrReadState(path string) string {
+	f, err := openState(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	b := make([]byte, 16)
+	n, _ := io.ReadFull(f, b)
+	s := strings.TrimSpace(string(b[:n]))
+	if !slices.Contains(herdrStates, s) {
+		return ""
+	}
+	return s
+}
+
+// herdrRelay passes every new state in h.state to herdr (report-agent with
+// the hold's label and resume command argv) until ctx ends. A failed report
+// is tried again after herdrBackoff, without a message: the state is a
+// convenience, the run goes on.
+func herdrRelay(ctx context.Context, h herdrPane, argv []string) error {
+	last := "unknown" // herdrReport's
+	wait := herdrPoll
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = herdrPoll
+		s := herdrReadState(h.state)
+		if s == "" || s == last {
+			continue
+		}
+		if _, err := h.call(ctx, herdrStateArgs(h, s, argv)...); err != nil {
+			wait = herdrBackoff
+			continue
+		}
+		last = s
+	}
 }
 
 // doctorNote is one doctor line: status (ok, info, warn) and detail.
@@ -261,7 +407,7 @@ func herdrDoctor(ctx context.Context, getenv func(string) string, self string, l
 	}
 	notes := []doctorNote{{"ok", v + " (resumes sandboxed Claude panes inside after a restart)"}}
 	if hold {
-		notes = append(notes, doctorNote{"info", "no working/idle state for sandboxed Claude panes: srt runs Claude in a session of its own, which herdr does not see; the pane shows as sandboxai (F14)"})
+		notes = append(notes, doctorNote{"info", "srt runs Claude in a session of its own, which herdr does not see: sandboxai passes Claude's working/idle/blocked state from Claude hooks (not with your own --settings or hooks turned off), and the pane shows as sandboxai (F14)"})
 	}
 	if self != "" && !samePath(onPath, self) {
 		notes = append(notes, doctorNote{"warn", "herdr resumes with " + onPath + ", not with this " + self + ": an older sandboxai may not know newer flags; fix: install this build on PATH"})

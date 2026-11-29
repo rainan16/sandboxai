@@ -101,8 +101,12 @@ pane and reports only the session, so herdr reads the state (working, idle,
 blocked) and notifies from Claude's screen, as without the sandbox; OpenCode
 panes show their state the same way. On Linux and WSL2 herdr cannot see the
 sandboxed agent (srt runs it in a session of its own), so sandboxai holds
-the pane itself: herdr shows it as `sandboxai` with state unknown, without
-working/idle state or notifications, and resumes it after a restart. Exit
+the pane itself: herdr shows it as `sandboxai` and resumes it after a
+restart. The state comes from hooks sandboxai adds to Claude (not when you
+pass your own `--settings`: sandboxai warns): they write it to a file of the run, and
+sandboxai passes it to herdr, so the status color and notifications work.
+After Esc the pane stays working until Claude's idle notice (about a
+minute) or your next message. Exit
 code 0 or a failed start hands the pane back, so a closed session does not
 come back. herdr stopping keeps it; on macOS a crash or any other signal
 too, while on Linux herdr drops it once the pane is back at its shell. sandboxai
