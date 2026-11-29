@@ -96,10 +96,14 @@ In [herdr](https://herdr.dev) (0.9.5 or newer), sandboxai tells herdr how to
 resume the pane: after a herdr restart it runs `sandboxai run FLAGS claude
 --resume ID` (reported by sandboxai from outside the sandbox), never herdr's own
 `claude --resume`. Only runs with a known session ID (not `--continue` or a
-resume by name). sandboxai sends this once herdr sees Claude in the pane and
-reports only the session, so herdr reads the state (working, idle, blocked)
-and notifies from Claude's screen, as without the sandbox; OpenCode panes
-show their state the same way. Exit code 0 or a failed start hands the pane back, so a
+resume by name). On macOS sandboxai sends this once herdr sees Claude in the
+pane and reports only the session, so herdr reads the state (working, idle,
+blocked) and notifies from Claude's screen, as without the sandbox; OpenCode
+panes show their state the same way. On Linux and WSL2 herdr cannot see the
+sandboxed agent (srt runs it in a session of its own): the pane shows no
+state and no notifications, and herdr does not resume it after a restart
+(sandboxai reports nothing and says so after the run; resume it by hand with
+the command printed on exit). On macOS, exit code 0 or a failed start hands the pane back, so a
 closed session does not come back; a crash or signal keeps it. sandboxai
 warns and herdr does not resume the pane with an older herdr, no `sandboxai`
 on `PATH`, or flags herdr refuses (an apostrophe or control character, more

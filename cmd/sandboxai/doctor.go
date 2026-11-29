@@ -109,7 +109,7 @@ func cmdDoctor(args []string) int {
 	doctorMCP()
 	doctorOpenCode(cfg, cfgErr)
 	self, _ := os.Executable()
-	if notes := herdrDoctor(context.Background(), os.Getenv, self, exec.LookPath); notes != nil {
+	if notes := herdrDoctor(context.Background(), os.Getenv, self, exec.LookPath, backend.NewSession); notes != nil {
 		fmt.Println("\nmultiplexer: herdr")
 		for _, n := range notes {
 			doctorLine(n.status, "herdr", n.detail)
