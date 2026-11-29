@@ -459,15 +459,22 @@ func cmdRun(args []string) int {
 		return 0
 	}
 	// F14: in herdr, report this pane so a herdr restart resumes the session
-	// inside the sandbox, not with herdr's own `claude --resume`.
+	// inside the sandbox, not with herdr's own `claude --resume` (macOS); on
+	// Linux and WSL2 herdr cannot see the agent: a note after the run.
 	flags := runFlags(args, fs.Args())
 	herdr, inHerdr := herdrFromEnv(os.Getenv)
 	var stopHerdr func() error // ends the report; nil when none was sent
-	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && id != "" && platform.IsTerminal(os.Stdin) {
+	var herdrAfter []string    // shown after the run
+	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && platform.IsTerminal(os.Stdin) && (id != "" || backend.NewSession) {
 		self, _ := os.Executable()
 		resume := resumeArgv(flags, "--resume", id)
-		ok, warn := herdrCheck(ctx, herdr, resume, self, exec.LookPath)
-		if warn != nil {
+		ok, warn := herdrCheck(ctx, herdr, resume, self, exec.LookPath, backend.NewSession)
+		switch {
+		case backend.NewSession:
+			// Not a mistake to fix before the run, and Claude's screen would
+			// cover it: next to the resume hint after the run.
+			herdrAfter = warn
+		case warn != nil:
 			platform.Warn(os.Stderr, warn...)
 		}
 		if ok {
@@ -481,6 +488,9 @@ func cmdRun(args []string) int {
 	code, err := b.Run(ctx, sess)
 	changed, unchecked := gitBefore.Changed(pol.Workdir)
 	warnGitChanges(os.Stderr, pol.Workdir, changed, unchecked)
+	if herdrAfter != nil {
+		platform.Warn(os.Stderr, herdrAfter...)
+	}
 	if stopHerdr != nil {
 		// A failed report shows after the run, not over Claude's screen.
 		if rerr := stopHerdr(); rerr != nil && !errors.Is(rerr, context.Canceled) {

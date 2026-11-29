@@ -22,13 +22,21 @@ import (
 // resume command that starts sandboxai again with this run's flags. The agent
 // never gets the socket (it could drive herdr). Resume commands came in herdr
 // 0.9.2; sandboxai needs 0.9.5, the first tested with its session report.
+//
+// herdr finds an agent only in the pane's foreground process group. On
+// macOS sandboxed Claude is in it. On Linux and WSL2 srt runs it in a session
+// of its own (backend.NewSession), so herdr never sees Claude there (measured
+// 2026-11-29, herdr 0.9.5): no working/idle state, and no resume either. The
+// session report needs a reporter that holds the pane; herdr accepts a hold
+// (report-agent) but clears it at once, as the agent it names is not in the
+// pane. So sandboxai reports nothing there and says why (herdrCheck).
 
 const (
 	herdrMinVersion = "0.9.5"
 	herdrSource     = "sandboxai" // the integration's ID; never "herdr:..."
-	// herdr sees claude running in the pane and keeps (saves) a resume
-	// command only under the agent it detects; under "sandboxai" it was
-	// dropped (2026-11-24, herdr 0.9.5). No --agent-session-id: with label
+	// Where herdr sees claude running in the pane (macOS), it keeps (saves)
+	// a resume command only under the agent it detects; under "sandboxai" it
+	// was dropped (2026-11-24, herdr 0.9.5). No --agent-session-id: with label
 	// "claude", a session ID is all herdr would need for its own `claude
 	// --resume ID` outside the sandbox; the ID is only in our command.
 	herdrAgent    = "claude"
@@ -133,8 +141,12 @@ func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string
 // command (argv, from resumeArgv). It returns whether to report it (see
 // herdrReport) and a warning when herdr cannot resume this pane, or would
 // resume it with another sandboxai than this one (self; "" when unknown, not
-// compared). It never stops the run.
-func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error)) (bool, []string) {
+// compared). hidden (backend.NewSession): herdr cannot see the sandboxed
+// agent, so it cannot resume it. It never stops the run.
+func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lookPath func(string) (string, error), hidden bool) (bool, []string) {
+	if hidden {
+		return false, []string{herdrHidden}
+	}
 	_, onPath, problem := herdrUsable(ctx, h, lookPath)
 	if problem != nil {
 		return false, append([]string{herdrCant}, problem...)
@@ -149,7 +161,10 @@ func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lo
 	return true, nil
 }
 
-const herdrCant = "herdr cannot resume this sandboxed pane after a restart (F14)"
+const (
+	herdrCant   = "herdr cannot resume this sandboxed pane after a restart (F14)"
+	herdrHidden = "herdr does not resume sandboxed panes after a restart on Linux and WSL2 and shows no state for them: srt runs the agent in a session of its own, which herdr does not see (F14)"
+)
 
 // How often and how long herdrReport retries until herdr sees Claude.
 var (
@@ -164,7 +179,8 @@ var (
 // Without holding the pane, herdr takes the resume command only once it
 // sees Claude running there (it answers resume_not_accepted before), so
 // this retries until then (herdrReportAsync), on any error (a busy herdr
-// times out), for herdrWait at most. It stops with ctx.
+// times out), for herdrWait at most. It stops with ctx. No --seq: one
+// reporter per pane, and the release comes only after the report stopped.
 func herdrReport(ctx context.Context, h herdrPane, argv []string) error {
 	args := append([]string{"pane", "report-agent-session", h.id, "--source", herdrSource, "--agent", herdrAgent, "--"}, argv...)
 	deadline := time.Now().Add(herdrWait)
@@ -201,8 +217,8 @@ type doctorNote struct{ status, detail string }
 
 // herdrDoctor is doctor's herdr section (F14): whether a herdr restart can
 // resume sandboxed Claude panes. Nil when herdr is neither installed nor
-// running this.
-func herdrDoctor(ctx context.Context, getenv func(string) string, self string, lookPath func(string) (string, error)) []doctorNote {
+// running this. hidden: backend.NewSession (see herdrCheck).
+func herdrDoctor(ctx context.Context, getenv func(string) string, self string, lookPath func(string) (string, error), hidden bool) []doctorNote {
 	h, in := herdrFromEnv(getenv)
 	if !in {
 		bin, err := lookPath("herdr")
@@ -210,6 +226,9 @@ func herdrDoctor(ctx context.Context, getenv func(string) string, self string, l
 			return nil
 		}
 		h = herdrPane{bin: bin}
+	}
+	if hidden {
+		return []doctorNote{{"info", strings.TrimSuffix(herdrHidden, " (F14)") + "; needs a herdr change (F14)"}}
 	}
 	v, onPath, problem := herdrUsable(ctx, h, lookPath)
 	if problem != nil {

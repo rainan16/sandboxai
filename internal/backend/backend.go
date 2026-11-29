@@ -9,10 +9,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"runtime"
 
 	"github.com/rainan16/sandboxai/internal/platform"
 	"github.com/rainan16/sandboxai/internal/policy"
 )
+
+// NewSession: the sandboxed command runs in a session of its own, without
+// the terminal's foreground process group. srt starts bwrap with
+// --new-session on Linux and WSL2 (F58: no SIGWINCH; F14: herdr does not see
+// the agent); macOS Seatbelt keeps the command in the foreground group.
+const NewSession = runtime.GOOS == "linux"
 
 // Backend enforces a Policy around a command.
 type Backend interface {

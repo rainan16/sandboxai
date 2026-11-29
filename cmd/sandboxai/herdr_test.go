@@ -110,7 +110,7 @@ func onPath(string) (string, error)  { return self, nil }
 func offPath(string) (string, error) { return "", errors.New("not found") }
 
 func check(h herdrPane, flags []string, look func(string) (string, error)) (bool, []string) {
-	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look)
+	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look, false)
 }
 
 func fastRetry(t *testing.T, wait time.Duration) {
@@ -216,6 +216,20 @@ func TestHerdrCheckRefused(t *testing.T) {
 	}
 }
 
+// F14, Linux: herdr cannot see the agent in srt's own session, so nothing is
+// reported (herdr drops a hold at once and refuses the session report), the
+// one warning says why, and herdr is never called.
+func TestHerdrCheckHidden(t *testing.T) {
+	h, log := fakeHerdr(t, "0.9.5", 0, false)
+	ok, warn := herdrCheck(context.Background(), h, resumeArgv(nil, "--resume", herdrTestID), self, onPath, true)
+	if ok || len(warn) != 1 || warn[0] != herdrHidden {
+		t.Errorf("ok %v, warn %q", ok, warn)
+	}
+	if got := calls(t, log); got != "" {
+		t.Errorf("herdr called: %q", got)
+	}
+}
+
 // Another sandboxai on PATH: reported, with a warning naming it.
 func TestHerdrCheckOtherBinary(t *testing.T) {
 	h, _ := fakeHerdr(t, "0.9.5", 0, false)
@@ -249,7 +263,7 @@ func TestHerdrVersionStderr(t *testing.T) {
 func TestHerdrDoctor(t *testing.T) {
 	ctx := context.Background()
 	none := func(string) string { return "" }
-	if got := herdrDoctor(ctx, none, self, offPath); got != nil {
+	if got := herdrDoctor(ctx, none, self, offPath, false); got != nil {
 		t.Errorf("no herdr: %v", got)
 	}
 	in := func(bin string) func(string) string {
@@ -273,7 +287,7 @@ func TestHerdrDoctor(t *testing.T) {
 	} {
 		h, _ := fakeHerdr(t, c.version, 0, false)
 		var got []string
-		for _, n := range herdrDoctor(ctx, in(h.bin), self, c.look) {
+		for _, n := range herdrDoctor(ctx, in(h.bin), self, c.look, false) {
 			got = append(got, n.status+" "+n.detail)
 		}
 		want := strings.Split(c.want, "|")
@@ -295,11 +309,15 @@ func TestHerdrDoctor(t *testing.T) {
 		}
 		return self, nil
 	}
-	if got := herdrDoctor(ctx, none, self, look); len(got) != 1 || got[0].status != "ok" {
+	if got := herdrDoctor(ctx, none, self, look, false); len(got) != 1 || got[0].status != "ok" {
 		t.Errorf("herdr on PATH: %v", got)
 	}
 	// The running binary unknown: no comparison, no false warning.
-	if got := herdrDoctor(ctx, none, "", look); len(got) != 1 {
+	if got := herdrDoctor(ctx, none, "", look, false); len(got) != 1 {
 		t.Errorf("self unknown: %v", got)
+	}
+	// Linux: herdr cannot see the sandboxed agent; said without asking herdr.
+	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 1 || got[0].status != "info" || !strings.Contains(got[0].detail, "session of its own") {
+		t.Errorf("hidden: %v", got)
 	}
 }
