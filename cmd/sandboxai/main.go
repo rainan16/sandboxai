@@ -459,23 +459,37 @@ func cmdRun(args []string) int {
 		return 0
 	}
 	// F14: in herdr, report this pane so a herdr restart resumes the session
-	// inside the sandbox, not with herdr's own `claude --resume` (macOS); on
-	// Linux and WSL2 herdr cannot see the agent: a note after the run.
+	// inside the sandbox, not with herdr's own `claude --resume`.
 	flags := runFlags(args, fs.Args())
 	herdr, inHerdr := herdrFromEnv(os.Getenv)
+	herdr.hold = backend.NewSession
 	var stopHerdr func() error // ends the report; nil when none was sent
-	var herdrAfter []string    // shown after the run
-	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && platform.IsTerminal(os.Stdin) && (id != "" || backend.NewSession) {
+	if id := policy.ClaudeResume(argv).ID; inHerdr && agent == "claude" && id != "" && platform.IsTerminal(os.Stdin) {
 		self, _ := os.Executable()
 		resume := resumeArgv(flags, "--resume", id)
-		ok, warn := herdrCheck(ctx, herdr, resume, self, exec.LookPath, backend.NewSession)
-		switch {
-		case backend.NewSession:
-			// Not a mistake to fix before the run, and Claude's screen would
-			// cover it: next to the resume hint after the run.
-			herdrAfter = warn
-		case warn != nil:
+		ok, warn := herdrCheck(ctx, herdr, resume, self, exec.LookPath)
+		if warn != nil {
 			platform.Warn(os.Stderr, warn...)
+		}
+		if ok && herdr.hold {
+			// Claude's state for herdr (herdrRelay): a folder of this run,
+			// writable inside, under /tmp like srt's own run folder.
+			if dir, err := os.MkdirTemp("/tmp", "sandboxai-herdr-"); err == nil {
+				defer os.RemoveAll(dir)
+				if real, err := filepath.EvalSymlinks(dir); err == nil {
+					dir = real
+				}
+				state := filepath.Join(dir, "state")
+				if a, added := herdrWithHooks(sess.Argv, state); added {
+					sess.Argv = a
+					sess.Policy.ReadWrite = append(sess.Policy.ReadWrite, dir)
+					herdr.state = state
+				}
+			}
+			if herdr.state == "" {
+				platform.Warn(os.Stderr, "herdr shows no working/idle/blocked state for this pane (F14)",
+					"sandboxai passes it with Claude hooks it adds through --settings, which this run sets itself (or no run folder in /tmp)")
+			}
 		}
 		if ok {
 			stopHerdr = herdrReportAsync(ctx, herdr, resume)
@@ -488,9 +502,6 @@ func cmdRun(args []string) int {
 	code, err := b.Run(ctx, sess)
 	changed, unchecked := gitBefore.Changed(pol.Workdir)
 	warnGitChanges(os.Stderr, pol.Workdir, changed, unchecked)
-	if herdrAfter != nil {
-		platform.Warn(os.Stderr, herdrAfter...)
-	}
 	if stopHerdr != nil {
 		// A failed report shows after the run, not over Claude's screen.
 		if rerr := stopHerdr(); rerr != nil && !errors.Is(rerr, context.Canceled) {
@@ -498,7 +509,9 @@ func cmdRun(args []string) int {
 		}
 		// Keep the pane resumable after a signal (herdr stopping ends the
 		// run that way) and a crash; release it after a normal exit or a
-		// start that failed (no session saved).
+		// start that failed (no session saved). Linux: herdr itself drops
+		// the hold once the pane is back at its shell, so only herdr's own
+		// stop (saved before the panes end) keeps it there.
 		if _, stopped := sigs.exitCode(); !stopped && (err != nil || code == 0) {
 			herdrRelease(herdr)
 		}

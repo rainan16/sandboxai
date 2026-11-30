@@ -6,7 +6,8 @@ verifying the download, building from source and `sandboxai doctor`.
 ## Dependencies
 
 srt (Anthropic sandbox-runtime) is the OS-level engine; it needs Node >= 22.12
-and ripgrep, on Linux also bubblewrap and socat. SandboxAI pins and tests one
+and ripgrep, on Linux also bubblewrap, socat and `which` (srt finds its tools
+with it; minimal Arch and Fedora installs lack it). SandboxAI pins and tests one
 srt version.
 
 ```bash
@@ -15,7 +16,9 @@ brew install node ripgrep
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
 # Linux / WSL2: Node >= 22.12 from nodesource.com or your distro, then
-sudo apt install bubblewrap socat ripgrep
+sudo apt install bubblewrap socat ripgrep        # Debian/Ubuntu
+sudo pacman -S bubblewrap socat ripgrep which    # Arch
+sudo dnf install bubblewrap socat ripgrep which  # Fedora
 npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 ```
 
@@ -64,7 +67,7 @@ sandboxai doctor --test   # also runs the escape tests (about 54 on macOS, 50 on
 
 `sandboxai doctor` checks:
 
-- each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat) with the version found
+- each requirement (srt, Node, ripgrep; macOS: sandbox-exec; Linux: kernel (WSL1 refused), arch, bubblewrap, user namespaces for bubblewrap and srt's seccomp helper, socat, `which`) with the version found
   and the fix for anything missing
 - the Claude Code version (warns below the tested version) and auth mode
   (API key, `CLAUDE_CODE_OAUTH_TOKEN`, saved token or login, with its expiry; warns
@@ -74,11 +77,10 @@ sandboxai doctor --test   # also runs the escape tests (about 54 on macOS, 50 on
   the update command, when no TUI renderer is chosen on the host, and about
   secrets in Claude settings; the OpenCode version when installed, and
   secrets in its config
-- herdr, when installed or running sandboxai: on macOS its version (warns
-  below 0.9.5, which can't resume sandboxed Claude panes after a restart) and
-  whether the `sandboxai` on `PATH`, which herdr resumes with, is this one; on
-  Linux and WSL2 only a note that herdr neither resumes nor shows state for
-  sandboxed panes
+- herdr, when installed or running sandboxai: its version (warns below 0.9.5,
+  which can't resume sandboxed Claude panes after a restart) and whether the
+  `sandboxai` on `PATH`, which herdr resumes with, is this one; on Linux and
+  WSL2 also a note that sandboxai passes the state of sandboxed panes
 - your saved allowances, strict mode and local ports (on Linux, saved local
   ports are a FAIL: runs refuse them); a `HOME` other than your account's
   home (both stay hidden, so tools on `PATH` under your real home fail inside)

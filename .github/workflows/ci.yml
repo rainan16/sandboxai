@@ -93,3 +93,20 @@ jobs:
           sh -c "$fix"
           ./bin/sandboxai doctor
       - run: ./bin/sandboxai doctor --test
+
+  # Smoke + escape tests on other distros' packages (bwrap, socat, netcat,
+  # Node, Go) in a container, with the same script as locally:
+  # DISTRO=arch|fedora .claude/skills/run-sandboxai/linux/linux.sh --escape
+  # (gaps P10). The host kernel is Ubuntu's: bwrap inside the container needs
+  # its AppArmor userns restriction off (ADR 0015).
+  escape-distro:
+    runs-on: ubuntu-24.04
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [arch, fedora]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: DISTRO=${{ matrix.distro }} ENGINE=docker .claude/skills/run-sandboxai/linux/linux.sh --escape

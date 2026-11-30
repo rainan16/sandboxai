@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,8 +27,8 @@ func TestHerdrFromEnv(t *testing.T) {
 		{"not in herdr", map[string]string{}, herdrPane{}, false},
 		{"no pane", map[string]string{"HERDR_ENV": "1"}, herdrPane{}, false},
 		{"HERDR_ENV not 1", map[string]string{"HERDR_ENV": "0", "HERDR_PANE_ID": "w1:p1"}, herdrPane{}, false},
-		{"bin from env", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/opt/herdr"}, herdrPane{"/opt/herdr", "w1:p1"}, true},
-		{"bin on PATH", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1"}, herdrPane{"herdr", "w1:p1"}, true},
+		{"bin from env", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1", "HERDR_BIN_PATH": "/opt/herdr"}, herdrPane{bin: "/opt/herdr", id: "w1:p1"}, true},
+		{"bin on PATH", map[string]string{"HERDR_ENV": "1", "HERDR_PANE_ID": "w1:p1"}, herdrPane{bin: "herdr", id: "w1:p1"}, true},
 	} {
 		got, ok := herdrFromEnv(env(c.env))
 		if got != c.want || ok != c.ok {
@@ -110,7 +112,7 @@ func onPath(string) (string, error)  { return self, nil }
 func offPath(string) (string, error) { return "", errors.New("not found") }
 
 func check(h herdrPane, flags []string, look func(string) (string, error)) (bool, []string) {
-	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look, false)
+	return herdrCheck(context.Background(), h, resumeArgv(flags, "--resume", herdrTestID), self, look)
 }
 
 func fastRetry(t *testing.T, wait time.Duration) {
@@ -120,24 +122,41 @@ func fastRetry(t *testing.T, wait time.Duration) {
 }
 
 // F14: the report names sandboxai's own source and a resume command that
-// runs sandboxai with this run's flags, never plain claude. It reports the
-// session only (report-agent would hold the pane, and herdr would show no
-// working/idle state), retrying until herdr sees Claude.
+// runs sandboxai with this run's flags, never plain claude.
+//   - macOS: the session only (report-agent would hold the pane, and herdr
+//     would show no working/idle state), retried until herdr sees Claude.
+//   - Linux (hold): herdr never sees Claude, so one report-agent holds the
+//     pane under sandboxai's own label with the command; released under
+//     the same label.
 func TestHerdrReport(t *testing.T) {
 	fastRetry(t, time.Minute)
-	h, log := fakeHerdr(t, "0.9.5", 2, false)
-	argv := resumeArgv([]string{"--strict"}, "--resume", herdrTestID)
-	if err := herdrReport(context.Background(), h, argv); err != nil {
-		t.Fatal(err)
-	}
-	one := "pane report-agent-session w1:p2 --source sandboxai --agent claude" +
-		" -- sandboxai run --strict claude --resume " + herdrTestID + "\n"
-	if got := calls(t, log); got != strings.Repeat(one, 3) {
-		t.Errorf("calls:\n%s\nwant 3 times:\n%s", got, one)
-	}
-	herdrRelease(h)
-	if got := calls(t, log); !strings.HasSuffix(got, "pane release-agent w1:p2 --source sandboxai --agent claude\n") {
-		t.Errorf("no release: %q", got)
+	cmd := " -- sandboxai run --strict claude --resume " + herdrTestID + "\n"
+	for _, c := range []struct {
+		name          string
+		hold          bool
+		refuse        int
+		want, release string
+	}{
+		{"session", false, 2, strings.Repeat("pane report-agent-session w1:p2 --source sandboxai --agent claude"+cmd, 3),
+			"pane release-agent w1:p2 --source sandboxai --agent claude\n"},
+		{"hold", true, 0, "pane report-agent w1:p2 --source sandboxai --agent sandboxai --state unknown" + cmd,
+			"pane release-agent w1:p2 --source sandboxai --agent sandboxai\n"},
+		{"hold retried", true, 1, strings.Repeat("pane report-agent w1:p2 --source sandboxai --agent sandboxai --state unknown"+cmd, 2),
+			"pane release-agent w1:p2 --source sandboxai --agent sandboxai\n"},
+	} {
+		h, log := fakeHerdr(t, "0.9.5", c.refuse, false)
+		h.hold = c.hold
+		argv := resumeArgv([]string{"--strict"}, "--resume", herdrTestID)
+		if err := herdrReport(context.Background(), h, argv); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := calls(t, log); got != c.want {
+			t.Errorf("%s: calls:\n%s\nwant:\n%s", c.name, got, c.want)
+		}
+		herdrRelease(h)
+		if got := calls(t, log); got != c.want+c.release {
+			t.Errorf("%s: release: %q, want %q", c.name, strings.TrimPrefix(got, c.want), c.release)
+		}
 	}
 }
 
@@ -153,9 +172,14 @@ func TestHerdrReportFails(t *testing.T) {
 		t.Errorf("other error not retried: %d calls", n)
 	}
 	h, _ = fakeHerdr(t, "0.9.5", 1<<20, false)
-	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "resume_not_accepted") {
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "report-agent-session: resume_not_accepted") {
 		t.Errorf("never accepted: %v", err)
 	}
+	h.hold = true
+	if err := herdrReport(context.Background(), h, nil); err == nil || !strings.Contains(err.Error(), "pane report-agent: resume_not_accepted") {
+		t.Errorf("hold never accepted: %v", err)
+	}
+	h.hold = false
 	fastRetry(t, time.Minute)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -213,20 +237,6 @@ func TestHerdrCheckRefused(t *testing.T) {
 	h, _ := fakeHerdr(t, "0.9.5", 0, false)
 	if ok, warn := check(h, []string{"--strict"}, onPath); !ok || warn != nil {
 		t.Errorf("usable: ok %v, warn %q", ok, warn)
-	}
-}
-
-// F14, Linux: herdr cannot see the agent in srt's own session, so nothing is
-// reported (herdr drops a hold at once and refuses the session report), the
-// one warning says why, and herdr is never called.
-func TestHerdrCheckHidden(t *testing.T) {
-	h, log := fakeHerdr(t, "0.9.5", 0, false)
-	ok, warn := herdrCheck(context.Background(), h, resumeArgv(nil, "--resume", herdrTestID), self, onPath, true)
-	if ok || len(warn) != 1 || warn[0] != herdrHidden {
-		t.Errorf("ok %v, warn %q", ok, warn)
-	}
-	if got := calls(t, log); got != "" {
-		t.Errorf("herdr called: %q", got)
 	}
 }
 
@@ -316,8 +326,134 @@ func TestHerdrDoctor(t *testing.T) {
 	if got := herdrDoctor(ctx, none, "", look, false); len(got) != 1 {
 		t.Errorf("self unknown: %v", got)
 	}
-	// Linux: herdr cannot see the sandboxed agent; said without asking herdr.
-	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 1 || got[0].status != "info" || !strings.Contains(got[0].detail, "session of its own") {
-		t.Errorf("hidden: %v", got)
+	// Linux: resumed; herdr cannot see the agent, sandboxai passes its state.
+	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "working/idle/blocked state from Claude hooks") {
+		t.Errorf("hold: %v", got)
+	}
+}
+
+// The state hooks (Linux): valid Claude settings JSON, every hook writes
+// one of herdr's states to the file, single-quoted; added right after the
+// program, never over the user's own --settings or with a quote in the path.
+func TestHerdrWithHooks(t *testing.T) {
+	const path = "/tmp/sandboxai-herdr-1/state"
+	argv := []string{"/x/claude", "--session-id", herdrTestID, "--", "--settings"}
+	got, ok := herdrWithHooks(argv, path)
+	if !ok || len(got) != len(argv)+2 || got[0] != "/x/claude" || got[1] != "--settings" || !slices.Equal(got[3:], argv[1:]) {
+		t.Fatalf("added: %q %v", got, ok)
+	}
+	var s struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []struct {
+				Type, Command string
+				Timeout       int
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(got[2]), &s); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for event, groups := range s.Hooks {
+		for _, g := range groups {
+			for _, h := range g.Hooks {
+				n++
+				state, ok := strings.CutPrefix(h.Command, "printf ")
+				state, rest, _ := strings.Cut(state, " ")
+				if !ok || h.Type != "command" || h.Timeout == 0 || !slices.Contains(herdrStates, state) || rest != "> '"+path+"'" {
+					t.Errorf("%s %q: %+v", event, g.Matcher, h)
+				}
+			}
+		}
+	}
+	if n != len(herdrHooks) || len(s.Hooks["Stop"]) != 1 || len(s.Hooks["PreToolUse"]) != 2 {
+		t.Errorf("hooks: %d, want %d: %s", n, len(herdrHooks), got[2])
+	}
+	for _, a := range [][]string{{"claude", "--settings", "x.json"}, {"claude", "--settings={}"}, {}} {
+		if got, ok := herdrWithHooks(a, path); ok || !slices.Equal(got, a) {
+			t.Errorf("own settings %q: %q %v", a, got, ok)
+		}
+	}
+	for _, p := range []string{"/tmp/it's/state", `/tmp/a\b/state`} {
+		if _, ok := herdrWithHooks(argv, p); ok {
+			t.Errorf("quote in path %q accepted", p)
+		}
+	}
+}
+
+// Only herdr's three states count; a link, a partial write or anything
+// else the agent writes is no state.
+func TestHerdrReadState(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state")
+	if got := herdrReadState(path); got != "" {
+		t.Errorf("missing: %q", got)
+	}
+	for content, want := range map[string]string{"working": "working", "idle\n": "idle", "blocked": "blocked",
+		"": "", "unknown": "", "work": "", "idle; rm -rf /": "", strings.Repeat("idle", 1000): ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := herdrReadState(path); got != want {
+			t.Errorf("%.20q: %q, want %q", content, got, want)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		other := filepath.Join(dir, "other")
+		if err := os.WriteFile(other, []byte("idle"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(path)
+		if err := os.Symlink(other, path); err != nil {
+			t.Fatal(err)
+		}
+		if got := herdrReadState(path); got != "" {
+			t.Errorf("link: %q", got)
+		}
+	}
+}
+
+// After the hold, every new state in the file goes to herdr with the hold's
+// label and resume command, each once; repeats, junk and an unchanged file
+// send nothing.
+func TestHerdrRelay(t *testing.T) {
+	fastRetry(t, time.Minute)
+	old := herdrPoll
+	herdrPoll = 5 * time.Millisecond
+	t.Cleanup(func() { herdrPoll = old })
+	h, log := fakeHerdr(t, "0.9.5", 0, false)
+	h.hold = true
+	h.state = filepath.Join(t.TempDir(), "state")
+	argv := resumeArgv(nil, "--resume", herdrTestID)
+	cmd := " -- sandboxai run claude --resume " + herdrTestID + "\n"
+	report := func(state string) string {
+		return "pane report-agent w1:p2 --source sandboxai --agent sandboxai --state " + state + cmd
+	}
+	stop := herdrReportAsync(context.Background(), h, argv)
+	want := report("unknown")
+	wait := func(what string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); calls(t, log) != want && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := calls(t, log); got != want {
+			t.Fatalf("%s: calls:\n%s\nwant:\n%s", what, got, want)
+		}
+	}
+	wait("hold")
+	for _, s := range []string{"idle", "working", "working", "junk", "blocked", "idle"} {
+		if err := os.WriteFile(h.state, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if s != "junk" && !strings.HasSuffix(want, report(s)) {
+			want += report(s)
+		}
+		wait(s)
+		time.Sleep(4 * herdrPoll) // nothing more is sent
+		wait(s + " again")
+	}
+	if err := stop(); !errors.Is(err, context.Canceled) {
+		t.Errorf("stopped: %v", err)
 	}
 }

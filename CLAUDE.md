@@ -18,7 +18,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 @docs/adr/key-decisions.md
 
 ## Layout
-- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `doctor_mcp.go` = `doctor --fix-mcp`; `leftovers.go` = `doctor --fix-leftovers` (F57); `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token); `herdr.go` = herdr pane report so a herdr restart resumes inside (F14; macOS only, Linux: a note after the run)
+- `cmd/sandboxai` — CLI (run, allow, strict, login/logout, doctor, version); `run` without a command runs claude (`main.go`); `allow.go` = allow, strict; `doctor.go` = doctor checks; `doctor_mcp.go` = `doctor --fix-mcp`; `leftovers.go` = `doctor --fix-leftovers` (F57); `escape.go` = `doctor --test`; `auth.go` = Claude credential notes (banner, doctor); `login.go` = `login claude` (saved setup-token); `herdr.go` = herdr pane report so a herdr restart resumes inside (F14; Linux: sandboxai holds the pane and relays Claude's state from its hooks)
 - `internal/policy` — policy model, route presets (anthropic, openai), route host/name + key placeholder, agent presets + sandbox note (`agents.go`), Claude session ID + sandboxed resume (`claude_session.go`), own Claude global config + MCP sync (`claude_config.go`, G15), OpenCode preset (`opencode.go`), user config + domain validation (`config.go`), git repos/routes/insteadOf (`git.go`), symlinked deny-write check (`linked.go`, G27), version manager shim (mise, asdf, volta, pyenv, …) -> real agent binary (`shim.go`, F59), `.git` deny-write + after-run check (`gitdir.go`, G28), host-only MCP servers + `mcp-remote` fix for doctor (`mcp_fix.go`, G16)
 - `internal/proxy` — egress proxy, allow list, key-injection routes, strict-mode body check, git route filter (`git.go`)
 - `internal/gitpush` — receive-pack command parsing, fast-forward proof from hash-checked workdir objects, refusal report (ADR 0018)
@@ -32,7 +32,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 ## Commands
 ```bash
 make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
-gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every push (`escape-linux` on ubuntu-24.04 and -26.04 runners, userns restriction off as srt documents)
+gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every PR and push to main (`escape-linux` on ubuntu-24.04 and -26.04 runners, userns restriction off as srt documents; `escape-distro`: Arch and Fedora containers)
 make build                # -> bin/sandboxai
 make release RELEASE=X.Y.Z   # SemVer (ADR 0019); on a Mac, clean main: check + escape tests, README version bump, tag, push; workflow builds on Linux
 ./bin/sandboxai doctor --test

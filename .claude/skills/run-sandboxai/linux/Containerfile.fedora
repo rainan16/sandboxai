@@ -1,0 +1,19 @@
+# Fedora test box: same runtime deps as CI's escape-linux job. Built and run
+# by linux.sh (DISTRO=fedora); needs --privileged.
+FROM docker.io/library/fedora:45
+# nmap-ncat: Fedora's nc, has -U (the escape tests need Unix sockets).
+RUN dnf install -y --setopt=install_weak_deps=False golang nodejs npm bubblewrap socat \
+	ripgrep nmap-ncat curl make git util-linux shadow-utils which \
+	&& dnf clean all
+# Keep in step with backend.SrtVersion.
+ARG SRT_VERSION=0.0.83
+RUN npm i -g @anthropic-ai/sandbox-runtime@${SRT_VERSION}
+# Non-root user with a real home (uid 1000, named node like the Debian image).
+RUN useradd -m -u 1000 node && mkdir -p /home/node/.ssh && echo secret > /home/node/.ssh/id_test \
+	&& chown -R node:node /home/node
+USER node
+WORKDIR /home/node
+# which: srt finds rg, bwrap and socat with it (sandboxai doctor checks it).
+# A git identity next to a fake credential: only the identity may reach the sandbox.
+RUN git config --global user.name "Sandbox Test" && git config --global user.email test@example.com \
+	&& git config --global credential.helper "store --file /home/node/.fake-credentials"

@@ -63,6 +63,8 @@ podman machine start                                   # if not running (Rancher
 .claude/skills/run-sandboxai/linux/linux.sh --escape   # + doctor --test (37 escape tests on Linux)
 .claude/skills/run-sandboxai/linux/linux.sh exec ./bin/sandboxai run -- env   # one command, repo built, cwd ~/sandboxai
 .claude/skills/run-sandboxai/linux/linux.sh shell      # interactive bash in the container
+DISTRO=arch .claude/skills/run-sandboxai/linux/linux.sh --escape    # Arch (Omarchy's base), Containerfile.arch (amd64 hosts; Apple silicon: arch.sh below)
+DISTRO=fedora .claude/skills/run-sandboxai/linux/linux.sh --escape  # Fedora 45, Containerfile.fedora (CI: escape-distro)
 ```
 
 - `--privileged` is required: bwrap needs user/mount/net namespaces.
@@ -74,7 +76,28 @@ podman machine start                                   # if not running (Rancher
   Linux; WSL2 itself is tested by `smoke.sh --escape` on the host.
 - Not covered: WSL2 (`/mnt` hiding, drive refusal), the claude/opencode
   presets (no login in the container). arm64 only on this Mac.
-- Bump `SRT_VERSION` in `linux/Containerfile` with `backend.SrtVersion`.
+- Bump `SRT_VERSION` in all three `linux/Containerfile*` with `backend.SrtVersion`.
+- On a Linux host: docker needs a running daemon and the `docker` group
+  (or rootful podman); `ENGINE=docker` picks it.
+
+## herdr resume (F14)
+
+`herdr.sh` runs a herdr server of its own (own config dir and socket in
+`/tmp/sbx-herdr.*`, every `HERDR_*` var of the calling pane dropped), so the
+user's herdr session is never touched; it refuses a server with workspaces.
+
+```bash
+.claude/skills/run-sandboxai/herdr.sh   # ~1 min; needs herdr 0.9.5+ and a Claude login, no model request
+```
+
+It checks: herdr detects a plain claude (and so ignores later `claude`
+holds there); a real `sandboxai run claude` shows as `sandboxai` (Linux,
+held) or `claude` (macOS) with the saved resume command; a herdr restart
+runs `sandboxai run claude --resume ID`, never `claude --resume`; `/exit`
+releases the pane; Linux: a killed run leaves no resume command.
+herdr resumes through the pane's shell, so with the sandboxai on that
+shell's PATH: install the build there for a full resumed run. Run it on
+macOS and Linux before a release (development guide).
 
 ## Real Ubuntu from the Mac (Lima VM)
 
@@ -97,6 +120,24 @@ REL=26.04 .claude/skills/run-sandboxai/linux/ubuntu.sh --escape
   `userns-off` has run, the VM keeps the fix.
 - Provisioning is keyed to `backend.SrtVersion`: a bump installs the new srt
   on the next call.
+
+## Real Arch from the Mac (Lima VM)
+
+`linux/arch.sh` is the same for Arch (Omarchy's base) on a real kernel, VM
+`sbx-arch`, same packages as `Containerfile.arch`. The `DISTRO=arch` container
+can't run on Apple silicon (official image amd64 only; amd64 emulation breaks
+pacman's seccomp sandbox), and Lima's aarch64 Arch image is a 2022 third-party
+build, so the VM is x86_64 under QEMU: slow (first start + provisioning
+~15 min; a smoke + escape run ~4 min), but a real kernel, so bwrap/seccomp
+results hold. Optional on a Mac, only when asked: CI's `escape-distro (arch)`
+covers Arch on every push.
+
+```bash
+brew install qemu lima-additional-guestagents           # once, Apple silicon
+.claude/skills/run-sandboxai/linux/arch.sh --escape     # smoke.sh + doctor --test
+.claude/skills/run-sandboxai/linux/arch.sh stop         # when done (~4 GB RAM)
+.claude/skills/run-sandboxai/linux/arch.sh delete       # remove the VM
+```
 
 ## Ad-hoc runs
 
