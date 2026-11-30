@@ -327,7 +327,7 @@ func TestHerdrDoctor(t *testing.T) {
 		t.Errorf("self unknown: %v", got)
 	}
 	// Linux: resumed; herdr cannot see the agent, sandboxai passes its state.
-	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "working/idle/blocked state from Claude hooks") {
+	if got := herdrDoctor(ctx, in(h.bin), self, look, true); len(got) != 2 || got[0].status != "ok" || got[1].status != "info" || !strings.Contains(got[1].detail, "working/idle/blocked state comes from Claude hooks sandboxai adds") {
 		t.Errorf("hold: %v", got)
 	}
 }

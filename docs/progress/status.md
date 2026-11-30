@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-29. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-11-30. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -28,7 +28,7 @@ Last updated: 2026-11-29. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **herdr on Linux (F14):** PR #27 (no report) and its follow-up (hold under `sandboxai`), merge; `herdr.sh` on macOS before the next release.
+1. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
 2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
 3. Longer real `run claude` session (incl. a push).
 4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.
