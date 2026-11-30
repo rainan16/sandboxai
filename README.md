@@ -88,7 +88,7 @@ flowchart TD
     end
 
     files -.->|"only what you allow<br/>(sandboxai allow)"| cc
-    secrets --x|"never, even with allow"| cc
+    secrets --x|"blocked, also inside allowed folders<br/>(only an exact-path grant opens one)"| cc
     check --> other
     check --> blocked
     check ==>|"LLM requests"| swap

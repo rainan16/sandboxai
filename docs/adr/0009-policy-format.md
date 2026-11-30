@@ -1,13 +1,13 @@
 # ADR 0009: Policy as JSON plus additive CLI flags
 
-Status: Accepted — 2026-11-10. Amended 2026-11-14 (user-global config, strict mode settings, domain patterns, one validation for every source).
+Status: Accepted — 2026-11-10. Amended 2026-11-14 (user-global config, strict mode settings, domain patterns, one validation for every source), 2026-11-30 (a grant of a denied path opens it for reading, F63).
 
 ## Context
 No third-party modules (ADR 0002) rules out YAML for now. Users want quick flags; teams want a reviewable file. Following omac, security-relevant settings must not come from a file inside the project.
 
 ## Decision
 - Policy file: JSON (`--policy file.json`) with workdir, read_only, read_write, deny, network {mode, allow_domains, routes}, env, set_env, `strict`, `allow_web_search` (ADR 0012), `allow_local_ports` (ADR 0013).
-- CLI flags (`--allow-read/-write/-net`, `--secret`, `--env`, …) only add to the policy; they never remove denies.
+- CLI flags (`--allow-read/-write/-net`, `--secret`, `--env`, …) only add to the policy; they never remove deny entries. A grant that is a denied path, or lies inside one (`~/.ssh/known_hosts`), opens only the granted path for reading, named in red at start; the rest of the denied entry stays hidden and writes stay denied (ADR 0008, F63).
 - User-global config `~/.config/sandboxai/config.json` (`allow_net`, `allow_read`, `allow_write`, `env`, `allow_git` (ADR 0018), `strict`, `allow_web_search`, `allow_local_ports`), loaded on every `run`, edited with `sandboxai allow [rm] KIND VALUE...` / `allow list` and `sandboxai strict on|off`. Add-only like the flags; never drops denies. Strict from the config or `--strict` cannot be switched off by a policy file. On the deny list, so the agent can neither read nor change it.
 - No file inside the project is ever loaded automatically (gap G10).
 - Domains are `example.com` or `*.example.com` (what srt enforces). Broader patterns (`*gitlab.*`, `*.com`) are rejected: they would match attacker-owned hosts.

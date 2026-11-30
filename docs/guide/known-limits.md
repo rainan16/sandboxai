@@ -49,6 +49,12 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
   snapshot files from there (random names, so a planted file is not picked up
   automatically).
 - System dirs outside your home (`/etc`, `/opt`, `/Users/Shared`) are readable.
+- A grant of a credential path itself (`--allow-read ./.env.test`,
+  `~/.ssh/known_hosts`) opens it for reading; every run names it in red. A
+  folder grant keeps credentials inside it hidden and writes stay blocked
+  (gaps F63), but on Linux only for files present at the start: srt matches
+  deny patterns once, so an env file created during the run stays readable
+  inside (gaps G8).
 - A file passed with `--policy` can add writable folders, hosts and routes
   (not `/`, your home, or secret-looking names in `env`/`set_env`). Only use policy files you trust.
 - Local MCP servers that need `env` (tokens) are not available inside; a token
@@ -83,6 +89,7 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 | In a terminal, Ctrl-C goes to the sandboxed command (e.g. Claude cancels its turn), not to sandboxai, so it doesn't end the run; a `kill -INT` to a sandboxai in the terminal's foreground is ignored too | Exit the command its own way, or send SIGTERM. When sandboxai isn't in the terminal's foreground (no terminal, CI, background job `&`, `timeout -s INT`), SIGINT stops the run like SIGTERM. A run stopped by a signal sent to sandboxai exits with 128+signal (130 SIGINT, 143 SIGTERM), unless the command exits with its own code. A Ctrl-C typed in the terminal currently exits 0 (srt reports 0 for a killed command, gap F30) |
 | Only Claude Code and OpenCode get the sandbox note; under `-- CMD` or a shell a block is a bare `fetch failed` / `ENOTFOUND` / `Operation not permitted` | `sandboxai help` inside explains the messages; allow on the host with `sandboxai allow net\|read\|write …` |
 | Allow-list changes don't apply to a running session | Restart the run |
+| Linux: a large granted folder slows the start (srt scans it for each env-file pattern; about +0.4 s for `/usr`) | Grant the subfolder you need (gaps F63) |
 | Localhost services (dev servers, databases) are blocked | `--allow-local-ports` / `sandboxai allow local-ports` (not in strict mode; see the security limit above) |
 | Docker can't be used: the daemon listens on a host Unix socket, which is unreachable | Run `docker` on the host. Don't expose the Docker API on TCP localhost: with local ports allowed it gives the agent full control of your host |
 | The Gradle daemon needs a localhost port and a writable `~/.gradle` (not tested yet) | `gradle --no-daemon` with `GRADLE_USER_HOME=$PWD/.gradle`, or local ports plus `--allow-write ~/.gradle`; allow its download hosts (e.g. `services.gradle.org`, `repo.maven.apache.org`) |
