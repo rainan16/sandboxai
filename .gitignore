@@ -8,3 +8,7 @@
 .DS_Store
 .idea/
 .vscode/
+
+# Local agent config (sandboxai creates empty ones, F55)
+/.claude/settings.json
+/.mcp.json
