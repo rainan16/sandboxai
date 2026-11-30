@@ -1,6 +1,6 @@
 # ADR 0011: Tell agents about the sandbox through their presets
 
-Status: Accepted — 2026-11-14. Amended 2026-11-14 (folders, strict mode), 2026-11-15 (local ports, `sandboxai help`, OpenCode), 2026-11-18 (Claude settings sentence).
+Status: Accepted — 2026-11-14. Amended 2026-11-14 (folders, strict mode), 2026-11-15 (local ports, `sandboxai help`, OpenCode), 2026-11-18 (Claude settings sentence), 2026-11-30 (Linux variant named).
 
 ## Context
 When a host is not on the allow list, the agent should know it is a deliberate block, not an outage, so it reports it instead of retrying or looking for a way around. srt and our proxy already answer with a clear 403 (`host is not on the allow list`, `blocked by sandbox policy`, `X-Proxy-Error`), and curl shows it. But agents fetch with Node: `fetch` ignores `HTTPS_PROXY` and fails with `fetch failed` / `ENOTFOUND`; with `NODE_USE_ENV_PROXY=1` it fails with `Request was cancelled.` The status and reason are lost. Without TLS interception (ADR 0007) we cannot add a readable error page. No agent-neutral channel reaches the model.
@@ -8,7 +8,7 @@ When a host is not on the allow list, the agent should know it is a deliberate b
 ## Decision
 - One agent-neutral text, `policy.SandboxNote`:
   - you are in a sandbox; the allowed hosts (final list: saved allowances + flags), what a block looks like, do not retry or work around it, tell the user to run `sandboxai allow net HOST` and restart;
-  - the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs); a denied path is a deliberate `EPERM`; fix `sandboxai allow read|write PATH`;
+  - the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs); a denied path is a deliberate `EPERM` (Linux variant, `Grants.Linux`: `No such file or directory` for hidden, `Read-only file system` for deny-write; private localhost, all Unix sockets blocked); fix `sandboxai allow read|write PATH`;
   - in strict mode (ADR 0012): the model API's own web search, web fetch and MCP connector are blocked too; `sandboxai allow web-search` while search is blocked;
   - whether local ports are allowed, blocked, or blocked by strict mode (ADR 0013);
   - a pointer to `sandboxai help` when the binary is readable inside (outside home or below a granted folder; not after `go install` to `~/go/bin`); allowances still change only on the host.

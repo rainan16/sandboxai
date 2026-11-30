@@ -7,7 +7,7 @@ srt checked: github.com/anthropics/sandbox-runtime (repo moved from anthropic-ex
 
 ## What srt already does (drop from sandboxai)
 - macOS Seatbelt (sandbox-exec, generated profile), Linux/WSL2 bwrap + netns + seccomp, Windows alpha (srt-sandbox user, WFP, NTFS ACEs).
-- FS: reads allowed by default + denyRead/allowRead; writes denied by default + allowWrite/denyWrite (deny wins).
+- FS: reads allowed by default + denyRead/allowRead; writes denied by default + allowWrite/denyWrite (deny wins). Corrected 2026-11-30 (F63, ADR 0008): on reads the more specific rule wins (a grant of the denied path itself opens it); on Linux an exact allowWrite beats a glob denyWrite (not a literal one).
 - Mandatory write denies even under allowWrite ["."]: .bashrc/.zshrc/.profile etc, .gitconfig, .gitmodules, .git/hooks, .git/config, .mcp.json, .vscode, .idea, .claude/commands, .claude/agents. → closes our gap G2.
 - Network: HTTP + SOCKS5 proxy, allowedDomains/deniedDomains (wildcards, :port), resolved-address check against local/metadata IPs, deniedResolvedAddresses. Wildcards only as a leading `*.` with at least two labels after it (`isValidDomainPattern`); `*gitlab.*`, `*.com`, `*` are rejected. A blocked host gets `403 host is not on the allow list` + `X-Proxy-Error: blocked-by-allowlist` (checked 2026-11-14).
 - Credentials: `credentials.envVars` / `credentials.files`, mode `deny` or `mask` (sentinel in sandbox, real value swapped in at proxy for `injectHosts`). Mask needs `network.tlsTerminate` (MITM CA) unless `allowPlaintextInject`. macOS: files can only be denied, not masked. Issue #714: masked values are also substituted in request bodies → an injectHost that stores input can echo the real key back.
@@ -38,7 +38,7 @@ srt checked: github.com/anthropics/sandbox-runtime (repo moved from anthropic-ex
 |---|---|---|---|
 | W1 env allow list | Yes | Yes | **Mostly closed by srt**: child gets fresh env with only PATH + proxy vars (+ own USERPROFILE/HOME/APPDATA/TEMP). Still need: pass the vars the agent needs |
 | W2 key without MITM | Yes | Yes (file masking works on Linux, still MITM) | Yes, harder: tlsTerminate needs CA in sandbox user's cert store; Schannel tools fail TLS anyway |
-| W3 credential deny list | Yes | Yes + Linux globs only match files existing at start; skipped globs hide nothing | **Partly closed**: profile read grant has a built-in credential-store exclusion list. Add ours on top |
+| W3 credential deny list | Yes; relative globs reach only srt's working folder (F63: repeated per grant) | Yes + Linux globs only match files existing at start; skipped globs hide nothing | **Partly closed**: profile read grant has a built-in credential-store exclusion list. Add ours on top |
 | W4 easy flags | Yes | Yes | Yes + per-command allowRead/allowWrite not supported on Windows → grant at session start |
 | W5 presets / W6 trust / W9 / W10 / W11 | Yes | Yes | Yes |
 | W7 preflight | sandbox-exec, rg, Node | bwrap, socat, rg, Node, AppArmor userns (Ubuntu 24.04+), reject WSL1 | srt-win installed + version match (`srt_win_outdated`, `reinstall_required`) |
