@@ -29,7 +29,10 @@ type Policy struct {
 	// Workdir (gap G1). Default: the home directory, so dotfiles with plaintext
 	// secrets (shell rc, tool configs) stay hidden without listing each one.
 	HideRead []string `json:"hide_read"`
-	// Deny always wins, even inside granted paths (e.g. ~/.ssh, *.env).
+	// Deny hides credentials (e.g. ~/.ssh, **/.env), also inside granted
+	// folders; only a grant of the path itself or of something inside it
+	// opens it for reading, named in red at the start (grants.go). Writes
+	// stay denied.
 	Deny []string `json:"deny"`
 	// DenyWrite paths stay readable but are never writable, even inside
 	// granted paths (e.g. the agent's own settings and hooks).
@@ -323,7 +326,9 @@ func ProjectAgentConfig(workdir string) []string {
 
 // defaultDeny is the built-in credential deny list (gap W3), for each home.
 func defaultDeny(homes ...string) []string {
-	deny := []string{"**/.env", "**/.env.*", "**/.envrc"}
+	// Env files by common names (F64); a grant of the exact file still opens
+	// one (F63). Generic names (env, secrets.json) stay visible.
+	deny := []string{"**/.env", "**/.env.*", "**/.envrc", "**/*.env", "**/.env-*", "**/.env_*", "**/.envs", "**/.secrets"}
 	for _, home := range homes {
 		deny = append(deny, homeDeny(home)...)
 	}

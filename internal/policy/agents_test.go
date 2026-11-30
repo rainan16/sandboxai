@@ -369,7 +369,10 @@ func TestHelpInsideDeny(t *testing.T) {
 		{"visible", Policy{}, true},
 		{"hidden", Policy{HideRead: []string{dir}}, false},
 		{"hidden, granted", Policy{HideRead: []string{dir}, ReadOnly: []string{dir}}, true},
-		{"granted, denied", Policy{HideRead: []string{dir}, ReadOnly: []string{dir}, Deny: []string{dir}}, false},
+		// srt: a grant of the denied path itself opens it (F63); a grant of
+		// a folder above keeps the deny.
+		{"denied, granted itself", Policy{HideRead: []string{dir}, ReadOnly: []string{dir}, Deny: []string{dir}}, true},
+		{"denied, folder above granted", Policy{HideRead: []string{filepath.Dir(dir)}, ReadOnly: []string{filepath.Dir(dir)}, Deny: []string{dir}}, false},
 		{"glob deny", Policy{Deny: []string{"**/.env"}}, true},
 	} {
 		if got := helpInside(&tc.p); got != tc.want {

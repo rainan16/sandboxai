@@ -266,9 +266,10 @@ type srtFilesystem struct {
 // (empty: no Unix sockets). extraDeny hides our own temp dir.
 func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettings {
 	pol := s.Policy
-	deny := append(append([]string{}, pol.Deny...), extraDeny...)
+	deny := append(pol.ReadDeny(), extraDeny...)
 	// Reads: hide whole regions (home), then re-open only what is granted.
-	// srt keeps a deny that is more specific than an allowRead (e.g. **/.env).
+	// srt keeps a deny that is more specific than an allowRead (e.g. **/.env);
+	// a grant of the denied path itself opens it (Policy.OpenedDenies).
 	allowRead := append([]string{pol.Workdir}, pol.ReadOnly...)
 	allowRead = append(allowRead, pol.ReadWrite...)
 	set := srtSettings{
@@ -281,7 +282,7 @@ func (b srt) settings(s *Session, runtime string, extraDeny ...string) srtSettin
 			DenyRead:   append(append([]string{}, pol.HideRead...), deny...),
 			AllowRead:  allowRead,
 			AllowWrite: append([]string{pol.Workdir}, pol.ReadWrite...),
-			DenyWrite:  append(append([]string{}, deny...), pol.DenyWrite...),
+			DenyWrite:  slices.Concat(pol.WriteDeny(), extraDeny, pol.DenyWrite),
 		},
 		AllowPty: true,
 	}

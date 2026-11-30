@@ -116,7 +116,8 @@ What SandboxAI adds to srt:
   leak them. The host proxy adds the real key on the way out, without TLS
   interception. srt inherits the host env, and its key masking needs a MITM CA.
 - **Project-scoped files.** The rest of your home is hidden, credentials
-  (`~/.ssh`, `~/.aws`, Keychains, `.env`) are never readable. srt allows reads by default.
+  (`~/.ssh`, `~/.aws`, Keychains, `.env`) are not readable unless you grant one by
+  its path (red warning). srt allows reads by default.
 - **Easy, validated grants.** Flags and host-only saved allowances; `/`, `~` and
   broad wildcards are refused.
 - **Agents know their sandbox.** A note tells the agent what is allowed and that
