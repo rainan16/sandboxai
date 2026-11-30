@@ -486,8 +486,8 @@ func cmdRun(args []string) int {
 					herdr.state = state
 				}
 			}
-			if herdr.state == "" {
-				platform.Warn(os.Stderr, "herdr shows no working/idle/blocked state for this pane (F14)",
+			if herdr.state == "" { // F14
+				platform.Warn(os.Stderr, "herdr shows no working/idle/blocked state for this pane",
 					"sandboxai passes it with Claude hooks it adds through --settings, which this run sets itself (or no run folder in /tmp)")
 			}
 		}

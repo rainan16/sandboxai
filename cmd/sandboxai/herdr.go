@@ -164,7 +164,7 @@ func herdrUsable(ctx context.Context, h herdrPane, lookPath func(string) (string
 	return v, onPath, nil
 }
 
-// herdrCheck checks, before the run, that herdr can take this run's resume
+// herdrCheck (F14) checks, before the run, that herdr can take this run's resume
 // command (argv, from resumeArgv). It returns whether to report it (see
 // herdrReport) and a warning when herdr cannot resume this pane, or would
 // resume it with another sandboxai than this one (self; "" when unknown, not
@@ -178,13 +178,14 @@ func herdrCheck(ctx context.Context, h herdrPane, argv []string, self string, lo
 		return false, []string{herdrCant, err.Error()}
 	}
 	if self != "" && !samePath(onPath, self) {
-		return true, []string{"after a herdr restart, herdr resumes this pane with " + onPath + ", not with this " + self + " (F14)",
+		return true, []string{"after a herdr restart, herdr resumes this pane with " + onPath + ", not with this " + self,
 			"an older sandboxai may not know this run's flags; fix: install this build on PATH"}
 	}
 	return true, nil
 }
 
-const herdrCant = "herdr cannot resume this sandboxed pane after a restart (F14)"
+// herdrCant leads the warnings when herdr cannot resume the pane (F14).
+const herdrCant = "herdr cannot resume this sandboxed pane after a restart"
 
 // How often and how long herdrReport retries (until herdr sees Claude).
 var (
@@ -410,7 +411,7 @@ func herdrDoctor(ctx context.Context, getenv func(string) string, self string, l
 	}
 	notes := []doctorNote{{"ok", v + " (resumes sandboxed Claude panes inside after a restart)"}}
 	if hold {
-		notes = append(notes, doctorNote{"info", "srt runs Claude in a session of its own, which herdr does not see: sandboxai passes Claude's working/idle/blocked state from Claude hooks (not with your own --settings or hooks turned off), and the pane shows as sandboxai (F14)"})
+		notes = append(notes, doctorNote{"info", "herdr cannot see Claude in srt's own session, so the pane shows as sandboxai; Claude's working/idle/blocked state comes from Claude hooks sandboxai adds (none with your own --settings or hooks turned off)"})
 	}
 	if self != "" && !samePath(onPath, self) {
 		notes = append(notes, doctorNote{"warn", "herdr resumes with " + onPath + ", not with this " + self + ": an older sandboxai may not know newer flags; fix: install this build on PATH"})
