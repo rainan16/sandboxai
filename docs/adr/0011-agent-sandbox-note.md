@@ -8,7 +8,7 @@ When a host is not on the allow list, the agent should know it is a deliberate b
 ## Decision
 - One agent-neutral text, `policy.SandboxNote`:
   - you are in a sandbox; the allowed hosts (final list: saved allowances + flags), what a block looks like, do not retry or work around it, tell the user to run `sandboxai allow net HOST` and restart;
-  - the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs); a denied path is a deliberate `EPERM` (Linux variant, `Grants.Linux`: `No such file or directory` for hidden, `Read-only file system` for deny-write; private localhost, all Unix sockets blocked); fix `sandboxai allow read|write PATH`;
+  - the writable folders (workdir + granted) and extra read-only folders (user grants only, not the preset's config dirs); a denied path is a deliberate `EPERM` (Linux variant, `Grants.Linux`: `No such file or directory` for hidden paths, `Read-only file system` for system folders, home writes thrown away; private localhost, all Unix sockets blocked); fix `sandboxai allow read|write PATH`;
   - in strict mode (ADR 0012): the model API's own web search, web fetch and MCP connector are blocked too; `sandboxai allow web-search` while search is blocked;
   - whether local ports are allowed, blocked, or blocked by strict mode (ADR 0013);
   - a pointer to `sandboxai help` when the binary is readable inside (outside home or below a granted folder; not after `go install` to `~/go/bin`); allowances still change only on the host.

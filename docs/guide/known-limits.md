@@ -51,9 +51,10 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
 - System dirs outside your home (`/etc`, `/opt`, `/Users/Shared`) are readable.
 - A grant of a credential path itself (`--allow-read ./.env.test`,
   `~/.ssh/known_hosts`) opens it for reading; every run names it in red. A
-  folder grant keeps credentials inside it hidden; writes stay blocked (gaps F63).
-- Linux: env files and other deny patterns match only files present at the
-  start, so an env file created during the run stays readable inside (gaps G8).
+  folder grant keeps credentials inside it hidden and writes stay blocked
+  (gaps F63), but on Linux only for files present at the start: srt matches
+  deny patterns once, so an env file created during the run stays readable
+  inside (gaps G8).
 - A file passed with `--policy` can add writable folders, hosts and routes
   (not `/`, your home, or secret-looking names in `env`/`set_env`). Only use policy files you trust.
 - Local MCP servers that need `env` (tokens) are not available inside; a token
