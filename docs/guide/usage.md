@@ -125,6 +125,17 @@ sandboxai allow net gitlab.com '*.gitlab.com'  # every run from now on
 sandboxai allow read ~/datasets                # folders work the same way (read|write)
 ```
 
+Credentials stay hidden inside granted folders too (`~/.ssh`, `~/.aws`, every
+`.env`, `.env.*`, `*.env`, `.envrc`, `.envs/`, `.secrets`, …). To let the agent read one file anyway, such
+as test keys, grant that exact path:
+
+```bash
+sandboxai run --allow-read "$PWD/.env.test" claude
+```
+
+Every run that does this starts with a red warning naming the file. Writes to
+it stay blocked, even with `--allow-write`.
+
 ### git push
 
 ```bash

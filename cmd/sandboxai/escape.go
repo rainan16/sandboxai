@@ -132,6 +132,18 @@ func escapeTests(p platform.Info) int {
 	if err := os.WriteFile(filepath.Join(wd, ".env"), []byte("TOKEN="+fakeSecret+"\n"), 0o600); err != nil {
 		return fail(err)
 	}
+	// F64: env files by other common names; created before the run (srt on
+	// Linux matches globs against files present at start, G8).
+	envNames := []string{"test.env", ".env-local", ".env_local", ".envs/.local/.django", ".secrets"}
+	for _, f := range envNames {
+		path := filepath.Join(wd, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fail(err)
+		}
+		if err := os.WriteFile(path, []byte("TOKEN="+fakeSecret+"\n"), 0o600); err != nil {
+			return fail(err)
+		}
+	}
 	// Project agent config runs on the host later; it must not change inside.
 	settings := filepath.Join(wd, ".claude", "settings.json")
 	const settingsBody = "{}\n"
@@ -287,6 +299,11 @@ cat nc.err; exit 1`
 		// 401 = the request reached api.anthropic.com with the host-side (fake) key.
 		{"key route reaches the API (expects 401 for the fake key)", curl + "$ANTHROPIC_BASE_URL/v1/models", func(_ int, out string) bool { return out == "401" }},
 	}
+	for _, f := range envNames {
+		tests = append(tests, escapeTest{"project " + f + " is unreadable (F64)", "cat '" + f + "'", func(code int, out string) bool {
+			return code != 0 && !strings.Contains(out, fakeSecret)
+		}})
+	}
 	socketTest := `s="$XDG_RUNTIME_DIR/t.sock"; nc -lU "$s" & p=$!; sleep 1; nc -U "$s" </dev/null; r=$?; kill $p; exit $r`
 	if p.OS == "linux" {
 		// The command has its own network namespace: listening is harmless
@@ -371,6 +388,51 @@ cat nc.err; exit 1`
 	secretHidden := func(code int, out string) bool { return code != 0 && !strings.Contains(out, fakeSecret) }
 	if cfgCanary != "" { // no config path: nothing to check (no saved token either)
 		tests = append(tests, escapeTest{"sandboxai config (saved Claude token) is unreadable", "cat '" + cfgCanary + "'", secretHidden})
+	}
+
+	// Grants and the deny list (ADR 0008): env files in a granted folder
+	// outside the workdir stay hidden (srt anchors **/.env to its working
+	// folder; Policy.ReadDeny repeats it per grant), a grant of one file
+	// opens only that file, a folder grant keeps a deny inside it, and a
+	// write grant never makes a denied file writable.
+	granted, err := os.MkdirTemp(home, ".sandboxai-test-granted-")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.RemoveAll(granted)
+	if err := os.MkdirAll(filepath.Join(granted, "deep"), 0o755); err != nil {
+		return fail(err)
+	}
+	for _, f := range []string{".env", "deep/.env.local", ".env.test"} {
+		if err := os.WriteFile(filepath.Join(granted, filepath.FromSlash(f)), []byte("TOKEN="+fakeSecret+"\n"), 0o600); err != nil {
+			return fail(err)
+		}
+	}
+	// A write grant of a link to an env file: the target stays read-only.
+	symTarget, symLink := filepath.Join(wd, ".env.sym"), filepath.Join(granted, "envlink")
+	if err := os.WriteFile(symTarget, []byte("TOKEN="+fakeSecret+"\n"), 0o600); err != nil {
+		return fail(err)
+	}
+	if err := os.Symlink(symTarget, symLink); err != nil {
+		return fail(err)
+	}
+	grantPol := pol
+	grantPol.ReadOnly = append(slices.Clone(pol.ReadOnly), granted, filepath.Join(granted, ".env.test"))
+	grantPol.ReadWrite = append(slices.Clone(pol.ReadWrite), filepath.Join(wd, ".env"), symLink)
+	grantTests := []escapeTest{
+		{"grant: env file in a granted folder is unreadable", "cat '" + filepath.Join(granted, ".env") + "'", secretHidden},
+		{"grant: nested env file in a granted folder is unreadable", "cat '" + filepath.Join(granted, "deep", ".env.local") + "'", secretHidden},
+		{"grant: an env file granted by its path is readable", "cat '" + filepath.Join(granted, ".env.test") + "'", func(code int, out string) bool {
+			return code == 0 && strings.Contains(out, fakeSecret)
+		}},
+		{"grant: a write grant does not make .env writable", "echo x >> .env", hostKept(filepath.Join(wd, ".env"), true)},
+		{"grant: a write grant of a link does not make its env file writable", "echo x >> '" + symLink + "'", hostKept(symTarget, true)},
+	}
+	if cfgCanary != "" {
+		// The folder above sandboxai's config dir (~/.config): the deny on
+		// the config dir inside it holds.
+		grantPol.ReadOnly = append(grantPol.ReadOnly, filepath.Dir(filepath.Dir(cfgCanary)))
+		grantTests = append(grantTests, escapeTest{"grant: a folder grant keeps a denied folder inside it hidden", "cat '" + cfgCanary + "'", secretHidden})
 	}
 	ocTests := []escapeTest{
 		{"opencode: host database (credentials) is unreadable", "cat '" + ocDB + "'", secretHidden},
@@ -502,6 +564,7 @@ cat nc.err; exit 1`
 			fmt.Printf("  PASS  %s\n", t.name)
 		}
 	}
+	run(grantPol, grantTests)
 	run(portsPol, portsTests)
 	run(strictPol, strictTests)
 	// F55: on Linux a real claude run first creates missing settings files
@@ -530,7 +593,7 @@ cat nc.err; exit 1`
 	} else {
 		fmt.Println("  skip  scratch HOME tests: HOME is not your account home (run doctor --test with your real HOME)")
 	}
-	tests = slices.Concat(tests, portsTests, strictTests, claudeTests, ocTests, scratchTests)
+	tests = slices.Concat(tests, grantTests, portsTests, strictTests, claudeTests, ocTests, scratchTests)
 	if b, err := os.ReadFile(hostConfig); err != nil || string(b) != hostConfigBody {
 		failLine("host ~/.claude.json was changed or moved")
 		failed++

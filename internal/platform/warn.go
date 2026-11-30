@@ -10,10 +10,16 @@ import (
 
 // Warn prints a warning: the first line after "sandboxai: warning:", the
 // rest indented below it, yellow on a terminal (see Yellow).
-func Warn(w io.Writer, lines ...string) {
+func Warn(w io.Writer, lines ...string) { warn(w, Yellow, lines) }
+
+// Alert is Warn in red: for a weakened protection the user asked for (a
+// grant that opens a credential).
+func Alert(w io.Writer, lines ...string) { warn(w, Red, lines) }
+
+func warn(w io.Writer, color func(*os.File, string) string, lines []string) {
 	text := "sandboxai: warning: " + strings.Join(lines, "\n  ")
 	if f, ok := w.(*os.File); ok {
-		text = Yellow(f, text)
+		text = color(f, text)
 	}
 	fmt.Fprintln(w, text)
 }

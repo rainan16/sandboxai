@@ -394,6 +394,8 @@ func cmdRun(args []string) int {
 			fmt.Sprintf("the agent sees only %s: not the rest of the repo, its CLAUDE.md/AGENTS.md or .claude settings (Claude Code shows a Settings Error)", sub),
 			fmt.Sprintf("fix: cd %s and start sandboxai again", root))
 	}
+	// Shown even with --srt: the plan opens a credential.
+	warnOpenedDenies(os.Stderr, pol.OpenedDenies())
 	if links := pol.LinkedConfig(); len(links) > 0 {
 		platform.Warn(info,
 			"agent config reached through a symlink is writable inside: "+strings.Join(describeLinks(pol.Workdir, links), ", "),

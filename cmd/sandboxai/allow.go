@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"slices"
@@ -165,7 +166,27 @@ func cmdAllow(args []string) int {
 	if kind == "git" && !remove && changed {
 		platform.Warn(os.Stderr, gitCIWarning)
 	}
+	if (kind == "read" || kind == "write") && !remove {
+		// Checked against the built-in deny list; every run names it again.
+		wd, _ := os.Getwd()
+		pol := policy.Default(wd)
+		pol.Workdir, pol.ReadOnly = "", norm
+		warnOpenedDenies(os.Stderr, pol.OpenedDenies())
+	}
 	return 0
+}
+
+// warnOpenedDenies names, in red, each grant that opens a deny-list entry.
+func warnOpenedDenies(w io.Writer, opened []policy.OpenedDeny) {
+	if len(opened) == 0 {
+		return
+	}
+	lines := []string{"these grants open paths the credential deny list hides:"}
+	for _, o := range opened {
+		lines = append(lines, fmt.Sprintf("%s (deny entry %s)", o.Grant, o.Deny))
+	}
+	lines = append(lines, "the agent can read them (writes stay blocked); remove the grant unless you meant it")
+	platform.Alert(w, lines...)
 }
 
 // cmdStrict shows or sets strict mode in the user config.

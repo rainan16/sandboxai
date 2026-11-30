@@ -377,9 +377,17 @@ func helpInside(p *Policy) bool {
 	in := func(dirs []string) bool {
 		return slices.ContainsFunc(dirs, func(d string) bool { return Within(exe, realPath(d)) })
 	}
-	// Deny wins even inside grants. Glob entries (**/.env) never name the binary.
+	// A deny wins over a folder grant, not over a grant of the denied path
+	// or of something inside it (OpenedDenies, F63). Glob entries (**/.env)
+	// never name the binary.
+	opened := p.OpenedDenies()
 	denied := slices.ContainsFunc(p.Deny, func(d string) bool {
-		return !strings.ContainsAny(d, "*?[") && Within(exe, realPath(d))
+		if hasWildcard(d) || !Within(exe, realPath(d)) {
+			return false
+		}
+		return !slices.ContainsFunc(opened, func(o OpenedDeny) bool {
+			return o.Deny == d && Within(exe, realPath(o.Grant))
+		})
 	})
 	return !denied && (!in(p.HideRead) || in(slices.Concat([]string{p.Workdir}, p.ReadOnly, p.ReadWrite)))
 }

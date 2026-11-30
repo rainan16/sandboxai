@@ -10,7 +10,7 @@ blocking of local and metadata addresses, and write denies on rc files and
 |---|---|---|
 | **Secrets stay on the host** | The agent gets a placeholder key; the SandboxAI proxy adds the real one on the way out, without TLS interception. | Key masking needs a MITM CA, and masked keys are also replaced in request bodies, so a service that stores input can echo the real key back ([#714](https://github.com/anthropics/sandbox-runtime/issues/714)). |
 | **Clean environment** | Everything is stripped except `PATH`, `HOME`, `LANG`, `TERM`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR` and what you pass with `--env` (names that look like secrets, e.g. `GITHUB_TOKEN`, are refused). git gets your `user.name`/`user.email` and global ignore patterns; `~/.gitconfig` itself (credentials, token URLs) stays hidden; `allow git` repos can be pushed to through the proxy, which adds your host git login (ADR 0018). | Inherits the host env and withholds only the vars you list, so shell tokens (e.g. a Claude Code session token) are visible inside. |
-| **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials never readable. | Reads allowed by default; `~/.ssh`, `~/.aws`, Keychains and `.env` are readable unless you list them. |
+| **Project-scoped files** | Project folder read/write, the rest of your home hidden, credentials hidden (also in granted folders) unless you grant one by its path (red warning). | Reads allowed by default; `~/.ssh`, `~/.aws`, Keychains and `.env` are readable unless you list them. |
 | **Allow-listed network** | Only hosts you allow; private and cloud-metadata addresses are always blocked, loopback too unless you allow local ports. | Same domain filter; no defaults for agents. |
 | **Easy, trusted grants** | Per-run flags and host-only saved allowances (`sandboxai allow`); one validation rejects `/`, `~` (also through a symlink), wildcards in paths and broad host wildcards. | JSON settings only, read from whatever path it is given. |
 | **Local ports (opt-in)** | `--allow-local-ports` / `allow local-ports`: dev servers (`go run`, `npm run dev`) can listen, and you open them from the host. Off in strict mode. | `allowLocalBinding` is all-or-nothing: any localhost service becomes reachable. |
@@ -34,7 +34,7 @@ flowchart LR
 
         subgraph srt["srt: Seatbelt (macOS) / bubblewrap (Linux)"]
             agent["Claude Code<br/>(or OpenCode, a shell, …)<br/>placeholder key, scrubbed env,<br/>sandbox note"]
-            fs["file rules<br/>project rw, home hidden,<br/>credentials never readable"]
+            fs["file rules<br/>project rw, home hidden,<br/>credentials hidden"]
             srtproxy["srt proxy<br/>domain allow list"]
             agent --- fs
             agent -- "all traffic" --> srtproxy
@@ -73,7 +73,7 @@ key on the way out. Secrets never enter the sandbox.
 |---|---|
 | **Read/write** | the project folder, plus `--allow-write PATH` / `sandboxai allow write PATH` |
 | **Read-only** | `--allow-read PATH` / `sandboxai allow read PATH` (e.g. `~/.config/nvim`); the rest of your home is hidden; on WSL2 also `/mnt`, every Windows drive (wherever `wsl.conf` mounts it) and WSL interop, so Windows `.exe` files cannot start |
-| **Never readable** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, OpenCode's database (stored keys) and service password, SandboxAI's own config, every `.env`, `.env.*`, `.envrc` |
+| **Hidden, even in grants** | `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure`, gcloud and `gh` config, `~/.docker/config.json`, `~/.npmrc`, `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, shell histories, macOS Keychains and cookies, browser profiles, the Claude login, OpenCode's database (stored keys) and service password, SandboxAI's own config, env files (`.env`, `.env.*`, `.envrc`, `*.env`, `.env-*`, `.env_*`, `.envs/`, `.secrets`), also in granted folders. Only a grant of that exact path opens one for reading, with a red warning at start |
 | **Never writable** | shell rc files, `.gitconfig`, `.git/hooks`, `.git/config`, more of `.git` that host git trusts (`info`, an existing `commondir`, alternates, submodule hooks; the rest is checked after the run, see [known limits](known-limits.md)), `.vscode`, `.idea`, `.mcp.json`, the project's `.claude/settings*.json`, `.claude/hooks`, `.claude/skills`, `opencode.json`, `.opencode/` (in subfolders too on macOS; on Linux only in the project root), the agent's own settings, hooks, skills and plugins (anything that would run later on the host); not through a symlink you made (sandboxai warns, gaps G27) |
 
 Each run gets a private `TMPDIR` and `XDG_RUNTIME_DIR` (removed on exit). Unix
