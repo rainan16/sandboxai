@@ -62,7 +62,7 @@ no_new_privs, ADR 0015). It is machine-wide; see the trade-off in
 
 ```bash
 sandboxai doctor          # requirements checklist
-sandboxai doctor --test   # also runs the escape tests (about 54 on macOS, 50 on Linux; need curl and OpenBSD netcat)
+sandboxai doctor --test   # also runs the escape tests (about 65 on macOS, 61 on Linux; need curl and OpenBSD netcat)
 ```
 
 `sandboxai doctor` checks:
