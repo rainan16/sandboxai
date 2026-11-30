@@ -195,10 +195,18 @@ Defaults (run from a project folder; ~ and / are refused):
 
 Saved allowances live in ~/.config/sandboxai/config.json (host only; the
 agent cannot read or change it) and add to the flags; changes apply on the
-next run. --policy can widen access: only use files you trust.
+next run.
 Domains: example.com or *.example.com (ports 443 and 80), or with :PORT for
 that port only. Paths: not /, ~ or a parent of ~
 (WSL2: not a Windows drive, /mnt or a Windows user profile).
+
+Policy file (--policy FILE, JSON; adds to saved allowances and flags, never
+drops a built-in deny): read_only, read_write, hide_read, deny, deny_write
+(path lists), network.allow_domains, network.git_repos (HOST/OWNER/REPO),
+network.routes, env, set_env, strict, allow_web_search, allow_local_ports,
+workdir. It can widen access (a route sends a host secret upstream): only
+use files you trust. A file inside the project is writable by the agent
+unless its own deny_write lists it; keep it outside or list it.
 
 When something is blocked (deliberate, not a bug):
   host     HTTP 403 "blocked by sandbox policy" / "host is not on the allow list";

@@ -25,7 +25,7 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 - `internal/session` — starts the proxy, builds the sandbox env, reads host secrets (env, `git credential fill`, Claude login, saved Claude token `claude_token.go`, `opencode auth export`), git identity + global ignore (`git.go`)
 - `internal/backend` — srt only (macOS Seatbelt, Linux bubblewrap), per-OS preflight. `hup.go` = srt SIGHUP preload, so a closed terminal leaves no mount-point files (F57); `leftovers.go` = srt's mount-point files, the mount table, post-run sweep; `reap_linux.go` = subreaper stops a killed srt's sandbox (F57); `winch_linux.go` = passes terminal resizes (SIGWINCH) into the sandbox (F58). Other engines removed until needed; backup in `misc/removed-non-srt/`
 - `internal/platform` — host detection (OS, arch, WSL version), version compare, foreground check (`InForeground`)
-- `docs/` — `guide/` (user docs: install, usage, how it works, known limits, development; the README stays short and links there), ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis)
+- `docs/` — `guide/` (user docs: install, usage, how it works, known limits, development; the README stays short and links there), ADRs, `progress/` (status, gaps), `research/` (landscape, srt gap analysis, native Windows)
 - `SECURITY.md` — vulnerability reporting
 - `bin/` (build output), `misc/` (private notes only, never a source of truth) — gitignored
 
