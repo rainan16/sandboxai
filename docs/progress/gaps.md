@@ -1,6 +1,6 @@
 # Known gaps
 
-Last updated: 2026-11-29 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
+Last updated: 2026-11-30 (macOS and Linux on srt 0.0.83). The only gap list: open items only, one row each (problem, plan, source). History lives in git, reasons in the ADRs; closed items keep a one-line entry at the end so IDs in code and docs still resolve. IDs are never reused. Background on W* items: `../research/srt-wrapper-gap-analysis.md`.
 
 Severity: High = agent can reach secrets or escape policy today; Med = weaker than intended or missing platform; Low = UX/robustness.
 Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache-2.0, code reusable with attribution; see `../research/landscape-2026-11.md`).
@@ -35,7 +35,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 ## Platform
 | ID | Sev | Gap | Plan | Source |
 |---|---|---|---|---|
-| P1 | Med | Windows native not implemented (wintoken stub) | srt Windows alpha; known holes WX2 (SMB, wsl.exe not filtered), WX3 (Schannel tools fail TLS) | srt |
+| P1 | Med | Windows native not implemented (`run` refuses it); WSL2 can't be assumed. srt-win (alpha) lacks TTY, stdin, caller env and `.git` denies; holes WX2, WX3 | Spike on a Windows host (srt-win, MXC), then scope and ADR; see `../research/windows-native-2026-11.md` | srt, research 2026-11-30 |
 | P2 | Med | WSL2 verified on a real host (Ubuntu 22.04, 37/37, `run claude -p`; drives, `/mnt`, `/run/WSL` hidden; WX1 covered by an escape test). Open: interactive TUI in herdr/Windows Terminal; Ubuntu 24.04 WSL2 (P9) | Run `doctor --test` on Ubuntu 24.04+ WSL2 with srt's sysctl |  |
 | P3 | Med | microVM backend not implemented | After Windows |  |
 | P4 | Low | Install needs Node + npm + ripgrep (W8); release binaries are not signed or notarized | `sandboxai setup`, later bundle srt (ADR 0010); signing or a Homebrew tap |  |
