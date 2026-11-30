@@ -17,6 +17,7 @@ You will get a reply within 7 days. Please allow time for a fix before disclosin
 
 In scope:
 - sandbox escapes: reading denied paths, writing outside granted paths, running code on the host
+- a credential (`~/.ssh`, `~/.aws`, an env file, …) readable inside a granted folder without a grant of that exact path, or any write to a denied path (ADR 0008, F63)
 - secrets reaching the sandbox: host env vars, API keys, OAuth tokens, anything from your global git config beyond `user.name`, `user.email` and the global ignore patterns
 - egress to hosts not on the allow list, or past the proxy; an allow entry matching more than it says (e.g. `*.gitlab.com` reaching `gitlab.com.evil.com`)
 - the agent reading or changing SandboxAI's own config (`~/.config/sandboxai/config.json`), or a project file widening the sandbox without `--policy`
@@ -34,6 +35,7 @@ Out of scope (known, see `docs/progress/gaps.md`):
 - with local ports allowed (`allow local-ports`): the agent reaching host services on localhost, or a listener reachable from the local network
 - bugs in upstream srt (`@anthropic-ai/sandbox-runtime`) — report those to Anthropic; tell us too if SandboxAI should work around them
 - a `--policy` file you passed adding folders, hosts or routes or turning on `allow_local_ports`: it is trusted by design (G10); one that unhides your home, grants `/` or passes a secret env var is in scope
+- a credential you granted by its exact path (`--allow-read ./.env.test`): readable by design, named in red at every start (F63)
 - an agent ignoring the sandbox note (blocked hosts, ADR 0011): it is guidance, not enforcement; only a block that does not hold is a vulnerability
 - platforms and backends not implemented yet (native Windows, microvm), and the known srt differences on Linux listed in gaps P7
 
