@@ -26,15 +26,15 @@ flowchart LR
     you(["you: sandboxai run"]) --> cli
 
     subgraph host["Host"]
-        secrets[("API keys, Claude login,<br/>env, ~/.ssh, ~/.aws, .env")]
+        secrets[("API keys, Claude login,<br/>git login, env")]
         cli["sandboxai CLI<br/>policy + validation<br/>agent preset"]
-        proxy["SandboxAI proxy<br/>adds the real API key<br/>blocks private/metadata IPs<br/>strict-mode check"]
+        proxy["SandboxAI proxy<br/>adds the real API key<br/>git route: your git login,<br/>allowed repos only<br/>blocks private/metadata IPs<br/>strict-mode check"]
         secrets -. "read on the host only" .-> cli
         cli -- "keys" --> proxy
 
         subgraph srt["srt: Seatbelt (macOS) / bubblewrap (Linux)"]
             agent["Claude Code<br/>(or OpenCode, a shell, …)<br/>placeholder key, scrubbed env,<br/>sandbox note"]
-            fs["file rules<br/>project rw, home hidden,<br/>credentials hidden"]
+            fs["file rules<br/>project rw, home hidden,<br/>credentials hidden<br/>(~/.ssh, ~/.aws, .env, …)"]
             srtproxy["srt proxy<br/>domain allow list"]
             agent --- fs
             agent -- "all traffic" --> srtproxy
