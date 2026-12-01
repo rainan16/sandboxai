@@ -15,7 +15,7 @@ Consensus in 2026: OS primitives for single-user local dev (the healthy new loca
 
 ## 2. Notable tools
 
-- **Anthropic sandbox-runtime (srt)** — TS, beta. Seatbelt/bwrap + HTTP/SOCKS proxy domain allowlist. Wraps whole process (hooks, MCP servers). Windows alpha. Claude Code's built-in sandbox is opt-in and fails open unless `failIfUnavailable: true`.
+- **Anthropic sandbox-runtime (srt)** — TS, beta. Seatbelt/bwrap + HTTP/SOCKS proxy domain allowlist. Wraps whole process (hooks, MCP servers). Windows alpha. Claude Code's built-in sandbox is opt-in and fails open unless `failIfUnavailable: true`; it sandboxes Bash commands only, not Claude itself (comparison: `claude-builtin-sandbox-2026-12.md`).
 - **Codex CLI** — bwrap + Landlock + seccomp on Linux, Seatbelt on macOS, native Windows sandbox; only major agent with sandbox on by default.
 - **NVIDIA OpenShell** (alpha) — declarative YAML policy (filesystem/landlock/process static; network/inference dynamic hot-reload), Landlock + seccomp, per-binary network rules, credential providers, "privacy router" for inference. Container or microVM compute. HTTP inspection defaults to audit-only.
 - **Docker Sandboxes (`sbx`)** — custom VMM on native hypervisors (mac/Win/Linux), own kernel + private Docker daemon, network policy proxy, credential proxy. Free locally; requires Docker login. Caveats: direct mounts edit host files, clone mode leaves `.env` readable.

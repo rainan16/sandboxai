@@ -1,0 +1,91 @@
+{
+  "deniedMcpServers": [
+    { "serverName": "claude-in-chrome" },
+    { "serverName": "computer-use" }
+  ],
+  "permissions": {
+    "disableBypassPermissionsMode": "disable",
+    "blockReadsOutsideWorkingDirectories": true,
+    "deny": [
+      "WebFetch",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Read(**/.envrc)",
+      "Read(**/*.env)",
+      "Read(**/.env-*)",
+      "Read(**/.env_*)",
+      "Read(**/.envs)",
+      "Read(**/.secrets)",
+      "Edit(**/.claude/workflows/**)",
+      "Edit(**/.claude/scheduled_tasks.json)",
+      "Edit(**/opencode.json)",
+      "Edit(**/opencode.jsonc)",
+      "Edit(**/.opencode/**)",
+      "Edit(**/.git/info/**)",
+      "Edit(**/.git/commondir)",
+      "Edit(**/.git/config.worktree)",
+      "Edit(**/.git/objects/info/alternates)"
+    ]
+  },
+  "env": {
+    "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "excludedCommands": [],
+    "enableWeakerNestedSandbox": false,
+    "enableWeakerNetworkIsolation": false,
+    "allowAppleEvents": false,
+    "allowNestedUserNamespaces": false,
+    "filesystem": {
+      "denyRead": [
+        "~/**/.env",
+        "~/**/.env.*",
+        "~/**/.envrc",
+        "~/**/*.env",
+        "~/**/.env-*",
+        "~/**/.env_*",
+        "~/**/.envs",
+        "~/**/.secrets"
+      ]
+    },
+    "credentials": {
+      "files": [
+        { "path": "~/.ssh", "mode": "deny" },
+        { "path": "~/.aws", "mode": "deny" },
+        { "path": "~/.config/gh", "mode": "deny" },
+        { "path": "~/.git-credentials", "mode": "deny" },
+        { "path": "~/.netrc", "mode": "deny" },
+        { "path": "~/.claude/.credentials.json", "mode": "deny" },
+        { "path": "~/.claude.json", "mode": "deny" },
+        { "path": "~/.claude.json.backup*", "mode": "deny" },
+        { "path": "~/.claude/backups", "mode": "deny" },
+        { "path": "~/Library/Keychains", "mode": "deny" }
+      ],
+      "envVars": [
+        { "name": "ANTHROPIC_API_KEY", "mode": "deny" },
+        { "name": "ANTHROPIC_AUTH_TOKEN", "mode": "deny" },
+        { "name": "CLAUDE_CODE_OAUTH_TOKEN", "mode": "deny" },
+        { "name": "GH_TOKEN", "mode": "deny" },
+        { "name": "GITHUB_TOKEN", "mode": "deny" },
+        { "name": "GH_ENTERPRISE_TOKEN", "mode": "deny" },
+        { "name": "GITHUB_ENTERPRISE_TOKEN", "mode": "deny" },
+        { "name": "GITLAB_TOKEN", "mode": "deny" },
+        { "name": "GLAB_TOKEN", "mode": "deny" },
+        { "name": "CI_JOB_TOKEN", "mode": "deny" }
+      ]
+    },
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [],
+      "allowLocalBinding": false,
+      "allowAllUnixSockets": false,
+      "allowUnixSockets": [],
+      "allowMachLookup": []
+    }
+  }
+}
