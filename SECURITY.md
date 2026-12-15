@@ -27,6 +27,9 @@ In scope:
 - with `allow git`: the host git credential reaching another repo or host, a force push or ref deletion getting through, or a request other than git fetch/push passing the git route
 - without `allow local-ports`: listening on a local port or reaching a host service on localhost
 
+Known and open, to be fixed (no need to report; details in `docs/guide/known-limits.md`):
+- claude preset: the host's `~/.claude.json` backups in `~/.claude/backups/` (MCP `env`/`headers`, `oauthAccount`) and other projects' transcripts are readable inside (gaps G29)
+
 Out of scope (known, see `docs/progress/gaps.md`):
 - exfiltration through hosts you allowed (no TLS inspection by design, ADR 0007)
 - spending the API key or subscription through an allowed route

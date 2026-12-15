@@ -64,6 +64,15 @@ Full list with status: [`docs/progress/gaps.md`](../progress/gaps.md).
   doctor` prints the commands
   ([usage.md](usage.md#claude-code-config-and-mcp-servers)), for a POSIX shell
   only; on Windows native use `sandboxai doctor --fix-mcp`.
+- **Open, high (gaps G29), claude preset:** `~/.claude` is readable inside,
+  including `~/.claude/backups/.claude.json.backup.*`. These are Claude Code's
+  copies of your host `~/.claude.json`, with the MCP server `env` and `headers`
+  (tokens) that sandboxai otherwise keeps on the host, and your account details
+  (`oauthAccount`). Transcripts of your other projects (`~/.claude/projects/`,
+  `~/.claude/history.jsonl`) are readable too. Until it is fixed: delete the
+  backups before a run (`rm ~/.claude/backups/.claude.json.backup.*`; Claude
+  Code writes new ones when it changes its config) and keep tokens out of MCP
+  `env`/`headers` and out of chats.
 - The saved Claude token (`sandboxai login claude`) is a plain file: programs
   outside the sandbox can read it, and a copy stays valid for its year even
   after `logout` ([usage.md](usage.md#claude-code-login)).
