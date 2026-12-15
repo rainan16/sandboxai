@@ -27,7 +27,7 @@ Last updated: 2026-12-15. Snapshot only: open items in `gaps.md`, reasons in `..
 - **User's real config:** strict mode off (sandboxed Claude can use web search).
 
 ## Next steps (in order)
-0. **After going public:** release 0.6.2 (first one with version-free assets; 0.6.1 was cut before P5 merged); decide whether the macOS escape tests run on every PR (free on public repos).
+0. **Open since going public:** decide whether the macOS escape tests run on every PR (free on public repos).
 1. **G29 (High):** the claude preset exposes the host's `~/.claude.json` backups (`~/.claude/backups/`, MCP env/headers) and other projects' transcripts; then G30 (new Claude project files) and G31.
 2. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
 3. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
