@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-30. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-12-01. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -28,13 +28,14 @@ Last updated: 2026-11-30. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Next steps (in order)
 0. **When the repo goes public: gaps P5 first** (CI fails until done).
-1. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
-2. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
-3. Longer real `run claude` session (incl. a push).
-4. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.
-5. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
-6. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
-7. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
+1. **G29 (High):** the claude preset exposes the host's `~/.claude.json` backups (`~/.claude/backups/`, MCP env/headers) and other projects' transcripts; then G30 (new Claude project files) and G31.
+2. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
+3. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
+4. Longer real `run claude` session (incl. a push).
+5. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.
+6. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
+7. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
+8. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).
 
 ## Packaging
 - Now: srt unbundled (npm + Node). Later: pre-bundle srt so users need no Node (ADR 0002, 0010).
