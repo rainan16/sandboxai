@@ -102,7 +102,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 ## Closed
 One line each; details in git history (date) and the ADRs.
 
-- P5 — 2026-12-15: repo going public; README and asset names version-free (`sandboxai_OS_ARCH.tar.gz`), dynamic badge, Releases page link, no README bump in `make release`, `gh attestation verify` in the install guide. Open rest: first release with the new names and attestations.
+- P5 — 2026-12-15: repo going public; README and asset names version-free (`sandboxai_OS_ARCH.tar.gz`), dynamic badge, Releases page link, no README bump in `make release`, `gh attestation verify` in the install guide. First version-free release with attestations: 0.6.2.
 - G1 (home part) — 2026-11-14: home hidden, only workdir + grants readable; 2026-11-20 account home too. Open rest: row G1.
 - G5 (NAT64, ports) — 2026-11-23: NAT64 addresses decoded (64:ff9b::/96; local-use 64:ff9b:1::/48 refused); allowed hosts open ports 443/80 only, other ports per `HOST:PORT` entry, enforced by srt and our proxy (ADR 0009). Open rest: row G5.
 - G15 — 2026-11-14: own Claude config via `CLAUDE_CONFIG_DIR=~/.claude`; host `~/.claude.json` hidden.

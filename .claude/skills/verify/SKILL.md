@@ -87,10 +87,10 @@ for gotchas (scratch HOME, saved allowances).
 
 `make check` already vets and lints for linux and windows. Linux escape tests
 run locally in step 5 (Debian container; Ubuntu 24.04/26.04 VMs with the
-AppArmor restriction, ADR 0015) and in CI on every push (`escape-linux`).
-WSL2 is not covered by either. Do **not** run `gh workflow run ci`
-(macOS minutes cost 10x) without asking; say it is pending if the boundary
-or macOS backend code changed.
+AppArmor restriction, ADR 0015) and in CI on every PR and push to main
+(`escape-linux`, `escape-distro`); the macOS escape tests run there too
+(`escape`). WSL2 is not covered by either. If the boundary or macOS backend
+code changed, say the PR's CI result is pending until it is green.
 
 ## 7. Docs and leftovers
 

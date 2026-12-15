@@ -21,7 +21,7 @@ own session hides the agent from herdr on Linux):
 `.claude/skills/run-sandboxai/herdr.sh` (a herdr server of its own, never
 yours; needs a Claude login). Name the platforms in the commit's
 `Verified:` line. Escape tests run in CI on Ubuntu, Arch and Fedora
-containers (`escape-distro`; every PR and push to main) and macOS (manual run);
+containers (`escape-distro`) and macOS, on every PR and push to main;
 locally `DISTRO=arch|fedora .claude/skills/run-sandboxai/linux/linux.sh
 --escape`.
 
