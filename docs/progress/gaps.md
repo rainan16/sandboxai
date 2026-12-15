@@ -43,7 +43,6 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 | P2 | Med | WSL2 verified on a real host (Ubuntu 22.04, 37/37, `run claude -p`; drives, `/mnt`, `/run/WSL` hidden; WX1 covered by an escape test). Open: interactive TUI in herdr/Windows Terminal; Ubuntu 24.04 WSL2 (P9) | Run `doctor --test` on Ubuntu 24.04+ WSL2 with srt's sysctl |  |
 | P3 | Med | microVM backend not implemented | After Windows |  |
 | P4 | Low | Install needs Node + npm + ripgrep (W8); release binaries are not signed or notarized | `sandboxai setup`, later bundle srt (ADR 0010); signing or a Homebrew tap |  |
-| P5 | Low | README pins the release version (badge, file names), bumped by `make release`, because the repo is private and all 0.x releases are GitHub pre-releases | On going public (CI fails until done): version-free asset names, shields.io badge (`include_prereleases`), link the Releases page; drop the README bump, its `release.yml` check and the CI guard; add `gh attestation verify` (private Free-plan repos get none). Public also makes macOS CI free | Best-practice check 2026-11-15 |
 | P6 | Low | Linux refuses local ports (srt ignores `allowLocalBinding`; the command has its own loopback). Listening inside works; host localhost unreachable | Port forwarding host → sandbox netns (socat pair per port), then allow it on Linux; see G18 | code review 2026-11-15 |
 | P7 | Low | srt on Linux differs from macOS: (a) seccomp blocks all Unix sockets, so Claude sessions in one run can't message each other; (b) deny globs match only files present at start (G8); (c) hidden home is a throwaway tmpfs (writes succeed, vanish on exit). Exact write grants beating glob denies: handled (F63) | (a) known limit; (b) ask upstream; (c) noted in docs/guide/known-limits.md | srt README, Docker test 2026-11-15, container test 2026-11-30 |
 | P8 | Low | The run banner says "local ports allowed" before the Linux backend refuses the run | Check backend support before the banners (`Supports(Policy)`) | Docker test 2026-11-15 |
@@ -103,6 +102,7 @@ Source: where the idea or fix comes from (omac = TNG oh-my-agentic-coder, Apache
 ## Closed
 One line each; details in git history (date) and the ADRs.
 
+- P5 — 2026-12-15: repo going public; README and asset names version-free (`sandboxai_OS_ARCH.tar.gz`), dynamic badge, Releases page link, no README bump in `make release`, `gh attestation verify` in the install guide. Open rest: first release with the new names and attestations.
 - G1 (home part) — 2026-11-14: home hidden, only workdir + grants readable; 2026-11-20 account home too. Open rest: row G1.
 - G5 (NAT64, ports) — 2026-11-23: NAT64 addresses decoded (64:ff9b::/96; local-use 64:ff9b:1::/48 refused); allowed hosts open ports 443/80 only, other ports per `HOST:PORT` entry, enforced by srt and our proxy (ADR 0009). Open rest: row G5.
 - G15 — 2026-11-14: own Claude config via `CLAUDE_CONFIG_DIR=~/.claude`; host `~/.claude.json` hidden.

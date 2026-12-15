@@ -24,22 +24,28 @@ npm i -g @anthropic-ai/sandbox-runtime@0.0.83
 
 ## Release binary
 
-Download the tarball for your platform from the
-[latest release](https://github.com/rainan16/sandboxai/releases) (the README
-badge names it): `sandboxai_VERSION_darwin_arm64.tar.gz` (Apple silicon),
-`darwin_amd64` (Intel Mac), `linux_amd64` or `linux_arm64`.
+Download the tarball for your platform from the newest release on the
+[Releases page](https://github.com/rainan16/sandboxai/releases):
+`sandboxai_darwin_arm64.tar.gz` (Apple silicon), `darwin_amd64` (Intel Mac),
+`linux_amd64` or `linux_arm64`. `sandboxai version` names the version.
 
 ```bash
 cd ~/Downloads
-tar xzf sandboxai_VERSION_darwin_arm64.tar.gz
-xattr -c sandboxai_VERSION_darwin_arm64/sandboxai   # macOS only: unsigned, clear the download quarantine
+tar xzf sandboxai_darwin_arm64.tar.gz
+xattr -c sandboxai_darwin_arm64/sandboxai   # macOS only: unsigned, clear the download quarantine
 sudo mkdir -p /usr/local/bin
-sudo mv sandboxai_VERSION_darwin_arm64/sandboxai /usr/local/bin/
+sudo mv sandboxai_darwin_arm64/sandboxai /usr/local/bin/
 ```
 
 Releases are pre-releases (0.x, may break between minor versions) and the binary is not signed or notarized,
 hence the `xattr -c`. To verify the download, compare
-`shasum -a 256 sandboxai_*.tar.gz` with `checksums.txt` from the release.
+`shasum -a 256 sandboxai_*.tar.gz` with `checksums.txt` from the release, or
+check its build provenance (built by this repo's release workflow) with the
+[GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify sandboxai_darwin_arm64.tar.gz -R rainan16/sandboxai
+```
 
 Installing outside your home (e.g. `/usr/local/bin`) also makes
 `sandboxai help` readable inside the sandbox.
