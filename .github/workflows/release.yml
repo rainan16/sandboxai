@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   # Linux only: the darwin and linux binaries are cross-compiled (stdlib
-  # only, no cgo). CI runs the Linux escape
-  # tests on every push; run the macOS ones before tagging (`doctor --test` locally, or `gh workflow run ci`).
+  # only, no cgo). CI runs the macOS and Linux escape tests on every PR
+  # and push to main; `make release` runs `doctor --test` locally too.
   release:
     runs-on: ubuntu-latest
     steps:

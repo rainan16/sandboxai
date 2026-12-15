@@ -9,7 +9,7 @@ Last updated: 2026-12-15. Snapshot only: open items in `gaps.md`, reasons in `..
 
 ## Where things stand
 - **Engine:** srt 0.0.83 pinned (Node + ripgrep; Linux also bubblewrap >= 0.5, socat and `which`, which srt finds its tools with). Claude Code tested with 2.1.311 (`policy.ClaudeTestedVersion`; older → `doctor` warns); 2.1.323 runs too, but refuses repo-root settings hidden by a subfolder start (F50: warning); 2.1.331 refuses a missing settings file that is `/dev/null` inside on Linux (F55: the preset creates it with `{}`, also `.mcp.json`). Code is srt-only (other backends in `misc/removed-non-srt/`).
-- **Escape tests:** macOS 65/65, Linux 61/61 (`doctor --test`). CI: `make check` and Linux escape tests on every PR and push to main (ubuntu-24.04/26.04; Arch and Fedora containers, `escape-distro`); macOS escape tests manual (`gh workflow run ci`); herdr by hand (`herdr.sh`).
+- **Escape tests:** macOS 65/65, Linux 61/61 (`doctor --test`). CI: `make check` and the macOS and Linux escape tests on every PR and push to main (macOS; ubuntu-24.04/26.04; Arch and Fedora containers, `escape-distro`); herdr by hand (`herdr.sh`).
 - **Isolation:** home hidden except workdir + grants (also the account home under another `HOME`); credential deny list, also below every grant (only a grant of the denied path itself opens it for reading, in red, F63); scrubbed env; keys injected by our proxy on routes (`NAME.sandboxai.internal` → srt proxy → our `parentProxy`, per-run token). One validation for flags, saved config and policy files (`Policy.Validate`: no `/`, home or parents, symlinks resolved, no wildcards, no secret-looking env names).
 - **Linux/WSL2:** preflight (kernel, arch, bwrap + namespace probe, socat, `which`, srt, Node, ripgrep; missing seccomp helper blocks the run); seccomp helper pinned. Ubuntu 24.04+: `doctor` names srt's userns sysctl (25.04+: also Ubuntu's bwrap profile off; ADR 0015). WSL2 hides `/mnt`, `/run/WSL` and drive mounts. Differences from macOS: local ports refused, all Unix sockets blocked, home writes discarded (P6, P7).
 - **Network:** allow list (ports 443/80 unless an entry names one); private ranges refused, also behind NAT64; denials answer 403 `blocked by sandbox policy`. Strict mode (off by default, ADR 0012) refuses provider-side web tools. Local ports opt-in, macOS only (ADR 0013).
@@ -27,12 +27,11 @@ Last updated: 2026-12-15. Snapshot only: open items in `gaps.md`, reasons in `..
 - **User's real config:** strict mode off (sandboxed Claude can use web search).
 
 ## Next steps (in order)
-0. **Open since going public:** decide whether the macOS escape tests run on every PR (free on public repos).
 1. **G29 (High):** the claude preset exposes the host's `~/.claude.json` backups (`~/.claude/backups/`, MCP env/headers) and other projects' transcripts; then G30 (new Claude project files) and G31.
 2. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
 3. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
 4. Longer real `run claude` session (incl. a push).
-5. Keep CI green; macOS escape tests by hand after srt or Claude bumps. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.
+5. Keep CI green. srt bump: `SrtVersion`, the CI npm lines and `SRT_VERSION` in the three `linux/Containerfile*`.
 6. Presets: opencode TUI with a working key (F34), more providers (F31); then codex (incl. `Instruct`, strict-mode tool check G17).
 7. WSL2 left: interactive TUI in herdr/Windows Terminal, npm claude under nvm (F38), Ubuntu 24.04 WSL2 (P9). Then README Linux Quick Start.
 8. Later: native Windows (P1); interactive approval and audit log (F3); keychain secrets (F1); microVM (P3).

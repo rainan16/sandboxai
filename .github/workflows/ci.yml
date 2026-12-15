@@ -28,9 +28,8 @@ jobs:
         run: git diff --exit-code
 
   # The escape tests against the real sandbox: pinned srt, Node, ripgrep.
-  # macOS only, so on demand: Actions -> ci -> Run workflow (or `gh workflow run ci`).
+  # macOS (Seatbelt); every PR and push to main, free on public repos.
   escape:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     needs: check
     steps:
