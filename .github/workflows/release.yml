@@ -12,8 +12,8 @@ permissions:
   attestations: write
 
 jobs:
-  # Linux only: macOS minutes count 10x on private repos. The darwin and
-  # linux binaries are cross-compiled (stdlib only, no cgo). CI runs the Linux escape
+  # Linux only: the darwin and linux binaries are cross-compiled (stdlib
+  # only, no cgo). CI runs the Linux escape
   # tests on every push; run the macOS ones before tagging (`doctor --test` locally, or `gh workflow run ci`).
   release:
     runs-on: ubuntu-latest
@@ -22,13 +22,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # The README pins the release it installs; `make release` bumps it.
-      - name: README names this release
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          for want in "releases/tag/$GITHUB_REF_NAME)" "sandboxai_${version}_darwin_arm64.tar.gz"; do
-            grep -qF "$want" README.md || { echo "::error::README.md lacks '$want'; tag with make release RELEASE=$version"; exit 1; }
-          done
       - run: go install honnef.co/go/tools/cmd/staticcheck@2025.1.1
       - run: make check
       - name: Build darwin and linux binaries
@@ -39,7 +32,8 @@ jobs:
           mkdir -p dist
           for os in darwin linux; do
             for arch in arm64 amd64; do
-              name="sandboxai_${version}_${os}_${arch}"
+              # Version-free names, so the README never names a release (P5).
+              name="sandboxai_${os}_${arch}"
               GOOS=$os GOARCH=$arch make build VERSION="$version"
               mkdir "dist/$name"
               cp bin/sandboxai LICENSE README.md "dist/$name/"
@@ -48,9 +42,7 @@ jobs:
           done
           (cd dist && sha256sum *.tar.gz > checksums.txt)
       # SLSA build provenance (verify: gh attestation verify FILE -R rainan16/sandboxai).
-      # Private repos need GitHub Enterprise Cloud, so this starts once the repo is public.
       - name: Attest build provenance
-        if: ${{ !github.event.repository.private }}
         uses: actions/attest@v4
         with:
           subject-path: dist/*.tar.gz

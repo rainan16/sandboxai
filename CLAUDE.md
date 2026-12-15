@@ -33,9 +33,9 @@ You are the owner and long-term maintainer of this codebase, and its design is u
 ## Commands
 ```bash
 make check                # gofmt, staticcheck, go vet (darwin/linux/windows), go test -race; CI runs it on Linux
-gh workflow run ci        # CI incl. macOS escape tests (manual only: macOS minutes cost 10x); Linux escape tests run on every PR and push to main (`escape-linux` on ubuntu-24.04 and -26.04 runners, userns restriction off as srt documents; `escape-distro`: Arch and Fedora containers)
+gh workflow run ci        # CI incl. macOS escape tests (manual only); Linux escape tests run on every PR and push to main (`escape-linux` on ubuntu-24.04 and -26.04 runners, userns restriction off as srt documents; `escape-distro`: Arch and Fedora containers)
 make build                # -> bin/sandboxai
-make release RELEASE=X.Y.Z   # SemVer (ADR 0019); on a Mac, clean main: check + escape tests, README version bump, tag, push; workflow builds on Linux
+make release RELEASE=X.Y.Z   # SemVer (ADR 0019); on a Mac, clean main: check + escape tests, tag, push (README is version-free); workflow builds on Linux
 ./bin/sandboxai doctor --test
 ./bin/sandboxai run --dry-run --secret anthropic --allow-net example.com -- env   # flags before the command
 ./bin/sandboxai run claude -p "hi"

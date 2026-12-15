@@ -12,5 +12,5 @@ Releases were tagged `0.1.0-alpha.N` (up to alpha.10). Every feature release bum
 - 0.x releases are published as GitHub pre-releases (as are tags with a `-`, which SemVer still allows, e.g. a release candidate); 1.0.0 and later are normal releases.
 
 ## Consequences
-- The README badge keeps working (gap P5 still plans `include_prereleases` for the public repo).
+- The README badge shows pre-releases (`include_prereleases`, P5).
 - `releases/latest` skips pre-releases, so version-free links (P5) must point at the Releases page until 1.0.0.

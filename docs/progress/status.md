@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-01. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
+Last updated: 2026-12-15. Snapshot only: open items in `gaps.md`, reasons in `../adr/`, history in git.
 
 ## Goal
 1. srt on macOS with sandboxai as the wrapper. **Done.**
@@ -23,11 +23,11 @@ Last updated: 2026-12-01. Snapshot only: open items in `gaps.md`, reasons in `..
 - **git:** host `user.name`/`user.email` and global ignore via a per-run `GIT_CONFIG_GLOBAL`; `~/.gitconfig` hidden. Push/fetch per allowed repo through a git route with the host's `git credential fill`; deletions and force pushes refused; real pushes verified on GitHub and GitLab (ADR 0018). A push runs that repo's CI: warning, docs say keep CI secrets protected (F51 won't fix).
 - **doctor:** checklist per requirement, Claude version/auth/expiry, unknown model IDs, settings-secret warnings, strict mode, Linux mount-point files left by a killed run (F57, `--fix-leftovers` removes them); inside a sandbox it only says it checks the host.
 - **Output:** warnings in `run` and `doctor` bold yellow, `doctor` failures and escape-test FAILs bold red (terminal only, off with `NO_COLOR` and on Windows). A run started below a hidden git repo root warns with the `cd` fix (F50); agent config reached through a symlink the agent can write (project or `~/.claude`) warns in run and `doctor` (G27).
-- **Releases:** `make release` on a Mac → `release.yml` (darwin + linux tarballs, checksums); SemVer `X.Y.Z` (no alpha tags since 0.2.0); 0.x are GitHub pre-releases (ADR 0019; current version: README badge); unsigned. Repo private on github.com/rainan16/sandboxai.
+- **Releases:** `make release` on a Mac → `release.yml` (darwin + linux tarballs, checksums); SemVer `X.Y.Z` (no alpha tags since 0.2.0); 0.x are GitHub pre-releases (ADR 0019); asset names version-free (`sandboxai_OS_ARCH.tar.gz`, P5); unsigned, with build provenance (`gh attestation verify`). Repo public on github.com/rainan16/sandboxai.
 - **User's real config:** strict mode off (sandboxed Claude can use web search).
 
 ## Next steps (in order)
-0. **When the repo goes public: gaps P5 first** (CI fails until done).
+0. **After going public:** release 0.6.2 (first one with version-free assets; 0.6.1 was cut before P5 merged); decide whether the macOS escape tests run on every PR (free on public repos).
 1. **G29 (High):** the claude preset exposes the host's `~/.claude.json` backups (`~/.claude/backups/`, MCP env/headers) and other projects' transcripts; then G30 (new Claude project files) and G31.
 2. **herdr (F14):** Linux done (PR #27, #28 merged); `herdr.sh` on macOS before the next release.
 3. **G28 rest (follow-up):** see the G28 row in gaps.md (writable grants, `.git` link, walk limits, warning after a closed terminal).
